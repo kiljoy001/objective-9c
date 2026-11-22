@@ -22,6 +22,8 @@ STDLIB_MODULES=\
 	stdlib/file.o9\
 	stdlib/format.o9\
 	stdlib/gemini.o9\
+	stdlib/hypercore.o9\
+	stdlib/hyperdrive.o9\
 	stdlib/io.o9\
 	stdlib/log.o9\
 	stdlib/math.o9\
@@ -84,6 +86,12 @@ ast-test:V:	o9c type-test
 
 run-test:V:	o9c libo9.a
 	rc ./o9c/test/run_e2e.rc
+
+hypercore-test:V:	o9c libo9.a
+	rc ./o9c/test/run_hypercore.rc
+
+hypercore-c-test:V:
+	rc ./o9c/test/run_hypercore_c.rc
 
 plan9-c-test:V:	o9c libo9.a
 	rc ./o9c/test/run_plan9_c.rc
@@ -308,6 +316,9 @@ RUNTIME_OBJ=\
 	o9_view.$O\
 	o9_tab_discard.$O\
 	o9_crypto.$O\
+	o9_hypercore.$O\
+	o9_hypercore_lang.$O\
+	tweetnacl_p9.$O\
 	monocypher.$O\
 
 # libtab is a git submodule at ./libtab (see .gitmodules), pinned to a
@@ -355,6 +366,15 @@ o9_tab_discard.$O:	o9_tab_discard.c
 
 o9_crypto.$O:	o9_crypto.c o9.h monocypher.h
 	$CC o9_crypto.c
+
+o9_hypercore.$O:	o9_hypercore.c o9_hypercore.h tweetnacl_p9.h monocypher.h
+	$CC o9_hypercore.c
+
+o9_hypercore_lang.$O:	o9_hypercore_lang.c o9.h o9_hypercore.h monocypher.h
+	$CC o9_hypercore_lang.c
+
+tweetnacl_p9.$O:	tweetnacl_p9.c tweetnacl_p9.h
+	$CC tweetnacl_p9.c
 
 monocypher.$O:	monocypher.c monocypher.h
 	$CC -DMONO_PLAN9 monocypher.c

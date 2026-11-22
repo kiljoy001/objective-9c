@@ -1,0 +1,13 @@
+#!/bin/rc
+# Real Hypercore feed + Tabula drive end-to-end test.
+rm -rf /tmp/o9-hypercore-feed /tmp/o9-hypercore.tab
+./o9c/o9c < o9c/test/e2e_hypercore.o9 > /tmp/o9-hypercore.c || exit
+6c -FVw -I. -o /tmp/o9-hypercore.6 /tmp/o9-hypercore.c || exit
+6l -o /tmp/o9-hypercore /tmp/o9-hypercore.6 libo9.a /$objtype/lib/libndb.a || exit
+/tmp/o9-hypercore > /tmp/o9-hypercore.out || exit
+if(! cmp /tmp/o9-hypercore.out o9c/test/e2e_hypercore.expected >[2]/dev/null) {
+	echo 'hypercore: output mismatch'
+	diff /tmp/o9-hypercore.out o9c/test/e2e_hypercore.expected
+	exit 1
+}
+echo 'hypercore: PASS'

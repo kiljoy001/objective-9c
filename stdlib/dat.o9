@@ -1,3 +1,9 @@
+// dat.o9 — DEPRECATED local Dat/Hypercore-shaped model.
+//
+// This file is kept for the original local API demo only. For the real
+// signed Hypercore-compatible feed, use hypercore.o9; for the Tabula/9P
+// drive, use hyperdrive.o9.
+//
 // dat.o9 — Native Dat / Hypercore protocol and streaming multimedia feed
 //
 // Implements:

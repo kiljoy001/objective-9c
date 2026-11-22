@@ -1,0 +1,9 @@
+#!/bin/rc
+# C-level Hypercore vector test (Node-compatible key/root/signature).
+rm -rf /tmp/o9-hypercore-c
+6c -o /tmp/o9-hc-core.6 o9_hypercore.c || exit
+6c -o /tmp/o9-hc-tn.6 tweetnacl_p9.c || exit
+6c -DMONO_PLAN9 -o /tmp/o9-hc-mono.6 monocypher.c || exit
+6c -o /tmp/o9-hc-test.6 o9c/test/hypercore_test.c || exit
+6l -o /tmp/o9-hc-test /tmp/o9-hc-test.6 /tmp/o9-hc-core.6 /tmp/o9-hc-tn.6 /tmp/o9-hc-mono.6 || exit
+/tmp/o9-hc-test

@@ -1,0 +1,262 @@
+// hyperdrive.o9 — Tabula-manifest drive over a Hypercore feed.
+//
+// The drive manifest is a normal .tab file:
+//
+//   schema=drive
+//       col=path
+//       col=size
+//       col=mode
+//       col=mtime
+//       col=startBlock
+//       col=blockCount
+//       col=contentHash
+//
+//   path=/movies/sample.mp4
+//       size=...
+//       mode=0644
+//       mtime=0
+//       startBlock=0
+//       blockCount=1
+//       contentHash=...
+//
+// File bytes live in the feed's blocks. 9P serves the manifest and the
+// feed; there is no Hyperdrive metadata feed and no Holepunch wire protocol.
+
+import "hypercore.o9";
+import "string.o9";
+import "view.o9";
+
+class Drive {
+    prop string feedDir;
+    prop string manifest;
+
+    method Drive(string feed, string manifestPath) {
+        feedDir = feed;
+        manifest = manifestPath;
+    }
+
+    method int64 add(string path, string content) {
+        return hcdriveadd(feedDir, manifest, path, content);
+    }
+
+    method string read(string path) {
+        return hcdriveread(feedDir, manifest, path);
+    }
+
+    method string manifestText() {
+        return hcdrivemanifest(feedDir, manifest);
+    }
+}
+
+
+class Entry {
+    prop string path;
+    prop int64 size;
+    prop int64 offset;
+    prop int64 blocks;
+    prop int64 mtime;
+    prop bool isDir;
+
+    method Entry(string p, int64 sz, int64 off, int64 blk, int64 mt, bool dir) {
+        path = p;
+        size = sz;
+        offset = off;
+        blocks = blk;
+        mtime = mt;
+        isDir = dir;
+    }
+
+    method string getPath() { return path; }
+    method int64 getSize() { return size; }
+    method int64 getOffset() { return offset; }
+    method int64 getBlocks() { return blocks; }
+    method int64 getMtime() { return mtime; }
+    method bool isDirectory() { return isDir; }
+}
+
+class Archive {
+    prop string feedDir;
+    prop string manifest;
+
+    method Archive(string feed, string manifestPath) {
+        feedDir = feed;
+        manifest = manifestPath;
+    }
+
+    method int64 addFile(string path, string content) {
+        Drive d = new Drive(feedDir, manifest);
+        return d.add(path, content);
+    }
+
+    method string read(string path) {
+        Drive d = new Drive(feedDir, manifest);
+        return d.read(path);
+    }
+
+    method int64 entryCount() {
+        return hcdrivecount(feedDir, manifest);
+    }
+
+    method Entry getEntry(int64 index) {
+        string p = hcdriveentry(feedDir, manifest, index, "path");
+        if(p == nil) {
+            Entry empty = new Entry("", 0, 0, 0, 0, false);
+        return empty;
+        }
+        int64 size = hcdriveentryint(feedDir, manifest, index, "size");
+        int64 off = hcdriveentryint(feedDir, manifest, index, "startBlock");
+        int64 blocks = hcdriveentryint(feedDir, manifest, index, "blockCount");
+        int64 mt = hcdriveentryint(feedDir, manifest, index, "mtime");
+        Entry e = new Entry(p, size, off, blocks, mt, false);
+        return e;
+    }
+
+    method Entry findEntry(string path) {
+        int64 i = 0;
+        int64 total = entryCount();
+        while(i < total) {
+            Entry e = getEntry(i);
+            if(cmp(e.getPath(), path) == 0) {
+                return e;
+            }
+            i = i + 1;
+        }
+        Entry empty = new Entry("", 0, 0, 0, 0, false);
+        return empty;
+    }
+
+    method Feed getMetadataFeed() {
+        Feed f = new Feed(feedDir);
+        return f;
+    }
+
+    method Feed getContentFeed() {
+        Feed f = new Feed(feedDir);
+        return f;
+    }
+}
+
+class Key {
+    prop string key;
+    prop string discoveryKey;
+    prop string path;
+    prop bool valid;
+
+    method Key(string k, string dk, string p, bool v) {
+        key = k;
+        discoveryKey = dk;
+        path = p;
+        valid = v;
+    }
+
+    method string getKey() { return key; }
+    method string getDiscoveryKey() { return discoveryKey; }
+    method string getPath() { return path; }
+    method bool isValid() { return valid; }
+}
+
+class Protocol {
+    method Protocol() {
+    }
+
+    method Key parseUrl(string url) {
+        String u = new String(url);
+        string rest;
+        if(u.startsWith("dat://")) {
+            rest = slice(url, 6, len(url) - 6);
+        } else if(u.startsWith("hyper://")) {
+            rest = slice(url, 8, len(url) - 8);
+        } else {
+            Key bad = new Key("", "", "", false);
+            return bad;
+        }
+        String r = new String(rest);
+        int64 slash = r.indexOf("/");
+        string key = rest;
+        string path = "/";
+        if(slash >= 0) {
+            key = slice(rest, 0, slash);
+            path = slice(rest, slash, len(rest) - slash);
+        }
+        string disc = hcdrivediscovery(key);
+        if(disc == nil) {
+            Key bad = new Key(key, "", path, false);
+            return bad;
+        }
+        Key good = new Key(key, disc, path, true);
+        return good;
+    }
+}
+
+/*
+ * DriveController turns the drive manifest into a read-only 9P view.
+ * Install it with viewController(controller); serve();
+ */
+class DriveController {
+    ViewController;
+    prop string feedDir;
+    prop string manifest;
+    private Dict<string,FileTree> trees;
+
+    method DriveController(string feed, string manifestPath) {
+        feedDir = feed;
+        manifest = manifestPath;
+    }
+
+    private method string rel(string path) {
+        String p = new String(path);
+        if(p.startsWith("/")) {
+            return p.slice(1, p.length() - 1);
+        }
+        return path;
+    }
+
+    private method void ensureDirs(FileTree tree, string path) {
+        String p = new String(path);
+        int64 pos = 0;
+        int64 rel = 0;
+        while(rel >= 0) {
+            string sub = p.slice(pos, p.length() - pos);
+            String rest = new String(sub);
+            rel = rest.indexOf("/");
+            if(rel >= 0) {
+                int64 slash = pos + rel;
+                if(slash > 0) {
+                    tree.dir(p.slice(0, slash));
+                }
+                pos = slash + 1;
+            }
+        }
+    }
+
+    internal method FileTree display(string id, string caller) {
+        FileTree tree = new FileTree();
+        string text = hcdrivemanifest(feedDir, manifest);
+        String m = new String(text);
+        int64 i = 0;
+        int64 total = m.length() + 1;
+        while(i < total) {
+            string line = m.line(i);
+            if(len(line) > 5 && cmp(slice(line, 0, 5), "path=") == 0) {
+                string path = rel(slice(line, 5, len(line) - 5));
+                ensureDirs(tree, path);
+                tree.live(path, false);
+            }
+            i = i + 1;
+        }
+        trees[id] = tree;
+        return tree;
+    }
+
+    internal method string readText(string id, string path) {
+        String p = new String(path);
+        if(p.startsWith("/")) {
+            return hcdriveread(feedDir, manifest, path);
+        }
+        return hcdriveread(feedDir, manifest, cat("/", path));
+    }
+
+    internal method int64 writeText(string id, string path, int64 offset, string text, bool truncate) {
+        return -1;
+    }
+}

@@ -85,7 +85,7 @@ struct Builtin {
     char *runtime;
     int argc;
     char *ret;
-    char *args[3];
+    char *args[6];
 };
 static Builtin builtins[] = {
     {"len",       "o9_str_len",   1, "int64",  {"string", nil}},
@@ -154,6 +154,31 @@ static Builtin builtins[] = {
     {"decrypt",   "o9_decrypt",   2, "string", {"string", "string"}},
     {"xpubkey",   "o9_xpubkey",   1, "string", {"string", nil}},
     {"exchange",  "o9_exchange",  2, "string", {"string", "string"}},
+    /* Hypercore feed + Tabula drive */
+    {"hcnew",     "o9_hc_create",       1, "int64",  {"string", nil}},
+    {"hcnewseed", "o9_hc_create_seed",  2, "int64",  {"string", "string"}},
+    {"hcopen",    "o9_hc_open_verify",  1, "int64",  {"string", nil}},
+    {"hcappend",  "o9_hc_append",       2, "int64",  {"string", "string"}},
+    {"hcget",     "o9_hc_get",          2, "string", {"string", "int64"}},
+    {"hclen",     "o9_hc_length",       1, "int64",  {"string", nil}},
+    {"hcbytelen", "o9_hc_bytelen",      1, "int64",  {"string", nil}},
+    {"hcleafhash","o9_hc_leafhash",     1, "string", {"string", nil}},
+    {"hcblocklen","o9_hc_blocklen",     2, "int64",  {"string", "int64"}},
+    {"hcblockhash","o9_hc_blockhash",   2, "string", {"string", "int64"}},
+    {"hckey",     "o9_hc_key",          1, "string", {"string", nil}},
+    {"hcdiscovery","o9_hc_discovery",   1, "string", {"string", nil}},
+    {"hcroot",    "o9_hc_root",         1, "string", {"string", nil}},
+    {"hcsig",     "o9_hc_signature",    1, "string", {"string", nil}},
+    {"hcverify",  "o9_hc_verify",       1, "int64",  {"string", nil}},
+    {"hcproof",   "o9_hc_proof",        2, "string", {"string", "int64"}},
+    {"hcverifyproof", "o9_hc_verifyproof", 2, "int64", {"string", "string"}},
+    {"hcdriveadd", "o9_hc_drive_add",   4, "int64",  {"string", "string", "string", "string"}},
+    {"hcdriveread","o9_hc_drive_read",  3, "string", {"string", "string", "string"}},
+    {"hcdrivediscovery","o9_hc_discovery_from_key", 1, "string", {"string", nil}},
+    {"hcdrivecount","o9_hc_drive_count", 2, "int64", {"string", "string"}},
+    {"hcdriveentry","o9_hc_drive_entry", 4, "string", {"string", "string", "int64", "string"}},
+    {"hcdriveentryint","o9_hc_drive_entryint", 4, "int64", {"string", "string", "int64", "string"}},
+    {"hcdrivemanifest","o9_hc_drive_manifest", 2, "string", {"string", "string"}},
 };
 
 static Builtin*
