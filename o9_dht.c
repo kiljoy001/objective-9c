@@ -1,0 +1,620 @@
+/* vendored from hyper9 dht.c: the Kademlia DHT used for hyperswarm. */
+#include <u.h>
+#include <libc.h>
+#include <ip.h>
+#include "monocypher.h"
+#include "o9_dht.h"
+#include "o9_punch.h"
+
+void randombytes(u8*, u64);
+
+static int
+putuint(u8 *p, uvlong n)
+{
+	int i;
+
+	if(n <= 0xfc){
+		p[0] = n;
+		return 1;
+	}
+	if(n <= 0xffff){
+		p[0] = 0xfd;
+		p[1] = n;
+		p[2] = n >> 8;
+		return 3;
+	}
+	if(n <= 0xffffffffULL){
+		p[0] = 0xfe;
+		for(i = 0; i < 4; i++)
+			p[1+i] = n >> (8*i);
+		return 5;
+	}
+	p[0] = 0xff;
+	for(i = 0; i < 8; i++)
+		p[1+i] = n >> (8*i);
+	return 9;
+}
+
+static int
+getuint(u8 *p, int n, uvlong *v)
+{
+	uvlong x;
+	int i, m;
+
+	if(n < 1)
+		return -1;
+	if(p[0] <= 0xfc){
+		*v = p[0];
+		return 1;
+	}
+	if(p[0] == 0xfd){
+		if(n < 3) return -1;
+		*v = p[1] | p[2] << 8;
+		return 3;
+	}
+	if(p[0] == 0xfe){
+		if(n < 5) return -1;
+		x = 0;
+		for(i = 0; i < 4; i++)
+			x |= (uvlong)p[1+i] << (8*i);
+		*v = x;
+		return 5;
+	}
+	if(n < 9) return -1;
+	x = 0;
+	for(i = 0; i < 8; i++)
+		x |= (uvlong)p[1+i] << (8*i);
+	*v = x;
+	return 9;
+}
+
+void
+dht_addrstr(DHTAddr *a, char *buf, int len)
+{
+	snprint(buf, len, "%d.%d.%d.%d:%d", a->ip[0], a->ip[1], a->ip[2], a->ip[3], a->port);
+}
+
+static int
+peeraddr(char *dir, DHTAddr *a, char *err, int errlen)
+{
+	char path[256], buf[128], *p, *ip;
+	int fd, n;
+
+	snprint(path, sizeof path, "%s/remote", dir);
+	fd = open(path, OREAD);
+	if(fd < 0){
+		snprint(err, errlen, "open %s: %r", path);
+		return -1;
+	}
+	n = read(fd, buf, sizeof buf - 1);
+	close(fd);
+	if(n <= 0){
+		snprint(err, errlen, "read remote: %r");
+		return -1;
+	}
+	buf[n] = 0;
+	p = strrchr(buf, '!');
+	if(p == nil){
+		snprint(err, errlen, "bad remote %s", buf);
+		return -1;
+	}
+	*p = 0;
+	ip = strrchr(buf, '!');
+	ip = ip == nil ? buf : ip + 1;
+	if(v4parseip(a->ip, ip) == nil){
+		snprint(err, errlen, "bad ip %s", ip);
+		return -1;
+	}
+	a->port = atoi(p + 1);
+	return 0;
+}
+
+static int
+connectudp(char *addr, DHTAddr *to, int *fdp, char *err, int errlen)
+{
+	char dir[256];
+	int fd, cfd;
+
+	fd = dial(addr, nil, dir, &cfd);
+	if(fd < 0){
+		snprint(err, errlen, "dial %s: %r", addr);
+		return -1;
+	}
+	close(cfd);
+	if(peeraddr(dir, to, err, errlen) < 0){
+		close(fd);
+		return -1;
+	}
+	*fdp = fd;
+	return 0;
+}
+
+static int
+encode(u8 *b, u16 tid, DHTAddr *to, uvlong command, u8 *target,
+	u8 *value, int vlen, int internal)
+{
+	int flags, o;
+
+	flags = (internal ? DHTFlagInternal : 0)
+		| (target != nil ? DHTFlagTarget : 0)
+		| (value != nil ? DHTFlagValue : 0);
+	o = 0;
+	b[o++] = DHTRequest;
+	b[o++] = flags;
+	b[o++] = tid;
+	b[o++] = tid >> 8;
+	memmove(b + o, to->ip, 4);
+	o += 4;
+	b[o++] = to->port;
+	b[o++] = to->port >> 8;
+	o += putuint(b + o, command);
+	if(target != nil){
+		memmove(b + o, target, 32);
+		o += 32;
+	}
+	if(value != nil){
+		o += putuint(b + o, vlen);
+		memmove(b + o, value, vlen);
+		o += vlen;
+	}
+	return o;
+}
+
+static int
+decode(u8 *b, int n, DHTReply *r, char *err, int errlen)
+{
+	uvlong flags, v, count;
+	int m, o, i;
+
+	memset(r, 0, sizeof *r);
+	if(n < 10 || b[0] != DHTResponse){
+		snprint(err, errlen, "not a DHT response");
+		return -1;
+	}
+	o = 1;
+	if((m = getuint(b + o, n - o, &flags)) < 0)
+		goto bad;
+	o += m;
+	r->tid = b[o] | b[o+1] << 8;
+	o += 2;
+	memmove(r->to.ip, b + o, 4);
+	r->to.port = b[o+4] | b[o+5] << 8;
+	o += 6;
+	if(flags & DHTFlagID){
+		if(o + 32 > n) goto bad;
+		memmove(r->id, b + o, 32);
+		r->hasid = 1;
+		o += 32;
+	}
+	if(flags & DHTFlagToken){
+		if(o + 32 > n) goto bad;
+		memmove(r->token, b + o, 32);
+		r->hastoken = 1;
+		o += 32;
+	}
+	if(flags & 4){
+		if((m = getuint(b + o, n - o, &count)) < 0)
+			goto bad;
+		o += m;
+		if(count > 1024 || (uvlong)(n - o) < count * 6)
+			goto bad;
+		r->closer = mallocz(count * sizeof(DHTNode), 1);
+		if(count > 0 && r->closer == nil)
+			sysfatal("dht: %r");
+		r->ncloser = count;
+		for(i = 0; i < count; i++){
+			memmove(r->closer[i].addr.ip, b + o, 4);
+			r->closer[i].addr.port = b[o+4] | b[o+5] << 8;
+			o += 6;
+		}
+	}
+	if(flags & 8){
+		if((m = getuint(b + o, n - o, &v)) < 0)
+			goto bad;
+		o += m;
+		r->error = v;
+	}
+	if(flags & 16){
+		if((m = getuint(b + o, n - o, &v)) < 0)
+			goto bad;
+		o += m;
+		if(v > (uvlong)(n - o))
+			goto bad;
+		r->value = mallocz(v, 1);
+		if(v > 0 && r->value == nil)
+			sysfatal("dht: %r");
+		memmove(r->value, b + o, v);
+		r->vlen = v;
+		o += v;
+	}
+	return 0;
+
+bad:
+	snprint(err, errlen, "bad DHT reply");
+	dht_freereply(r);
+	return -1;
+}
+
+static int
+query2(char *addr, uvlong command, int internal, u8 *target,
+	u8 *value, int vlen, DHTReply *r, char *err, int errlen)
+{
+	u8 req[256], buf[4096];
+	DHTAddr to;
+	u16 tid;
+	int fd, n, len;
+
+	if(connectudp(addr, &to, &fd, err, errlen) < 0)
+		return -1;
+	randombytes((u8*)&tid, sizeof tid);
+	len = encode(req, tid, &to, command, target, value, vlen, internal);
+	if(write(fd, req, len) != len){
+		snprint(err, errlen, "write: %r");
+		close(fd);
+		return -1;
+	}
+	alarm(4000);
+	n = read(fd, buf, sizeof buf);
+	alarm(0);
+	if(n < 0){
+		snprint(err, errlen, "timeout or read: %r");
+		close(fd);
+		return -1;
+	}
+	close(fd);
+	if(decode(buf, n, r, err, errlen) < 0)
+		return -1;
+	r->peer = to;
+	if(r->tid != tid){
+		snprint(err, errlen, "tid mismatch");
+		dht_freereply(r);
+		return -1;
+	}
+	return 0;
+}
+
+int
+dht_ping(char *addr, DHTReply *r, char *err, int errlen)
+{
+	return query2(addr, DHTPing, 1, nil, nil, 0, r, err, errlen);
+}
+
+int
+dht_findnode(char *addr, u8 target[32], DHTReply *r, char *err, int errlen)
+{
+	return query2(addr, DHTFindNode, 1, target, nil, 0, r, err, errlen);
+}
+
+int
+dht_request(char *addr, uvlong command, int internal, u8 *target,
+	u8 *value, int vlen, DHTReply *r, char *err, int errlen)
+{
+	return query2(addr, command, internal, target, value, vlen, r, err, errlen);
+}
+
+int
+dht_request_punch(Punch *p, DHTAddr *to, uvlong command, int internal,
+	u8 *target, u8 *value, int vlen, DHTReply *r, char *err, int errlen)
+{
+	u8 req[2048], buf[4096];
+	DHTAddr from;
+	u16 tid;
+	int n, len;
+
+	randombytes((u8*)&tid, sizeof tid);
+	len = encode(req, tid, to, command, target, value, vlen, internal);
+	if(punch_send(p, to, req, len) < 0){
+		snprint(err, errlen, "punch send: %r");
+		return -1;
+	}
+	for(;;){
+		n = punch_recv(p, &from, buf, sizeof buf, 5000);
+		if(n < 0){
+			snprint(err, errlen, "punch recv: %r");
+			return -1;
+		}
+		if(decode(buf, n, r, err, errlen) < 0)
+			continue;	/* probe or stray datagram */
+		if(r->tid != tid){
+			dht_freereply(r);
+			continue;
+		}
+		r->peer = *to;
+		return 0;
+	}
+}
+
+void
+dht_namespace(u8 out[32], char *name, int id)
+{
+	u8 seed[32], buf[33];
+
+	crypto_blake2b(seed, 32, (u8*)name, strlen(name));
+	memmove(buf, seed, 32);
+	buf[32] = id;
+	crypto_blake2b(out, 32, buf, 33);
+}
+
+void
+dht_freereply(DHTReply *r)
+{
+	free(r->closer);
+	free(r->value);
+	r->closer = nil;
+	r->value = nil;
+}
+
+void
+dht_idfromaddr(u8 out[32], DHTAddr *a)
+{
+	u8 b[6];
+
+	memmove(b, a->ip, 4);
+	b[4] = a->port;
+	b[5] = a->port >> 8;
+	crypto_blake2b(out, 32, b, 6);
+}
+
+void
+dht_init(DHT *d)
+{
+	memset(d, 0, sizeof *d);
+	randombytes(d->id, 32);
+}
+
+static int
+sameaddr(DHTAddr *a, DHTAddr *b)
+{
+	return memcmp(a->ip, b->ip, 4) == 0 && a->port == b->port;
+}
+
+static DHTNode*
+addnode(DHT *d, DHTAddr *a, u8 *id)
+{
+	DHTNode *n;
+	int i;
+
+	for(i = 0; i < d->nnodes; i++)
+		if(sameaddr(&d->nodes[i].addr, a)){
+			n = &d->nodes[i];
+			if(id != nil && !n->hasid){
+				memmove(n->id, id, 32);
+				n->hasid = 1;
+			}
+			return n;
+		}
+	if(d->nnodes >= (int)(sizeof d->nodes / sizeof d->nodes[0]))
+		return nil;
+	n = &d->nodes[d->nnodes++];
+	memset(n, 0, sizeof *n);
+	n->addr = *a;
+	if(id != nil){
+		memmove(n->id, id, 32);
+		n->hasid = 1;
+	} else
+		dht_idfromaddr(n->id, a);
+	return n;
+}
+
+static int
+cmpdist(u8 *target, u8 *a, u8 *b)
+{
+	int i, x, y;
+
+	for(i = 0; i < 32; i++){
+		x = target[i] ^ a[i];
+		y = target[i] ^ b[i];
+		if(x != y)
+			return x - y;
+	}
+	return 0;
+}
+
+static DHTNode*
+closestunqueried(DHT *d, u8 *target)
+{
+	DHTNode *best;
+	int i;
+
+	best = nil;
+	for(i = 0; i < d->nnodes; i++){
+		if(d->nodes[i].queried)
+			continue;
+		if(best == nil || cmpdist(target, d->nodes[i].id, best->id) < 0)
+			best = &d->nodes[i];
+	}
+	return best;
+}
+
+static void
+addrstr(DHTAddr *a, char *buf, int len)
+{
+	snprint(buf, len, "udp!%d.%d.%d.%d!%d", a->ip[0], a->ip[1], a->ip[2], a->ip[3], a->port);
+}
+
+static void
+addreply(DHT *d, DHTReply *r, u8 *target, int markpeer)
+{
+	DHTNode *n;
+	int i;
+
+	n = addnode(d, &r->peer, r->hasid ? r->id : nil);
+	if(n != nil && markpeer)
+		n->queried = 1;
+	for(i = 0; i < r->ncloser; i++)
+		addnode(d, &r->closer[i].addr, nil);
+	USED(target);
+}
+
+int
+dht_lookup(DHT *d, u8 target[32], DHTNode *out, int max, char *err, int errlen)
+{
+	static char *boot[] = {
+		"node1.hyperdht.org!49737",
+		"node2.hyperdht.org!49737",
+		"node3.hyperdht.org!49737",
+	};
+	char addr[128], e[128];
+	DHTReply r;
+	DHTNode *c;
+	int i, q, round, n, used[512];
+
+	d->nnodes = 0;
+	for(i = 0; i < 3; i++){
+		snprint(addr, sizeof addr, "udp!%s", boot[i]);
+		if(dht_findnode(addr, target, &r, e, sizeof e) < 0)
+			continue;
+		addreply(d, &r, target, 1);
+		dht_freereply(&r);
+	}
+	if(d->nnodes == 0){
+		snprint(err, errlen, "bootstrap failed: %s", e);
+		return -1;
+	}
+
+	for(round = 0; round < 4; round++){
+		for(q = 0; q < 8; q++){
+			c = closestunqueried(d, target);
+			if(c == nil)
+				break;
+			c->queried = 1;
+			addrstr(&c->addr, addr, sizeof addr);
+			if(dht_findnode(addr, target, &r, e, sizeof e) < 0)
+				continue;
+			addreply(d, &r, target, 0);
+			if(r.hasid){
+				memmove(c->id, r.id, 32);
+				c->hasid = 1;
+			}
+			dht_freereply(&r);
+		}
+	}
+
+	memset(used, 0, sizeof used);
+	for(n = 0; n < max && n < d->nnodes; n++){
+		c = nil;
+		for(i = 0; i < d->nnodes; i++){
+			if(used[i])
+				continue;
+			if(c == nil || cmpdist(target, d->nodes[i].id, c->id) < 0)
+				c = &d->nodes[i];
+		}
+		if(c == nil)
+			break;
+		out[n] = *c;
+		used[c - d->nodes] = 1;
+	}
+	return n;
+}
+
+static int
+parsepeers(u8 *p, int n, DHTPeer **out, int *nout)
+{
+	DHTPeer *ps, *np;
+	uvlong count, i, j, nrelay;
+	int m, o, len;
+
+	ps = nil;
+	len = 0;
+	if((m = getuint(p, n, &count)) < 0)
+		return -1;
+	p += m, n -= m;
+	if(count > 1024)
+		return -1;
+	for(i = 0; i < count; i++){
+		if(n < 32)
+			goto bad;
+		np = realloc(ps, (len + 1) * sizeof(DHTPeer));
+		if(np == nil)
+			sysfatal("dht: %r");
+		ps = np;
+		memset(&ps[len], 0, sizeof(DHTPeer));
+		memmove(ps[len].publicKey, p, 32);
+		p += 32, n -= 32;
+		if((m = getuint(p, n, &nrelay)) < 0)
+			goto bad;
+		p += m, n -= m;
+		if(nrelay > 256 || (uvlong)n < nrelay * 6)
+			goto bad;
+		ps[len].relay = mallocz(nrelay * sizeof(DHTAddr), 1);
+		if(nrelay > 0 && ps[len].relay == nil)
+			sysfatal("dht: %r");
+		ps[len].nrelay = nrelay;
+		for(j = 0; j < nrelay; j++){
+			memmove(ps[len].relay[j].ip, p, 4);
+			ps[len].relay[j].port = p[4] | p[5] << 8;
+			p += 6, n -= 6;
+		}
+		len++;
+	}
+	*out = ps;
+	*nout = len;
+	return 0;
+
+bad:
+	for(i = 0; i < (uvlong)len; i++)
+		free(ps[i].relay);
+	free(ps);
+	return -1;
+}
+
+void
+dht_freepeers(DHTPeer *peers, int n)
+{
+	int i;
+
+	for(i = 0; i < n; i++)
+		free(peers[i].relay);
+	free(peers);
+}
+
+int
+dht_lookup_topic(DHT *d, u8 target[32], DHTPeer *peers, int maxpeers,
+	DHTNode *nodes, int maxnodes, char *err, int errlen)
+{
+	char addr[128], e[128];
+	DHTReply r;
+	DHTPeer *found, *np;
+	int i, j, k, n, nfound, total;
+
+	n = dht_lookup(d, target, nodes, maxnodes, err, errlen);
+	if(n < 0)
+		return -1;
+	found = nil;
+	nfound = 0;
+	for(i = 0; i < n; i++){
+		addrstr(&nodes[i].addr, addr, sizeof addr);
+		if(query2(addr, 3, 0, target, nil, 0, &r, e, sizeof e) < 0)
+			continue;
+		if(r.value != nil && r.vlen > 0
+		&& parsepeers(r.value, r.vlen, &np, &k) == 0){
+			for(j = 0; j < k; j++){
+				int dup = 0;
+
+				for(total = 0; total < nfound; total++)
+					if(memcmp(found[total].publicKey, np[j].publicKey, 32) == 0){
+						dup = 1;
+						break;
+					}
+				if(dup){
+					free(np[j].relay);
+					continue;
+				}
+				if(nfound >= maxpeers){
+					free(np[j].relay);
+					continue;
+				}
+				found = realloc(found, (nfound + 1) * sizeof(DHTPeer));
+				if(found == nil)
+					sysfatal("dht: %r");
+				found[nfound++] = np[j];
+			}
+			free(np);
+		}
+		dht_freereply(&r);
+	}
+	for(i = 0; i < nfound; i++)
+		peers[i] = found[i];
+	free(found);
+	return nfound;
+}
