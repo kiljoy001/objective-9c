@@ -197,6 +197,24 @@ cp "$ROOT/o9c/o9_type.c" "$ROOT/o9c/o9_type.h" "$ROOT/o9c/node.h" \
 	9l -o "$BUILD/o9c" y.tab.o o9_type.o -lbio
 )
 
+echo "host-test: Noise XX vectors"
+noise_dir="$BUILD/noise"
+mkdir -p "$noise_dir"
+$CC -I"$ROOT" -o "$noise_dir/noise.o" "$ROOT/o9_noise.c"
+$CC -I"$ROOT" -o "$noise_dir/tn.o" "$ROOT/tweetnacl_p9.c"
+$CC -DMONO_PLAN9 -I"$ROOT" -o "$noise_dir/mono.o" "$ROOT/monocypher.c"
+$CC -I"$ROOT" -o "$noise_dir/test.o" "$ROOT/o9c/test/noise_test.c"
+$CC -I"$ROOT" -o "$noise_dir/rnd.o" "$ROOT/o9c/test/noise_random.c"
+$LD -o "$noise_dir/test" "$noise_dir/test.o" "$noise_dir/noise.o" \
+	"$noise_dir/tn.o" "$noise_dir/mono.o" "$noise_dir/rnd.o" \
+	-L"$PLAN9_LIB" -l9 -lthread -lbio -lpthread -lm
+if ! "$noise_dir/test" | grep -qx PASS; then
+	echo "host-test: noise vectors FAILED" >&2
+	"$noise_dir/test" >&2
+	exit 1
+fi
+echo "host-test: noise vectors OK"
+
 echo "host-test: UI model/e2e tests"
 rm -rf "$BUILD/ui"
 mkdir -p "$BUILD/ui"

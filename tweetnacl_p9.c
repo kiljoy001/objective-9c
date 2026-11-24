@@ -828,3 +828,34 @@ int crypto_sign_open(u8 *m,u64 *mlen,const u8 *sm,u64 n,const u8 *pk)
   *mlen = n;
   return 0;
 }
+
+
+/*
+ * Ed25519 scalar multiplication, used by Noise's Ed25519 DH
+ * (libsodium crypto_scalarmult_ed25519_noclamp).  unpackneg decodes -P,
+ * so flip the encoded sign bit after packing.
+ */
+int
+crypto_scalarmult_ed25519_noclamp(u8 *q, const u8 *n, const u8 *p)
+{
+	gf r[4], s[4];
+
+	if(unpackneg(s, p) != 0)
+		return -1;
+	scalarmult(r, s, n);
+	pack(q, r);
+	q[31] ^= 0x80;
+	return 0;
+}
+
+int
+crypto_scalarmult_ed25519(u8 *q, const u8 *sk, const u8 *p)
+{
+	u8 h[64];
+
+	crypto_hash(h, sk, 32);
+	h[0] &= 248;
+	h[31] &= 127;
+	h[31] |= 64;
+	return crypto_scalarmult_ed25519_noclamp(q, h, p);
+}

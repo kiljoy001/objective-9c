@@ -93,6 +93,9 @@ hypercore-test:V:	o9c libo9.a
 hypercore-c-test:V:
 	rc ./o9c/test/run_hypercore_c.rc
 
+noise-c-test:V:
+	rc ./o9c/test/run_noise_c.rc
+
 plan9-c-test:V:	o9c libo9.a
 	rc ./o9c/test/run_plan9_c.rc
 
@@ -318,6 +321,7 @@ RUNTIME_OBJ=\
 	o9_crypto.$O\
 	o9_hypercore.$O\
 	o9_hypercore_lang.$O\
+	o9_noise.$O\
 	tweetnacl_p9.$O\
 	monocypher.$O\
 
@@ -375,6 +379,9 @@ o9_hypercore_lang.$O:	o9_hypercore_lang.c o9.h o9_hypercore.h monocypher.h
 
 tweetnacl_p9.$O:	tweetnacl_p9.c tweetnacl_p9.h
 	$CC tweetnacl_p9.c
+
+o9_noise.$O:	o9_noise.c o9_noise.h tweetnacl_p9.h monocypher.h
+	$CC o9_noise.c
 
 monocypher.$O:	monocypher.c monocypher.h
 	$CC -DMONO_PLAN9 monocypher.c
