@@ -197,23 +197,41 @@ cp "$ROOT/o9c/o9_type.c" "$ROOT/o9c/o9_type.h" "$ROOT/o9c/node.h" \
 	9l -o "$BUILD/o9c" y.tab.o o9_type.o -lbio
 )
 
-echo "host-test: Noise XX vectors"
+echo "host-test: wire crypto vectors"
+# Noise XX, secretstream and the combined stream.  These are plain C, not
+# O9-generated, so no host_compat.h and no libthread.
 noise_dir="$BUILD/noise"
 mkdir -p "$noise_dir"
-$CC -I"$ROOT" -o "$noise_dir/noise.o" "$ROOT/o9_noise.c"
-$CC -I"$ROOT" -o "$noise_dir/tn.o" "$ROOT/tweetnacl_p9.c"
-$CC -DMONO_PLAN9 -I"$ROOT" -o "$noise_dir/mono.o" "$ROOT/monocypher.c"
-$CC -I"$ROOT" -o "$noise_dir/test.o" "$ROOT/o9c/test/noise_test.c"
-$CC -I"$ROOT" -o "$noise_dir/rnd.o" "$ROOT/o9c/test/noise_random.c"
-$LD -o "$noise_dir/test" "$noise_dir/test.o" "$noise_dir/noise.o" \
-	"$noise_dir/tn.o" "$noise_dir/mono.o" "$noise_dir/rnd.o" \
-	-L"$PLAN9_LIB" -l9 -lthread -lbio -lpthread -lm
-if ! "$noise_dir/test" | grep -qx PASS; then
-	echo "host-test: noise vectors FAILED" >&2
-	"$noise_dir/test" >&2
-	exit 1
-fi
-echo "host-test: noise vectors OK"
+WCC="9c -D_STDINT_PLAN9_H"
+WCC="$WCC -I$ROOT/libtab -I$ROOT"
+for f in o9_noise o9_secretstream o9_nstream tweetnacl_p9; do
+	$WCC -o "$noise_dir/$f.o" "$ROOT/$f.c"
+done
+$WCC -DMONO_PLAN9 -I"$ROOT/libtab" -o "$noise_dir/mono.o" "$ROOT/libtab/monocypher.c"
+$WCC -o "$noise_dir/rnd.o" "$ROOT/o9c/test/noise_random.c"
+for wc in noise secretstream nstream; do
+	$WCC -o "$noise_dir/${wc}_test.o" "$ROOT/o9c/test/${wc}_test.c"
+done
+$LD -o "$noise_dir/noise_test" "$noise_dir/noise_test.o" \
+	"$noise_dir/o9_noise.o" "$noise_dir/tweetnacl_p9.o" \
+	"$noise_dir/mono.o" "$noise_dir/rnd.o" \
+	-L"$PLAN9_LIB" -l9 -lbio -lpthread -lm
+$LD -o "$noise_dir/secretstream_test" "$noise_dir/secretstream_test.o" \
+	"$noise_dir/o9_secretstream.o" "$noise_dir/mono.o" \
+	-L"$PLAN9_LIB" -l9 -lbio -lpthread -lm
+$LD -o "$noise_dir/nstream_test" "$noise_dir/nstream_test.o" \
+	"$noise_dir/o9_nstream.o" "$noise_dir/o9_noise.o" \
+	"$noise_dir/o9_secretstream.o" "$noise_dir/tweetnacl_p9.o" \
+	"$noise_dir/mono.o" "$noise_dir/rnd.o" \
+	-L"$PLAN9_LIB" -l9 -lbio -lpthread -lm
+for wc in noise secretstream nstream; do
+	if ! "$noise_dir/${wc}_test" | grep -qx PASS; then
+		echo "host-test: $wc vectors FAILED" >&2
+		"$noise_dir/${wc}_test" >&2
+		exit 1
+	fi
+done
+echo "host-test: wire crypto vectors OK"
 
 echo "host-test: UI model/e2e tests"
 rm -rf "$BUILD/ui"

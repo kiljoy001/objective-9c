@@ -1,10 +1,22 @@
 #!/bin/rc
-# C-level Noise XX vector test: the handshake must produce exactly the
-# messages and keys that hyper9 and Node's noise-handshake produce.
-6c -o /tmp/o9-noise.6 o9_noise.c || exit
-6c -o /tmp/o9-noise-tn.6 tweetnacl_p9.c || exit
-6c -DMONO_PLAN9 -o /tmp/o9-noise-mono.6 monocypher.c || exit
-6c -o /tmp/o9-noise-test.6 o9c/test/noise_test.c || exit
-6c -o /tmp/o9-noise-rnd.6 o9c/test/noise_random.c || exit
-6l -o /tmp/o9-noise-test /tmp/o9-noise-test.6 /tmp/o9-noise.6 /tmp/o9-noise-tn.6 /tmp/o9-noise-mono.6 /tmp/o9-noise-rnd.6 || exit
-/tmp/o9-noise-test
+# C-level wire-crypto vector tests: Noise XX, secretstream framing and
+# the combined handshake+stream.  The vectors are hyper9's, which match
+# Node's noise-handshake and secretstream.
+6c -o /tmp/o9-w-noise.6 o9_noise.c || exit
+6c -o /tmp/o9-w-ss.6 o9_secretstream.c || exit
+6c -o /tmp/o9-w-ns.6 o9_nstream.c || exit
+6c -o /tmp/o9-w-tn.6 tweetnacl_p9.c || exit
+6c -DMONO_PLAN9 -o /tmp/o9-w-mono.6 monocypher.c || exit
+6c -o /tmp/o9-w-rnd.6 o9c/test/noise_random.c || exit
+
+6c -o /tmp/o9-w-nt.6 o9c/test/noise_test.c || exit
+6l -o /tmp/o9-w-nt /tmp/o9-w-nt.6 /tmp/o9-w-noise.6 /tmp/o9-w-tn.6 /tmp/o9-w-mono.6 /tmp/o9-w-rnd.6 || exit
+/tmp/o9-w-nt || exit
+
+6c -o /tmp/o9-w-st.6 o9c/test/secretstream_test.c || exit
+6l -o /tmp/o9-w-st /tmp/o9-w-st.6 /tmp/o9-w-ss.6 /tmp/o9-w-mono.6 || exit
+/tmp/o9-w-st || exit
+
+6c -o /tmp/o9-w-nst.6 o9c/test/nstream_test.c || exit
+6l -o /tmp/o9-w-nst /tmp/o9-w-nst.6 /tmp/o9-w-ns.6 /tmp/o9-w-noise.6 /tmp/o9-w-ss.6 /tmp/o9-w-tn.6 /tmp/o9-w-mono.6 /tmp/o9-w-rnd.6 || exit
+/tmp/o9-w-nst
