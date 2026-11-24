@@ -1,0 +1,7 @@
+// The swarm entry point validates the key before doing any network work.
+main {
+    int64 h = hxswarm("00");
+    print("bad-key ", h < 0, "\n");
+    print("err-set ", len(hxswarmerr(h)) > 0, "\n");
+    hxswarmclose(h);
+}

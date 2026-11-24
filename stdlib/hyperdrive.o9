@@ -304,3 +304,41 @@ class Remote {
         handle = -1;
     }
 }
+
+/*
+ * Swarm is a drive reached by key through the DHT and holepunching --
+ * no peer address needed.  Same object surface as Remote.
+ */
+class Swarm {
+    prop int64 handle;
+
+    method Swarm() {
+        handle = -1;
+    }
+
+    method bool open(string keyhex) {
+        handle = hxswarm(keyhex);
+        return handle >= 0;
+    }
+
+    method bool ok() {
+        return handle >= 0;
+    }
+
+    method string read(string path) {
+        return hxswarmread(handle, path);
+    }
+
+    method string list(string path) {
+        return hxswarmlist(handle, path);
+    }
+
+    method string err() {
+        return hxswarmerr(handle);
+    }
+
+    method void close() {
+        hxswarmclose(handle);
+        handle = -1;
+    }
+}

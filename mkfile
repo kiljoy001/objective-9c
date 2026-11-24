@@ -331,6 +331,7 @@ RUNTIME_OBJ=\
 	o9_udx9.$O\
 	o9_punch.$O\
 	o9_holepunch.$O\
+	o9_hswarm.$O\
 	tweetnacl_p9.$O\
 	monocypher.$O\
 
@@ -424,6 +425,9 @@ o9_holepunch.$O:	o9_holepunch.c o9_holepunch.h o9_dht.h monocypher.h tweetnacl_p
 
 o9_dht.$O:	o9_dht.c o9_dht.h o9_punch.h tweetnacl_p9.h monocypher.h
 	$CC o9_dht.c
+
+o9_hswarm.$O:	o9_hswarm.c o9_hswarm.h o9_dht.h o9_udx9.h o9_punch.h o9_holepunch.h o9_noise.h o9_secretstream.h o9_protomux.h o9_hdrive.h o9_hcwire.h monocypher.h tweetnacl_p9.h
+	$CC o9_hswarm.c
 
 tweetnacl_p9.$O:	tweetnacl_p9.c tweetnacl_p9.h
 	$CC tweetnacl_p9.c

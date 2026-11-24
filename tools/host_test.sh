@@ -156,7 +156,7 @@ $CC -D_STDINT_PLAN9_H -DMONO_PLAN9 -I"$ROOT/libtab" -o "$BUILD/monocypher.o" "$R
 $CC -I"$ROOT" -I"$ROOT/libtab" -o "$BUILD/host_stubs.o" "$ROOT/o9c/test/host_stubs.c"
 $CC -D_STDINT_PLAN9_H -I"$ROOT" -o "$BUILD/tweetnacl_p9.o" "$ROOT/tweetnacl_p9.c"
 $CC -I"$ROOT" -o "$BUILD/host_randombytes.o" "$ROOT/o9c/test/host_randombytes.c"
-for wf in o9_noise o9_secretstream o9_nstream o9_wire o9_protomux o9_hcwire o9_hyperbee o9_hdrive o9_hclient o9_dht o9_udx9 o9_punch o9_holepunch; do
+for wf in o9_noise o9_secretstream o9_nstream o9_wire o9_protomux o9_hcwire o9_hyperbee o9_hdrive o9_hclient o9_dht o9_udx9 o9_punch o9_holepunch o9_hswarm; do
 	$CC -D_STDINT_PLAN9_H -I"$ROOT" -I"$ROOT/libtab" -o "$BUILD/$wf.o" "$ROOT/$wf.c"
 done
 
@@ -237,7 +237,8 @@ for ui_src in "$ROOT"/stdlib/e2e_draw*.o9 \
               "$ROOT"/stdlib/e2e_edexchange.o9 \
               "$ROOT"/stdlib/e2e_ed25519.o9 \
               "$ROOT"/stdlib/e2e_nstream.o9 \
-              "$ROOT"/stdlib/e2e_hxdial.o9; do
+              "$ROOT"/stdlib/e2e_hxdial.o9 \
+              "$ROOT"/stdlib/e2e_hxswarm.o9; do
 	ui_name=$(basename "$ui_src" .o9)
 	ui_expected="$ROOT/stdlib/$ui_name.expected"
 	[ -f "$ui_expected" ] || continue
