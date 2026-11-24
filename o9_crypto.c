@@ -1044,3 +1044,128 @@ o9_vault_close(O9Vault *v)
 	}
 	free(v);
 }
+
+/*
+ * Wire-protocol primitives.
+ *
+ * Noise and the hypercore stream need a few raw monocypher operations that
+ * the text API deliberately hid: BLAKE2b with a caller-chosen digest size,
+ * HMAC-BLAKE2b (the Noise HKDF), and the ChaCha20/Poly1305 pair underneath
+ * secretstream.  They are only useful for building protocols, so they are
+ * plain functions with no key/format policy of their own; the policy lives
+ * in stdlib/noise.o9.
+ */
+
+static void
+hmac_blake2b(uchar *out, int outlen, uchar *key, int keylen, uchar *data, int datalen)
+{
+	uchar k[128], ipad[128], opad[128], inner[64];
+	crypto_blake2b_ctx ctx;
+	int i;
+
+	memset(k, 0, sizeof k);
+	if(keylen > 128)
+		crypto_blake2b(k, 64, key, keylen);
+	else if(keylen > 0)
+		memmove(k, key, keylen);
+	for(i = 0; i < 128; i++){
+		ipad[i] = k[i] ^ 0x36;
+		opad[i] = k[i] ^ 0x5c;
+	}
+	crypto_blake2b_init(&ctx, 64);
+	crypto_blake2b_update(&ctx, ipad, 128);
+	if(datalen > 0)
+		crypto_blake2b_update(&ctx, data, datalen);
+	crypto_blake2b_final(&ctx, inner);
+	crypto_blake2b_init(&ctx, 64);
+	crypto_blake2b_update(&ctx, opad, 128);
+	crypto_blake2b_update(&ctx, inner, 64);
+	crypto_blake2b_final(&ctx, out);
+	if(outlen < 64)
+		memset(out + outlen, 0, 64 - outlen);
+}
+
+/* hashx(msg, outlen) -> hex BLAKE2b of outlen bytes (1..64). */
+O9String*
+o9_hashx(O9String *msg, int64 outlen)
+{
+	uchar h[64];
+	char hex[129];
+	char *cmsg;
+	int n;
+
+	if(msg == nil)
+		return nil;
+	n = (int)outlen;
+	if(n < 1) n = 1;
+	if(n > 64) n = 64;
+	cmsg = o9_string_data(msg);
+	crypto_blake2b(h, n, (uchar*)cmsg, o9_string_len(msg));
+	tohex(h, n, hex);
+	return o9_string_take(strdup(hex));
+}
+
+/* hmac(key, msg) -> hex HMAC-BLAKE2b (64-byte tag, Noise HKDF). */
+O9String*
+o9_hmac(O9String *keyhex, O9String *msg)
+{
+	uchar key[64], out[64];
+	char hex[129];
+	int klen;
+
+	if(keyhex == nil || msg == nil)
+		return nil;
+	klen = fromhex(o9_string_data(keyhex), key, sizeof key);
+	if(klen < 0)
+		return nil;
+	hmac_blake2b(out, 64, key, klen, (uchar*)o9_string_data(msg), o9_string_len(msg));
+	crypto_wipe(key, sizeof key);
+	tohex(out, 64, hex);
+	return o9_string_take(strdup(hex));
+}
+
+/* chacha(key, nonce, counter, msg) -> hex ChaCha20-IETF keystream XOR. */
+O9String*
+o9_chacha(O9String *keyhex, O9String *noncehex, int64 counter, O9String *msg)
+{
+	uchar key[32], nonce[12], *out;
+	char *hex;
+	int n, klen, nlen;
+
+	if(keyhex == nil || noncehex == nil || msg == nil)
+		return nil;
+	klen = fromhex(o9_string_data(keyhex), key, sizeof key);
+	nlen = fromhex(o9_string_data(noncehex), nonce, sizeof nonce);
+	if(klen != 32 || nlen != 12)
+		return nil;
+	n = o9_string_len(msg);
+	out = malloc(n + 1);
+	hex = malloc(2*n + 1);
+	if(out == nil || hex == nil){
+		free(out);
+		free(hex);
+		return nil;
+	}
+	crypto_chacha20_ietf(out, (uchar*)o9_string_data(msg), n, key, nonce, (uint32_t)counter);
+	tohex(out, n, hex);
+	free(out);
+	crypto_wipe(key, sizeof key);
+	return o9_string_take(hex);
+}
+
+/* poly1305(key, msg) -> hex 16-byte tag. */
+O9String*
+o9_poly1305(O9String *keyhex, O9String *msg)
+{
+	uchar key[32], mac[16];
+	char hex[33];
+
+	if(keyhex == nil || msg == nil)
+		return nil;
+	if(fromhex(o9_string_data(keyhex), key, sizeof key) != 32)
+		return nil;
+	crypto_poly1305(mac, (uchar*)o9_string_data(msg), o9_string_len(msg), key);
+	crypto_wipe(key, sizeof key);
+	tohex(mac, 16, hex);
+	return o9_string_take(strdup(hex));
+}

@@ -154,6 +154,11 @@ static Builtin builtins[] = {
     {"decrypt",   "o9_decrypt",   2, "string", {"string", "string"}},
     {"xpubkey",   "o9_xpubkey",   1, "string", {"string", nil}},
     {"exchange",  "o9_exchange",  2, "string", {"string", "string"}},
+    /* raw primitives for protocol construction (stdlib/noise.o9) */
+    {"hashx",     "o9_hashx",     2, "string", {"string", "int64"}},
+    {"hmac",      "o9_hmac",      2, "string", {"string", "string"}},
+    {"chacha",    "o9_chacha",    4, "string", {"string", "string", "int64", "string"}},
+    {"poly1305",  "o9_poly1305",  2, "string", {"string", "string"}},
     /* Hypercore feed + Tabula drive */
     {"hcnew",     "o9_hc_create",       1, "int64",  {"string", nil}},
     {"hcnewseed", "o9_hc_create_seed",  2, "int64",  {"string", "string"}},

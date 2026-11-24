@@ -197,42 +197,6 @@ cp "$ROOT/o9c/o9_type.c" "$ROOT/o9c/o9_type.h" "$ROOT/o9c/node.h" \
 	9l -o "$BUILD/o9c" y.tab.o o9_type.o -lbio
 )
 
-echo "host-test: wire crypto vectors"
-# Noise XX, secretstream and the combined stream.  These are plain C, not
-# O9-generated, so no host_compat.h and no libthread.
-noise_dir="$BUILD/noise"
-mkdir -p "$noise_dir"
-WCC="9c -D_STDINT_PLAN9_H"
-WCC="$WCC -I$ROOT/libtab -I$ROOT"
-for f in o9_noise o9_secretstream o9_nstream tweetnacl_p9; do
-	$WCC -o "$noise_dir/$f.o" "$ROOT/$f.c"
-done
-$WCC -DMONO_PLAN9 -I"$ROOT/libtab" -o "$noise_dir/mono.o" "$ROOT/libtab/monocypher.c"
-$WCC -o "$noise_dir/rnd.o" "$ROOT/o9c/test/noise_random.c"
-for wc in noise secretstream nstream; do
-	$WCC -o "$noise_dir/${wc}_test.o" "$ROOT/o9c/test/${wc}_test.c"
-done
-$LD -o "$noise_dir/noise_test" "$noise_dir/noise_test.o" \
-	"$noise_dir/o9_noise.o" "$noise_dir/tweetnacl_p9.o" \
-	"$noise_dir/mono.o" "$noise_dir/rnd.o" \
-	-L"$PLAN9_LIB" -l9 -lbio -lpthread -lm
-$LD -o "$noise_dir/secretstream_test" "$noise_dir/secretstream_test.o" \
-	"$noise_dir/o9_secretstream.o" "$noise_dir/mono.o" \
-	-L"$PLAN9_LIB" -l9 -lbio -lpthread -lm
-$LD -o "$noise_dir/nstream_test" "$noise_dir/nstream_test.o" \
-	"$noise_dir/o9_nstream.o" "$noise_dir/o9_noise.o" \
-	"$noise_dir/o9_secretstream.o" "$noise_dir/tweetnacl_p9.o" \
-	"$noise_dir/mono.o" "$noise_dir/rnd.o" \
-	-L"$PLAN9_LIB" -l9 -lbio -lpthread -lm
-for wc in noise secretstream nstream; do
-	if ! "$noise_dir/${wc}_test" | grep -qx PASS; then
-		echo "host-test: $wc vectors FAILED" >&2
-		"$noise_dir/${wc}_test" >&2
-		exit 1
-	fi
-done
-echo "host-test: wire crypto vectors OK"
-
 echo "host-test: UI model/e2e tests"
 rm -rf "$BUILD/ui"
 mkdir -p "$BUILD/ui"
@@ -263,7 +227,8 @@ for ui_src in "$ROOT"/stdlib/e2e_draw*.o9 \
               "$ROOT"/stdlib/e2e_rune.o9 \
               "$ROOT"/stdlib/e2e_service.o9 \
               "$ROOT"/stdlib/e2e_sync.o9 \
-              "$ROOT"/stdlib/e2e_web.o9; do
+              "$ROOT"/stdlib/e2e_web.o9 \
+              "$ROOT"/stdlib/e2e_wirecrypto.o9; do
 	ui_name=$(basename "$ui_src" .o9)
 	ui_expected="$ROOT/stdlib/$ui_name.expected"
 	[ -f "$ui_expected" ] || continue
