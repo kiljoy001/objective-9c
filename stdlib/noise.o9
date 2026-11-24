@@ -1,0 +1,70 @@
+// noise.o9 — the vendored Noise XX stream, as an object.
+//
+// The handshake and framing come from o9_nstream.c (vendored from hyper9,
+// pinned by stdlib/e2e_nstream.o9); this class is the stdlib surface.
+// Every value crossing it is lowercase hex.
+//
+//    NoiseStream p = new NoiseStream(seed, 1, "");
+//    NoiseStream q = new NoiseStream(peerSeed, 0, "");
+//    q.readHandshake(p.handshake());
+//    string frame = p.handshake();   // -> q.readHandshake(frame)
+//    q.readHandshake(p.handshake());
+//    string id = p.id();  q.readId(id);
+//    string wire = p.send("6869");   // q.recv(wire) == "6869"
+
+class NoiseStream {
+    prop int64 handle;
+
+    method NoiseStream(string seedhex, int64 initiator, string remotepub) {
+        handle = nzinit(seedhex, initiator, remotepub);
+    }
+
+    method bool ok() {
+        return handle >= 0;
+    }
+
+    // Deterministic ephemeral, for tests and reproducible test servers.
+    method void ephemeral(string seedhex) {
+        nzephemeral(handle, seedhex);
+    }
+
+    method string handshake() {
+        return nzhandshake(handle);
+    }
+
+    method int64 readHandshake(string frame) {
+        return nzreadhs(handle, frame);
+    }
+
+    method string id() {
+        return nzid(handle);
+    }
+
+    method int64 readId(string frame) {
+        return nzreadid(handle, frame);
+    }
+
+    method string hash() {
+        return nzhash(handle);
+    }
+
+    method string txid() {
+        return nztxid(handle);
+    }
+
+    method string rxid() {
+        return nzrxid(handle);
+    }
+
+    method string send(string hexdata) {
+        return nzsend(handle, hexdata);
+    }
+
+    method string recv(string frame) {
+        return nzrecv(handle, frame);
+    }
+
+    method void close() {
+        nzfree(handle);
+    }
+}

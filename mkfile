@@ -318,6 +318,10 @@ RUNTIME_OBJ=\
 	o9_crypto.$O\
 	o9_hypercore.$O\
 	o9_hypercore_lang.$O\
+	o9_noise.$O\
+	o9_secretstream.$O\
+	o9_nstream.$O\
+	o9_wire.$O\
 	tweetnacl_p9.$O\
 	monocypher.$O\
 
@@ -372,6 +376,18 @@ o9_hypercore.$O:	o9_hypercore.c o9_hypercore.h tweetnacl_p9.h monocypher.h
 
 o9_hypercore_lang.$O:	o9_hypercore_lang.c o9.h o9_hypercore.h monocypher.h
 	$CC o9_hypercore_lang.c
+
+o9_noise.$O:	o9_noise.c o9_noise.h tweetnacl_p9.h monocypher.h
+	$CC o9_noise.c
+
+o9_secretstream.$O:	o9_secretstream.c o9_secretstream.h tweetnacl_p9.h monocypher.h
+	$CC o9_secretstream.c
+
+o9_nstream.$O:	o9_nstream.c o9_nstream.h o9_noise.h o9_secretstream.h monocypher.h
+	$CC o9_nstream.c
+
+o9_wire.$O:	o9_wire.c o9_nstream.h o9_noise.h o9_secretstream.h o9.h monocypher.h
+	$CC o9_wire.c
 
 tweetnacl_p9.$O:	tweetnacl_p9.c tweetnacl_p9.h
 	$CC tweetnacl_p9.c
