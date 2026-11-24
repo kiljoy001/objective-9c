@@ -1,0 +1,1078 @@
+/* vendored from hyper9 hypercore.c: the hypercore sync protocol
+ * (open handshake, request/data, manifest and Merkle verification).
+ * Symbols are prefixed hx_/HX so they can live beside o9_hypercore.c. */
+#include <u.h>
+#include <libc.h>
+#include "monocypher.h"
+#include "o9_hcwire.h"
+
+typedef struct Rd Rd;
+struct Rd {
+	u8	*p;
+	int	n;
+};
+
+static int manifest_parse(Rd*, HXManifest*);
+
+static int
+ulen(uvlong n)
+{
+	if(n <= 0xfc)
+		return 1;
+	if(n <= 0xffff)
+		return 3;
+	if(n <= 0xffffffffULL)
+		return 5;
+	return 9;
+}
+
+static int
+putuint(u8 *p, uvlong n)
+{
+	int i;
+
+	if(n <= 0xfc){
+		p[0] = n;
+		return 1;
+	}
+	if(n <= 0xffff){
+		p[0] = 0xfd;
+		p[1] = n;
+		p[2] = n >> 8;
+		return 3;
+	}
+	if(n <= 0xffffffffULL){
+		p[0] = 0xfe;
+		for(i = 0; i < 4; i++)
+			p[1+i] = n >> (8*i);
+		return 5;
+	}
+	p[0] = 0xff;
+	for(i = 0; i < 8; i++)
+		p[1+i] = n >> (8*i);
+	return 9;
+}
+
+static int
+rdu(Rd *r, uvlong *v)
+{
+	uvlong x;
+	int i, m;
+
+	if(r->n < 1)
+		return -1;
+	if(r->p[0] <= 0xfc){
+		*v = r->p[0];
+		r->p++, r->n--;
+		return 0;
+	}
+	if(r->p[0] == 0xfd){
+		if(r->n < 3) return -1;
+		*v = r->p[1] | r->p[2] << 8;
+		m = 3;
+	} else if(r->p[0] == 0xfe){
+		if(r->n < 5) return -1;
+		x = 0;
+		for(i = 0; i < 4; i++)
+			x |= (uvlong)r->p[1+i] << (8*i);
+		*v = x;
+		m = 5;
+	} else {
+		if(r->n < 9) return -1;
+		x = 0;
+		for(i = 0; i < 8; i++)
+			x |= (uvlong)r->p[1+i] << (8*i);
+		*v = x;
+		m = 9;
+	}
+	r->p += m, r->n -= m;
+	return 0;
+}
+
+static int
+rdbuf(Rd *r, u8 **b, int *len)
+{
+	uvlong l;
+
+	if(rdu(r, &l) < 0 || l > (uvlong)r->n)
+		return -1;
+	*b = r->p;
+	*len = l;
+	r->p += l, r->n -= l;
+	return 0;
+}
+
+static void
+namespace(u8 out[32], char *name, int i)
+{
+	u8 seed[32], buf[33];
+
+	crypto_blake2b(seed, 32, (u8*)name, strlen(name));
+	memmove(buf, seed, 32);
+	buf[32] = i;
+	crypto_blake2b(out, 32, buf, 33);
+}
+
+static void
+capability(u8 out[32], int initiator, u8 *key, u8 hash[64])
+{
+	u8 ns[32], msg[64];
+
+	namespace(ns, "hypercore", initiator ? 1 : 2);
+	memmove(msg, ns, 32);
+	memmove(msg + 32, key, 32);
+	crypto_blake2b_keyed(out, 32, hash, 64, msg, 64);
+}
+
+static void
+put64(u8 *p, uvlong v)
+{
+	int i;
+
+	for(i = 0; i < 8; i++)
+		p[i] = v >> (8*i);
+}
+
+static uvlong
+twopow(int n)
+{
+	return (uvlong)1 << n;
+}
+
+static int
+ftdepth(uvlong index)
+{
+	int d;
+	uvlong x;
+
+	d = 0;
+	x = index + 1;
+	while((x & 1) == 0){
+		d++;
+		x >>= 1;
+	}
+	return d;
+}
+
+static uvlong
+ftoffset(uvlong index, int depth)
+{
+	if((index & 1) == 0)
+		return index / 2;
+	return ((index + 1) / twopow(depth) - 1) / 2;
+}
+
+static uvlong
+ftindex(int depth, uvlong offset)
+{
+	return (1 + 2*offset) * twopow(depth) - 1;
+}
+
+static uvlong
+ftsibling(uvlong index)
+{
+	int d;
+	uvlong o;
+
+	d = ftdepth(index);
+	o = ftoffset(index, d);
+	return ftindex(d, (o & 1) ? o - 1 : o + 1);
+}
+
+static uvlong
+ftparent(uvlong index)
+{
+	int d;
+	uvlong o;
+
+	d = ftdepth(index);
+	o = ftoffset(index, d);
+	return ftindex(d + 1, o/2);
+}
+
+static int
+fullroots(uvlong head, uvlong *out, int max)
+{
+	uvlong index, offset, factor;
+	int n;
+
+	index = head/2;
+	offset = 0;
+	factor = 1;
+	n = 0;
+	while(index){
+		while(factor*2 <= index)
+			factor *= 2;
+		if(n < max)
+			out[n++] = offset + factor - 1;
+		offset += 2*factor;
+		index -= factor;
+		factor = 1;
+	}
+	return n;
+}
+
+typedef struct FTIter FTIter;
+struct FTIter {
+	uvlong	index;
+	uvlong	offset;
+	uvlong	factor;
+};
+
+static void
+itseek(FTIter *it, uvlong index)
+{
+	int d;
+
+	it->index = index;
+	if(index & 1){
+		d = ftdepth(index);
+		it->offset = ftoffset(index, d);
+		it->factor = twopow(d + 1);
+	} else {
+		it->offset = index / 2;
+		it->factor = 2;
+	}
+}
+
+static int
+itcontains(FTIter *it, uvlong head)
+{
+	if(head > it->index)
+		return head < it->index + it->factor/2;
+	if(head < it->index)
+		return head > it->index - it->factor/2;
+	return 1;
+}
+
+static uvlong
+itparent(FTIter *it)
+{
+	if(it->offset & 1){
+		it->index -= it->factor/2;
+		it->offset = (it->offset - 1)/2;
+	} else {
+		it->index += it->factor/2;
+		it->offset /= 2;
+	}
+	it->factor *= 2;
+	return it->index;
+}
+
+static int
+maxmissing(uvlong index, uvlong length)
+{
+	uvlong head, roots[64];
+	FTIter it;
+	int i, n, cnt;
+
+	head = 2*length;
+	itseek(&it, index);
+	if(it.index + it.factor/2 - 1 >= head)
+		return 0;
+	n = fullroots(head, roots, nelem(roots));
+	for(i = 0; i < n; i++)
+		if(roots[i] == index)
+			return 0;
+	cnt = 0;
+	itparent(&it);
+	while(!itcontains(&it, head)){
+		cnt++;
+		itparent(&it);
+	}
+	return cnt;
+}
+
+static void
+datahash(u8 out[32], u8 *value, int len)
+{
+	u8 *b;
+
+	b = mallocz(9 + len, 1);
+	if(b == nil)
+		sysfatal("hypercore: %r");
+	b[0] = 0;
+	put64(b + 1, len);
+	memmove(b + 9, value, len);
+	crypto_blake2b(out, 32, b, 9 + len);
+	free(b);
+}
+
+static void
+parenthash(u8 out[32], HXNode *a, HXNode *b)
+{
+	u8 buf[73];
+	HXNode *t;
+
+	if(a->index > b->index){
+		t = a;
+		a = b;
+		b = t;
+	}
+	buf[0] = 1;
+	put64(buf + 1, a->size + b->size);
+	memmove(buf + 9, a->hash, 32);
+	memmove(buf + 41, b->hash, 32);
+	crypto_blake2b(out, 32, buf, 73);
+}
+
+static void
+treehash(u8 out[32], HXNode *roots, int n)
+{
+	u8 *b;
+	int i, o;
+
+	b = mallocz(1 + n*48, 1);
+	if(b == nil)
+		sysfatal("hypercore: %r");
+	b[0] = 2;
+	o = 1;
+	for(i = 0; i < n; i++){
+		memmove(b + o, roots[i].hash, 32);
+		o += 32;
+		put64(b + o, roots[i].index);
+		o += 8;
+		put64(b + o, roots[i].size);
+		o += 8;
+	}
+	crypto_blake2b(out, 32, b, o);
+	free(b);
+}
+
+static int
+rdnode(Rd *r, HXNode *n)
+{
+	uvlong index, size;
+
+	if(rdu(r, &index) < 0 || rdu(r, &size) < 0 || r->n < 32)
+		return -1;
+	n->index = index;
+	n->size = size;
+	memmove(n->hash, r->p, 32);
+	r->p += 32;
+	r->n -= 32;
+	return 0;
+}
+
+static int
+verify_detached(u8 *sig, u8 *msg, int mlen, u8 *pk)
+{
+	u8 *sm, *out;
+	u64 outlen;
+	int r, ok;
+
+	sm = mallocz(64 + mlen, 1);
+	out = mallocz(64 + mlen, 1);
+	if(sm == nil || out == nil)
+		sysfatal("hypercore: %r");
+	memmove(sm, sig, 64);
+	memmove(sm + 64, msg, mlen);
+	r = crypto_sign_open(out, &outlen, sm, 64 + mlen, pk);
+	ok = r == 0 && outlen == (u64)mlen;
+	free(sm);
+	free(out);
+	return ok ? 0 : -1;
+}
+
+static int
+verify_multisig(HXCore *h, u8 *sig, int siglen, u8 *msg, int mlen)
+{
+	Rd r;
+	uvlong nproof, signer, patch, count;
+	u8 *p;
+	int i, ok, seen[16];
+
+	if(h->vman == nil || sig == nil)
+		return -1;
+	memset(seen, 0, sizeof seen);
+	r.p = sig;
+	r.n = siglen;
+	ok = 0;
+	if(rdu(&r, &nproof) < 0 || nproof > 16)
+		return -1;
+	for(i = 0; i < (int)nproof; i++){
+		if(rdu(&r, &signer) < 0 || r.n < 64)
+			return -1;
+		p = r.p;
+		r.p += 64;
+		r.n -= 64;
+		if(rdu(&r, &patch) < 0)
+			return -1;
+		if(patch != 0)
+			return -1;	/* patch signatures not supported */
+		if(signer < (uvlong)h->vman->nsigners && !seen[signer]){
+			if(verify_detached(p, msg, mlen,
+				h->vman->signers[signer].pk) == 0){
+				seen[signer] = 1;
+				ok++;
+			}
+		}
+	}
+	if(rdu(&r, &count) < 0 || count > 128)
+		return -1;
+	for(i = 0; i < (int)count; i++){
+		HXNode n;
+
+		if(rdnode(&r, &n) < 0)
+			return -1;
+	}
+	return ok >= (int)h->vman->quorum ? 0 : -1;
+}
+
+static int
+verify_upgrade_nodes(HXCore *h, uvlong start, uvlong length, HXNode *nodes,
+	int nnodes, u8 *sig, int siglen, uvlong fork)
+{
+	u8 th[32], msg[112], ns[32];
+	int o;
+
+	if(start != 0 || length != h->remoteLength || nnodes <= 0 || sig == nil)
+		return -1;
+	if(!h->compat && h->vman == nil)
+		return -1;
+	treehash(th, nodes, nnodes);
+	namespace(ns, "hypercore", 0);
+	o = 0;
+	memmove(msg + o, ns, 32); o += 32;
+	memmove(msg + o, h->key, 32); o += 32;
+	memmove(msg + o, th, 32); o += 32;
+	put64(msg + o, length); o += 8;
+	put64(msg + o, fork); o += 8;
+
+	if(h->compat){
+		u8 cmsg[80];
+
+		if(siglen != 64){
+			snprint(h->err, sizeof h->err, "bad compat signature size");
+			return -1;
+		}
+		memmove(cmsg, msg, 32);
+		memmove(cmsg + 32, msg + 64, 32);
+		memmove(cmsg + 64, msg + 96, 16);
+		if(verify_detached(sig, cmsg, 80, h->key) < 0
+		&& verify_detached(sig, cmsg + 32, 48, h->key) < 0){
+			snprint(h->err, sizeof h->err, "bad compat tree signature");
+			return -1;
+		}
+	} else if(h->vman->version >= 1){
+		if(verify_multisig(h, sig, siglen, msg, o) < 0){
+			snprint(h->err, sizeof h->err, "bad tree signature");
+			return -1;
+		}
+	} else {
+		if(siglen != 64 || h->vman->nsigners <= 0)
+			return -1;
+		if(verify_detached(sig, msg, o,
+			h->vman->signers[0].pk) < 0
+		&& verify_detached(sig, msg + 32, o - 32,
+			h->vman->signers[0].pk) < 0){
+			snprint(h->err, sizeof h->err, "bad legacy tree signature");
+			return -1;
+		}
+	}
+	if(h->nsnaps == nelem(h->snaps)){
+		free(h->snaps[0].roots);
+		memmove(&h->snaps[0], &h->snaps[1],
+			(nelem(h->snaps) - 1) * sizeof(HXSnap));
+		h->nsnaps--;
+	}
+	h->snaps[h->nsnaps].length = length;
+	h->snaps[h->nsnaps].roots = mallocz(nnodes * sizeof(HXNode), 1);
+	if(h->snaps[h->nsnaps].roots == nil)
+		sysfatal("hypercore: %r");
+	memmove(h->snaps[h->nsnaps].roots, nodes, nnodes * sizeof(HXNode));
+	h->snaps[h->nsnaps].nroots = nnodes;
+	h->nroots = nnodes;
+	h->roots = h->snaps[h->nsnaps].roots;
+	h->nsnaps++;
+	h->verLength = length;
+	h->verFork = fork;
+	return 0;
+}
+
+static int
+verify_full(HXNode *roots, int nroots, HXNode *leaf, HXNode *nodes, int nnodes)
+{
+	HXNode cur, sib, par;
+	uvlong idx, pidx;
+	int i, j;
+
+	idx = leaf->index;
+	cur = *leaf;
+	for(i = 0; i < nnodes; i++){
+		sib = nodes[i];
+		if(sib.index != ftsibling(idx))
+			return -1;
+		pidx = ftparent(idx);
+		parenthash(par.hash, &cur, &sib);
+		par.index = pidx;
+		par.size = cur.size + sib.size;
+		cur = par;
+		idx = pidx;
+	}
+	for(j = 0; j < nroots; j++)
+		if(roots[j].index == cur.index
+		&& roots[j].size == cur.size
+		&& memcmp(roots[j].hash, cur.hash, 32) == 0)
+			return 0;
+	return -1;
+}
+
+static int
+verify_to_root(HXNode *root, HXNode *leaf, HXNode *nodes, int nnodes)
+{
+	HXNode cur, sib, par;
+	uvlong idx, pidx;
+	int i, steps, ld, rd;
+
+	ld = ftdepth(leaf->index);
+	rd = ftdepth(root->index);
+	if(rd > ld)
+		return -1;
+	steps = ld - rd;
+	idx = leaf->index;
+	for(i = 0; i < steps; i++)
+		idx = ftparent(idx);
+	if(idx != root->index)
+		return -1;
+	if(steps > nnodes)
+		return -1;
+
+	idx = leaf->index;
+	cur = *leaf;
+	for(i = 0; i < steps; i++){
+		sib = nodes[i];
+		if(sib.index != ftsibling(idx))
+			return -1;
+		pidx = ftparent(idx);
+		parenthash(par.hash, &cur, &sib);
+		par.index = pidx;
+		par.size = cur.size + sib.size;
+		cur = par;
+		idx = pidx;
+	}
+	if(cur.index == root->index && cur.size == root->size
+	&& memcmp(cur.hash, root->hash, 32) == 0)
+		return 0;
+	return -1;
+}
+
+static int
+verify_block(HXCore *h, uvlong index, u8 *value, int len, HXNode *nodes,
+	int nnodes)
+{
+	HXNode leaf;
+	int i, j;
+
+	if(!h->verify)
+		return 0;
+	if(h->nsnaps == 0){
+		snprint(h->err, sizeof h->err, "no trusted root");
+		return -1;
+	}
+	leaf.index = 2*index;
+	leaf.size = len;
+	datahash(leaf.hash, value, len);
+	for(i = h->nsnaps - 1; i >= 0; i--){
+		if(verify_full(h->snaps[i].roots, h->snaps[i].nroots, &leaf,
+			nodes, nnodes) == 0)
+			return 0;
+		for(j = 0; j < h->snaps[i].nroots; j++)
+			if(verify_to_root(&h->snaps[i].roots[j], &leaf,
+				nodes, nnodes) == 0)
+				return 0;
+	}
+	snprint(h->err, sizeof h->err, "merkle proof mismatch");
+	return -1;
+}
+
+void
+hx_setup(HXCore *h, PM *pm, u8 *key, int initiator, u8 hash[64])
+{
+	u8 cp[32];
+
+	memset(h, 0, sizeof *h);
+	h->pm = pm;
+	h->initiator = initiator;
+	memmove(h->key, key, 32);
+	crypto_blake2b_keyed(h->discovery, 32, key, 32, (u8*)"hypercore", 9);
+	memmove(h->hash, hash, 64);
+	capability(cp, initiator, key, hash);
+	h->hs[0] = 1;	/* seeks */
+	memmove(h->hs + 1, cp, 32);
+}
+
+void
+hx_open(HXCore *h)
+{
+	h->chan = pm_open(h->pm, "hypercore/alpha", h->discovery, 32,
+		h->hs, sizeof h->hs, h);
+}
+
+int
+hx_onopen(void *ctx, PMChan *c, u8 *hs, int hslen)
+{
+	HXCore *h;
+	u8 cap[32];
+	Rd r;
+	uvlong flags;
+
+	h = ctx;
+	if(hslen != 33)
+		return -1;
+	r.p = hs, r.n = hslen;
+	if(rdu(&r, &flags) < 0 || r.n != 32)
+		return -1;
+	capability(cap, !h->initiator, h->key, h->hash);
+	if(memcmp(cap, r.p, 32) != 0){
+		snprint(h->err, sizeof h->err, "bad capability");
+		h->failed = 1;
+		return -1;
+	}
+
+	if(c->localid == 0 && pm_accept(c, h->hs, sizeof h->hs) < 0)
+		return -1;
+	h->chan = c;
+	h->opened = 1;
+
+	/* sync: downloading, no local blocks, fork 0 */
+	{
+		u8 body[16];
+		int o;
+
+		o = 0;
+		o += putuint(body + o, 4);
+		o += putuint(body + o, 0);
+		o += putuint(body + o, 0);
+		o += putuint(body + o, 0);
+		pm_send(c, 0, body, o);
+	}
+	return 0;
+}
+
+void
+hx_request(HXCore *h, uvlong index)
+{
+	u8 body[40];
+	int o;
+
+	if(h->verify && h->nroots == 0){
+		if(hx_upgrade(h) < 0){
+			snprint(h->err, sizeof h->err, "tree upgrade failed");
+			h->failed = 1;
+			return;
+		}
+	}
+	if(h->block != nil){
+		free(h->block);
+		h->block = nil;
+		h->blockLen = 0;
+	}
+	h->replied = 0;
+	h->done = 0;
+	h->verifyfail = 0;
+	h->wantId++;
+	h->wantIndex = index;
+	o = 0;
+	o += putuint(body + o, HXBlock);
+	o += putuint(body + o, h->wantId);
+	o += putuint(body + o, h->remoteFork);
+	o += putuint(body + o, index);
+	o += putuint(body + o, maxmissing(2*index, h->remoteLength));
+	pm_send(h->chan, 1, body, o);
+	h->requested = 1;
+}
+
+int
+hx_upgrade(HXCore *h)
+{
+	u8 body[128];
+	uvlong deadline;
+	int o;
+
+	if(h->remoteLength == 0)
+		return -1;
+	h->upgradeId = ++h->wantId;
+	h->upgradeDone = 0;
+	h->upgradeFailed = 0;
+	o = 0;
+	o += putuint(body + o, HXUpgrade);
+	o += putuint(body + o, h->upgradeId);
+	o += putuint(body + o, h->remoteFork);
+	o += putuint(body + o, 0);		/* start */
+	o += putuint(body + o, h->remoteLength);
+	pm_send(h->chan, 1, body, o);
+	deadline = nsec() + 30000000000ULL;
+	while(!h->upgradeDone && !h->upgradeFailed && !h->failed){
+		if(nsec() > deadline){
+			snprint(h->err, sizeof h->err, "upgrade timeout");
+			h->failed = 1;
+			return -1;
+		}
+		if(h->pump == nil || h->pump(h->pumpctx) < 0)
+			return -1;
+	}
+	return h->upgradeDone ? 0 : -1;
+}
+
+void
+hx_verify_use(HXCore *h, HXManifest *m, int own)
+{
+	if(h->ownvman && h->vman != nil){
+		free(h->vman->signers);
+		free(h->vman);
+	}
+	h->vman = m;
+	h->ownvman = own;
+	h->verify = 1;
+	h->compat = 0;
+}
+
+void
+hx_verify_compat(HXCore *h)
+{
+	if(h->ownvman && h->vman != nil){
+		free(h->vman->signers);
+		free(h->vman);
+		h->vman = nil;
+		h->ownvman = 0;
+	}
+	h->verify = 1;
+	h->compat = 1;
+}
+
+u8*
+hx_fetch(HXCore *h, uvlong index, int *len)
+{
+	int attempt;
+
+	for(attempt = 0; attempt < 3; attempt++){
+		hx_request(h, index);
+		while(!h->replied && !h->failed){
+			if(h->pump == nil)
+				return nil;
+			if(h->pump(h->pumpctx) < 0)
+				break;
+		}
+		if(h->replied){
+			*len = h->blockLen;
+			return h->block;
+		}
+		if(!h->verifyfail)
+			return nil;
+		h->failed = 0;
+		h->replied = 0;
+		h->verifyfail = 0;
+		if(hx_upgrade(h) < 0)
+			return nil;
+	}
+	return nil;
+}
+
+int
+hx_onmsg(void *ctx, PMChan *c, int type, u8 *buf, int len)
+{
+	HXCore *h;
+	Rd r;
+	uvlong flags, fork, length, remoteLength, req, index, reason;
+	u8 *val;
+	int vlen;
+
+	h = ctx;
+	USED(c);
+	r.p = buf, r.n = len;
+
+	switch(type){
+	case 0:	/* sync */
+		if(rdu(&r, &flags) < 0 || rdu(&r, &fork) < 0
+		|| rdu(&r, &length) < 0 || rdu(&r, &remoteLength) < 0)
+			return -1;
+		h->remoteFork = fork;
+		h->remoteLength = length;
+		h->remoteHasManifest = (flags & 8) != 0;
+		if(h->verify && length != h->verLength)
+			h->needupgrade = 1;
+		return 0;
+
+	case 3:	/* data */
+		if(rdu(&r, &flags) < 0 || rdu(&r, &req) < 0 || rdu(&r, &fork) < 0)
+			return -1;
+		if((flags & HXBlock) && req == h->wantId){
+			HXNode nodes[128];
+			uvlong nn, k;
+
+			if(rdu(&r, &index) < 0 || rdbuf(&r, &val, &vlen) < 0)
+				return -1;
+			if(rdu(&r, &nn) < 0 || nn > nelem(nodes))
+				return -1;
+			for(k = 0; k < nn; k++)
+				if(rdnode(&r, &nodes[k]) < 0)
+					return -1;
+			if(verify_block(h, index, val, vlen, nodes, nn) < 0){
+				h->failed = 1;
+				h->verifyfail = 1;
+				return -1;
+			}
+			if(h->block != nil)
+				free(h->block);
+			h->block = mallocz(vlen, 1);
+			if(h->block == nil)
+				sysfatal("hypercore: %r");
+			memmove(h->block, val, vlen);
+			h->blockLen = vlen;
+			h->blockIndex = index;
+			h->done = 1;
+			h->replied = 1;
+		}
+		if((flags & HXUpgrade) && req == h->upgradeId){
+			HXNode nodes[128], add[128];
+			uvlong start, length, nn, na, nadd, k;
+			u8 *sig;
+			int siglen;
+
+			if(rdu(&r, &start) < 0 || rdu(&r, &length) < 0)
+				return -1;
+			if(rdu(&r, &nn) < 0 || nn > nelem(nodes))
+				return -1;
+			for(k = 0; k < nn; k++)
+				if(rdnode(&r, &nodes[k]) < 0)
+					return -1;
+			if(rdu(&r, &nadd) < 0 || nadd > nelem(add))
+				return -1;
+			for(k = 0; k < nadd; k++)
+				if(rdnode(&r, &add[k]) < 0)
+					return -1;
+			if(rdu(&r, &na) < 0 || na > (uvlong)r.n)
+				return -1;
+			if(na == 0)
+				sig = nil;
+			else {
+				sig = r.p;
+				siglen = na;
+				r.p += na;
+				r.n -= na;
+			}
+			if(nn == 0 || nadd != 0
+			|| verify_upgrade_nodes(h, start, length,
+				nodes, nn, sig, siglen, fork) < 0){
+				snprint(h->err, sizeof h->err,
+					"upgrade rejected: nn=%llud nadd=%llud",
+					nn, nadd);
+				h->upgradeFailed = 1;
+				h->failed = 1;
+				return -1;
+			}
+			h->upgradeDone = 1;
+			h->needupgrade = 0;
+		}
+		if((flags & HXManFlag) && req == h->manId){
+			if(manifest_parse(&r, &h->man) < 0){
+				snprint(h->err, sizeof h->err, "bad manifest");
+				h->failed = 1;
+			} else
+				h->manDone = 1;
+		}
+		return 0;
+
+	case 4:	/* noData */
+		if(rdu(&r, &req) < 0)
+			return -1;
+		reason = 0;
+		if(r.n > 0 && rdu(&r, &flags) >= 0 && (flags & 1))
+			rdu(&r, &reason);
+		if(req == h->wantId){
+			snprint(h->err, sizeof h->err, "no data: request %llud reason %llud", req, reason);
+			h->failed = 1;
+		}
+		return 0;
+
+	case 8:	/* range */
+		if(rdu(&r, &flags) < 0 || rdu(&r, &index) < 0)
+			return -1;
+		if((flags & 2) == 0 && rdu(&r, &length) < 0)
+			return -1;
+		return 0;
+
+	case 7:	/* bitfield */
+		if(rdu(&r, &index) < 0)
+			return -1;
+		return 0;
+	}
+	return 0;
+}
+
+static int
+manifest_encode(HXManifest *m, u8 *b, int max)
+{
+	int o, i;
+
+	o = 0;
+	o += putuint(b + o, m->version);
+	o += putuint(b + o, m->allowPatch ? 1 : 0);
+	o += putuint(b + o, 0);	/* blake2b */
+	o += putuint(b + o, m->quorum);
+	o += putuint(b + o, m->nsigners);
+	for(i = 0; i < m->nsigners; i++){
+		if(o + 65 > max)
+			return -1;
+		o += putuint(b + o, 0);	/* ed25519 */
+		memmove(b + o, m->signers[i].ns, 32);
+		o += 32;
+		memmove(b + o, m->signers[i].pk, 32);
+		o += 32;
+	}
+	return o;
+}
+
+static int
+manifest_parse(Rd *r, HXManifest *m)
+{
+	u8 *p;
+	uvlong version, flags, hash, quorum, nsig, sig, x;
+	int i, n;
+
+	if(rdu(r, &version) < 0 || version == 0)
+		return -1;
+	if(rdu(r, &flags) < 0 || rdu(r, &hash) < 0
+	|| rdu(r, &quorum) < 0 || rdu(r, &nsig) < 0)
+		return -1;
+	if(nsig > 16)
+		return -1;
+	free(m->signers);
+	memset(m, 0, sizeof *m);
+	m->version = version;
+	m->allowPatch = flags & 1;
+	m->quorum = quorum;
+	m->nsigners = nsig;
+	m->signers = mallocz(nsig * sizeof(HXSigner), 1);
+	if(nsig > 0 && m->signers == nil)
+		sysfatal("hypercore: %r");
+	for(i = 0; i < nsig; i++){
+		if(rdu(r, &sig) < 0 || sig != 0)
+			return -1;
+		if(r->n < 32)
+			return -1;
+		memmove(m->signers[i].ns, r->p, 32);
+		r->p += 32, r->n -= 32;
+		if(r->n < 32)
+			return -1;
+		memmove(m->signers[i].pk, r->p, 32);
+		r->p += 32, r->n -= 32;
+	}
+	if(flags & 2){	/* prologue: fixed32 hash + uint length */
+		if(r->n < 32)
+			return -1;
+		r->p += 32, r->n -= 32;
+		if(rdu(r, &x) < 0)
+			return -1;
+	}
+	if(flags & 4){	/* linked: fixed32 array */
+		if(rdu(r, &x) < 0 || x > 64 || (uvlong)r->n < x * 32)
+			return -1;
+		r->p += x * 32, r->n -= x * 32;
+	}
+	if(flags & 8){	/* userData buffer */
+		if(rdbuf(r, &p, &n) < 0)
+			return -1;
+	}
+	return 0;
+}
+
+static void
+manifest_hash(u8 out[32], HXManifest *m)
+{
+	u8 ns[32], buf[2048];
+	int n;
+
+	namespace(ns, "hypercore", 3);
+	memmove(buf, ns, 32);
+	n = manifest_encode(m, buf + 32, sizeof buf - 32);
+	if(n < 0)
+		sysfatal("manifest too large");
+	crypto_blake2b(out, 32, buf, 32 + n);
+}
+
+void
+hx_manifest_key(u8 out[32], HXManifest *m)
+{
+	manifest_hash(out, m);
+}
+
+int
+hx_content_manifest(HXCore *h, HXManifest *cm)
+{
+	u8 blobs[32], buf[96];
+	int i;
+
+	if(!h->manDone)
+		return -1;
+	memset(cm, 0, sizeof *cm);
+	cm->version = h->man.version;
+	cm->allowPatch = h->man.allowPatch;
+	cm->quorum = h->man.quorum;
+	cm->nsigners = h->man.nsigners;
+	cm->signers = mallocz(cm->nsigners * sizeof(HXSigner), 1);
+	if(cm->nsigners > 0 && cm->signers == nil)
+		sysfatal("hypercore: %r");
+	namespace(blobs, "hyperdrive", 0);
+	for(i = 0; i < cm->nsigners; i++){
+		memmove(buf, blobs, 32);
+		memmove(buf + 32, h->key, 32);
+		memmove(buf + 64, h->man.signers[i].ns, 32);
+		crypto_blake2b(cm->signers[i].ns, 32, buf, 96);
+		memmove(cm->signers[i].pk, h->man.signers[i].pk, 32);
+	}
+	return 0;
+}
+
+void
+hx_content_key(HXCore *h, u8 out[32])
+{
+	HXManifest cm;
+
+	if(hx_content_manifest(h, &cm) < 0){
+		memset(out, 0, 32);
+		return;
+	}
+	manifest_hash(out, &cm);
+	free(cm.signers);
+}
+
+void
+hx_request_manifest(HXCore *h)
+{
+	u8 body[32];
+	int o;
+
+	h->manId = ++h->wantId;
+	h->manDone = 0;
+	o = 0;
+	o += putuint(body + o, HXManFlag);
+	o += putuint(body + o, h->manId);
+	o += putuint(body + o, h->remoteFork);
+	pm_send(h->chan, 1, body, o);
+}
+
+void
+hx_free(HXCore *h)
+{
+	int i;
+
+	if(h->block != nil)
+		free(h->block);
+	h->block = nil;
+	free(h->man.signers);
+	h->man.signers = nil;
+	if(h->ownvman && h->vman != nil){
+		free(h->vman->signers);
+		free(h->vman);
+		h->vman = nil;
+		h->ownvman = 0;
+	}
+	for(i = 0; i < h->nsnaps; i++)
+		free(h->snaps[i].roots);
+	memset(h->snaps, 0, sizeof h->snaps);
+	h->nsnaps = 0;
+	h->roots = nil;
+	h->nroots = 0;
+}

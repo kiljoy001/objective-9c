@@ -1,0 +1,106 @@
+#ifndef HYPER9_O9_HCWIRE_H
+#define HYPER9_O9_HCWIRE_H
+
+#include "o9_protomux.h"
+
+enum {
+	HXBlock = 1 << 0,
+	HXHash = 1 << 1,
+	HXSeek = 1 << 2,
+	HXUpgrade = 1 << 3,
+	HXManFlag = 1 << 4,
+	HXPriority = 1 << 5,
+};
+
+typedef struct HXSigner HXSigner;
+struct HXSigner {
+	u8	ns[32];
+	u8	pk[32];
+};
+
+typedef struct HXManifest HXManifest;
+struct HXManifest {
+	int	version;
+	int	allowPatch;
+	uvlong	quorum;
+	int	nsigners;
+	HXSigner	*signers;
+};
+
+typedef struct HXNode HXNode;
+struct HXNode {
+	uvlong	index;
+	uvlong	size;
+	u8	hash[32];
+};
+
+typedef struct HXSnap HXSnap;
+struct HXSnap {
+	uvlong	length;
+	HXNode	*roots;
+	int	nroots;
+};
+
+typedef struct HXCore HXCore;
+struct HXCore {
+	PM	*pm;
+	PMChan	*chan;
+	u8	key[32];
+	u8	discovery[32];
+	u8	hash[64];
+	u8	hs[33];
+	int	initiator;
+	int	opened;
+	int	requested;
+	int	done;
+	int	failed;
+	int	replied;
+	uvlong	wantId;
+	uvlong	wantIndex;
+	int	(*pump)(void*);
+	void	*pumpctx;
+	uvlong	manId;
+	int	manDone;
+	HXManifest man;
+
+	/* Merkle proof verification */
+	int	verify;
+	int	compat;
+	int	remoteHasManifest;
+	int	needupgrade;
+	int	verifyfail;
+	HXManifest *vman;
+	int	ownvman;
+	HXNode	*roots;
+	int	nroots;
+	HXSnap	snaps[8];
+	int	nsnaps;
+	uvlong	verLength;
+	uvlong	verFork;
+	uvlong	upgradeId;
+	int	upgradeDone;
+	int	upgradeFailed;
+	uvlong	remoteFork;
+	uvlong	remoteLength;
+	uvlong	blockIndex;
+	u8	*block;
+	int	blockLen;
+	char	err[160];
+};
+
+void	hx_setup(HXCore*, PM*, u8 *key, int initiator, u8 hash[64]);
+void	hx_open(HXCore*);
+void	hx_request(HXCore*, uvlong index);
+void	hx_request_manifest(HXCore*);
+int	hx_upgrade(HXCore*);
+void	hx_verify_use(HXCore*, HXManifest*, int own);
+void	hx_verify_compat(HXCore*);
+int	hx_content_manifest(HXCore*, HXManifest*);
+void	hx_manifest_key(u8 out[32], HXManifest*);
+void	hx_content_key(HXCore*, u8 out[32]);
+u8*	hx_fetch(HXCore*, uvlong index, int *len);
+void	hx_free(HXCore*);
+int	hx_onopen(void *ctx, PMChan*, u8 *hs, int hslen);
+int	hx_onmsg(void *ctx, PMChan*, int type, u8 *buf, int len);
+
+#endif

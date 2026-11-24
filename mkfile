@@ -322,6 +322,8 @@ RUNTIME_OBJ=\
 	o9_secretstream.$O\
 	o9_nstream.$O\
 	o9_wire.$O\
+	o9_protomux.$O\
+	o9_hcwire.$O\
 	tweetnacl_p9.$O\
 	monocypher.$O\
 
@@ -388,6 +390,12 @@ o9_nstream.$O:	o9_nstream.c o9_nstream.h o9_noise.h o9_secretstream.h monocypher
 
 o9_wire.$O:	o9_wire.c o9_nstream.h o9_noise.h o9_secretstream.h o9.h monocypher.h
 	$CC o9_wire.c
+
+o9_protomux.$O:	o9_protomux.c o9_protomux.h tweetnacl_p9.h
+	$CC o9_protomux.c
+
+o9_hcwire.$O:	o9_hcwire.c o9_hcwire.h o9_protomux.h tweetnacl_p9.h monocypher.h
+	$CC o9_hcwire.c
 
 tweetnacl_p9.$O:	tweetnacl_p9.c tweetnacl_p9.h
 	$CC tweetnacl_p9.c

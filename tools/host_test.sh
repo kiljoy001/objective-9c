@@ -156,7 +156,7 @@ $CC -D_STDINT_PLAN9_H -DMONO_PLAN9 -I"$ROOT/libtab" -o "$BUILD/monocypher.o" "$R
 $CC -I"$ROOT" -I"$ROOT/libtab" -o "$BUILD/host_stubs.o" "$ROOT/o9c/test/host_stubs.c"
 $CC -D_STDINT_PLAN9_H -I"$ROOT" -o "$BUILD/tweetnacl_p9.o" "$ROOT/tweetnacl_p9.c"
 $CC -I"$ROOT" -o "$BUILD/host_randombytes.o" "$ROOT/o9c/test/host_randombytes.c"
-for wf in o9_noise o9_secretstream o9_nstream o9_wire; do
+for wf in o9_noise o9_secretstream o9_nstream o9_wire o9_protomux o9_hcwire; do
 	$CC -D_STDINT_PLAN9_H -I"$ROOT" -I"$ROOT/libtab" -o "$BUILD/$wf.o" "$ROOT/$wf.c"
 done
 
