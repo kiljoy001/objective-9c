@@ -1,8 +1,16 @@
 /*
  * TweetNaCl (public domain, https://tweetnacl.cr.yp.to/) adapted to Plan 9
- * integer types for o9's standard Ed25519 signatures.  This is RFC 8032
- * Ed25519 with SHA-512, which is what Hypercore uses; Monocypher's EdDSA
- * uses BLAKE2b and is intentionally not used here.
+ * integer types, plus the libsodium Ed25519 extensions Hypercore needs:
+ *
+ *   crypto_scalarmult_ed25519_noclamp   (libsodium, same name)
+ *   crypto_scalarmult_ed25519           (libsodium, hashes the secret key)
+ *   crypto_secretbox / crypto_secretbox_open
+ *
+ * This is RFC 8032 Ed25519 with SHA-512, which is what Hypercore uses;
+ * Monocypher's EdDSA uses BLAKE2b and is intentionally not used for keys
+ * on the wire.  o9_crypto.c exposes edpub/edkeygen/edsign/edverify and
+ * edexchange over this file; the vectors in stdlib/e2e_ed25519.o9 and
+ * stdlib/e2e_edexchange.o9 pin it to RFC 8032 and libsodium.
  */
 #include <u.h>
 #include "tweetnacl_p9.h"

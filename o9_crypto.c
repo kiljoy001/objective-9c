@@ -1215,3 +1215,83 @@ o9_edpub(O9String *seedhex)
 	tohex(pk, 32, hex);
 	return o9_string_take(strdup(hex));
 }
+
+/* edkeygen() -> 64-hex Ed25519 (SHA-512) seed, libsodium-compatible. */
+O9String*
+o9_edkeygen(void)
+{
+	uchar seed[32];
+	char hex[65];
+
+	if(o9_randbytes(seed, sizeof seed) < 0)
+		return nil;
+	tohex(seed, 32, hex);
+	crypto_wipe(seed, sizeof seed);
+	return o9_string_take(strdup(hex));
+}
+
+/* edsign(seedhex, msg) -> 128-hex Ed25519 signature.
+ * tweetnacl returns sm = sig || msg, so give it room for both. */
+O9String*
+o9_edsign(O9String *seedhex, O9String *msg)
+{
+	uchar seed[32], sk[64], pk[32];
+	uchar *sm;
+	unsigned long long smlen;
+	char hex[129];
+	int n;
+
+	if(seedhex == nil || msg == nil)
+		return nil;
+	if(fromhex(o9_string_data(seedhex), seed, sizeof seed) != 32)
+		return nil;
+	n = o9_string_len(msg);
+	sm = malloc(n + 64);
+	if(sm == nil){
+		crypto_wipe(seed, sizeof seed);
+		return nil;
+	}
+	crypto_sign_seed_keypair(pk, sk, seed);
+	crypto_wipe(seed, sizeof seed);
+	if(crypto_sign(sm, &smlen, (uchar*)o9_string_data(msg), n, sk) != 0){
+		crypto_wipe(sk, sizeof sk);
+		free(sm);
+		return nil;
+	}
+	crypto_wipe(sk, sizeof sk);
+	tohex(sm, 64, hex);
+	free(sm);
+	return o9_string_take(strdup(hex));
+}
+
+/* edverify(pubhex, msg, sighex) -> 1 valid, 0 invalid. */
+int64
+o9_edverify(O9String *pubhex, O9String *msg, O9String *sighex)
+{
+	uchar pub[32], sig[64], *sm, *out;
+	unsigned long long outlen;
+	int64 r;
+	int n;
+
+	if(pubhex == nil || msg == nil || sighex == nil)
+		return 0;
+	if(fromhex(o9_string_data(pubhex), pub, sizeof pub) != 32)
+		return 0;
+	if(fromhex(o9_string_data(sighex), sig, sizeof sig) != 64)
+		return 0;
+	n = o9_string_len(msg);
+	sm = malloc(n + 64);
+	out = malloc(n + 64);
+	if(sm == nil || out == nil){
+		free(sm);
+		free(out);
+		return 0;
+	}
+	memmove(sm, sig, 64);
+	if(n > 0)
+		memmove(sm + 64, o9_string_data(msg), n);
+	r = crypto_sign_open(out, &outlen, sm, n + 64, pub) == 0 ? 1 : 0;
+	free(sm);
+	free(out);
+	return r;
+}

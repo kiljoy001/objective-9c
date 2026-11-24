@@ -313,6 +313,7 @@ stdlibcase e2e_testing
 stdlibcase e2e_web
 stdlibcase e2e_wirecrypto
 stdlibcase e2e_edexchange
+stdlibcase e2e_ed25519
 runcase e2e_hard_recursion
 runcase e2e_hard_nesttry
 runcase e2e_hard_defer

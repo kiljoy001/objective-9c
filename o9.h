@@ -407,6 +407,9 @@ extern O9String* o9_chacha(O9String *key, O9String *nonce, int64 counter, O9Stri
 extern O9String* o9_poly1305(O9String *key, O9String *msg);
 extern O9String* o9_edexchange(O9String *sechex, O9String *pubhex);
 extern O9String* o9_edpub(O9String *seedhex);
+extern O9String* o9_edkeygen(void);
+extern O9String* o9_edsign(O9String *seedhex, O9String *msg);
+extern int64 o9_edverify(O9String *pubhex, O9String *msg, O9String *sighex);
 extern O9String* o9_decrypt(O9String *key, O9String *blob);
 extern O9String* o9_xpubkey(O9String *sec);
 extern O9String* o9_exchange(O9String *sec, O9String *pub);
