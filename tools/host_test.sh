@@ -154,6 +154,8 @@ $CC -I"$ROOT" -I"$ROOT/libtab" -o "$BUILD/o9_tab_discard.o" "$ROOT/o9_tab_discar
 $CC -D_STDINT_PLAN9_H -I"$ROOT" -I"$ROOT/libtab" -o "$BUILD/o9_crypto.o" "$BUILD/o9_crypto.c"
 $CC -D_STDINT_PLAN9_H -DMONO_PLAN9 -I"$ROOT/libtab" -o "$BUILD/monocypher.o" "$ROOT/libtab/monocypher.c"
 $CC -I"$ROOT" -I"$ROOT/libtab" -o "$BUILD/host_stubs.o" "$ROOT/o9c/test/host_stubs.c"
+$CC -D_STDINT_PLAN9_H -I"$ROOT" -o "$BUILD/tweetnacl_p9.o" "$ROOT/tweetnacl_p9.c"
+$CC -I"$ROOT" -o "$BUILD/host_randombytes.o" "$ROOT/o9c/test/host_randombytes.c"
 
 echo "host-test: compiling libtab"
 for f in tab_error tab_create tab_row tab_rowmap tab_iter tab_codec \
@@ -228,7 +230,8 @@ for ui_src in "$ROOT"/stdlib/e2e_draw*.o9 \
               "$ROOT"/stdlib/e2e_service.o9 \
               "$ROOT"/stdlib/e2e_sync.o9 \
               "$ROOT"/stdlib/e2e_web.o9 \
-              "$ROOT"/stdlib/e2e_wirecrypto.o9; do
+              "$ROOT"/stdlib/e2e_wirecrypto.o9 \
+              "$ROOT"/stdlib/e2e_edexchange.o9; do
 	ui_name=$(basename "$ui_src" .o9)
 	ui_expected="$ROOT/stdlib/$ui_name.expected"
 	[ -f "$ui_expected" ] || continue

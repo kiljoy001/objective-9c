@@ -2,6 +2,7 @@
 #include <libc.h>
 #define MONO_PLAN9
 #include "monocypher.h"
+#include "tweetnacl_p9.h"
 #include "o9.h"
 
 /*
@@ -1167,5 +1168,50 @@ o9_poly1305(O9String *keyhex, O9String *msg)
 	crypto_poly1305(mac, (uchar*)o9_string_data(msg), o9_string_len(msg), key);
 	crypto_wipe(key, sizeof key);
 	tohex(mac, 16, hex);
+	return o9_string_take(strdup(hex));
+}
+
+/* edexchange(sechex, pubhex) -> hex Ed25519 DH (hypercore Noise uses the
+ * Ed25519 group, not X25519: libsodium's crypto_scalarmult_ed25519). */
+O9String*
+o9_edexchange(O9String *sechex, O9String *pubhex)
+{
+	uchar seed[32], sk[64], pk[32], spub[32], out[32];
+	char hex[65];
+
+	if(sechex == nil || pubhex == nil)
+		return nil;
+	if(fromhex(o9_string_data(sechex), seed, sizeof seed) != 32)
+		return nil;
+	if(fromhex(o9_string_data(pubhex), pk, sizeof pk) != 32)
+		return nil;
+	crypto_sign_seed_keypair(spub, sk, seed);
+	if(crypto_scalarmult_ed25519(out, sk, pk) < 0){
+		crypto_wipe(sk, sizeof sk);
+		crypto_wipe(seed, sizeof seed);
+		return nil;
+	}
+	crypto_wipe(sk, sizeof sk);
+	crypto_wipe(seed, sizeof seed);
+	tohex(out, 32, hex);
+	return o9_string_take(strdup(hex));
+}
+
+/* edpub(seedhex) -> hex Ed25519 (SHA-512) public key from a 32-byte seed.
+ * Distinct from pubkey(), which is Monocypher's EdDSA-BLAKE2b key. */
+O9String*
+o9_edpub(O9String *seedhex)
+{
+	uchar seed[32], sk[64], pk[32];
+	char hex[65];
+
+	if(seedhex == nil)
+		return nil;
+	if(fromhex(o9_string_data(seedhex), seed, sizeof seed) != 32)
+		return nil;
+	crypto_sign_seed_keypair(pk, sk, seed);
+	crypto_wipe(sk, sizeof sk);
+	crypto_wipe(seed, sizeof seed);
+	tohex(pk, 32, hex);
 	return o9_string_take(strdup(hex));
 }

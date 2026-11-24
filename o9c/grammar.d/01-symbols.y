@@ -159,6 +159,8 @@ static Builtin builtins[] = {
     {"hmac",      "o9_hmac",      2, "string", {"string", "string"}},
     {"chacha",    "o9_chacha",    4, "string", {"string", "string", "int64", "string"}},
     {"poly1305",  "o9_poly1305",  2, "string", {"string", "string"}},
+    {"edexchange","o9_edexchange", 2, "string", {"string", "string"}},
+    {"edpub",     "o9_edpub",      1, "string", {"string", nil}},
     /* Hypercore feed + Tabula drive */
     {"hcnew",     "o9_hc_create",       1, "int64",  {"string", nil}},
     {"hcnewseed", "o9_hc_create_seed",  2, "int64",  {"string", "string"}},

@@ -405,6 +405,8 @@ extern O9String* o9_hashx(O9String *msg, int64 outlen);
 extern O9String* o9_hmac(O9String *key, O9String *msg);
 extern O9String* o9_chacha(O9String *key, O9String *nonce, int64 counter, O9String *msg);
 extern O9String* o9_poly1305(O9String *key, O9String *msg);
+extern O9String* o9_edexchange(O9String *sechex, O9String *pubhex);
+extern O9String* o9_edpub(O9String *seedhex);
 extern O9String* o9_decrypt(O9String *key, O9String *blob);
 extern O9String* o9_xpubkey(O9String *sec);
 extern O9String* o9_exchange(O9String *sec, O9String *pub);
