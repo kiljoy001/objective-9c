@@ -324,6 +324,9 @@ RUNTIME_OBJ=\
 	o9_wire.$O\
 	o9_protomux.$O\
 	o9_hcwire.$O\
+	o9_hyperbee.$O\
+	o9_hdrive.$O\
+	o9_hclient.$O\
 	tweetnacl_p9.$O\
 	monocypher.$O\
 
@@ -396,6 +399,15 @@ o9_protomux.$O:	o9_protomux.c o9_protomux.h tweetnacl_p9.h
 
 o9_hcwire.$O:	o9_hcwire.c o9_hcwire.h o9_protomux.h tweetnacl_p9.h monocypher.h
 	$CC o9_hcwire.c
+
+o9_hyperbee.$O:	o9_hyperbee.c o9_hyperbee.h o9_hcwire.h tweetnacl_p9.h monocypher.h
+	$CC o9_hyperbee.c
+
+o9_hdrive.$O:	o9_hdrive.c o9_hdrive.h o9_hcwire.h o9_hyperbee.h tweetnacl_p9.h monocypher.h
+	$CC o9_hdrive.c
+
+o9_hclient.$O:	o9_hclient.c o9_hclient.h o9_nstream.h o9_protomux.h o9_hdrive.h
+	$CC o9_hclient.c
 
 tweetnacl_p9.$O:	tweetnacl_p9.c tweetnacl_p9.h
 	$CC tweetnacl_p9.c

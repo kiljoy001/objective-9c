@@ -260,3 +260,47 @@ class DriveController {
         return -1;
     }
 }
+
+/*
+ * Remote is a drive on another peer, reached over TCP with Noise,
+ * protomux and the hypercore sync protocol (the vendored wire code).
+ * No discovery yet: give it the peer's address.
+ *
+ *     Remote r = new Remote();
+ *     if(r.open("tcp!10.0.2.15!9999", keyhex)) {
+ *         string html = r.read("/index.html");
+ *     }
+ */
+class Remote {
+    prop int64 handle;
+
+    method Remote() {
+        handle = -1;
+    }
+
+    method bool open(string addr, string keyhex) {
+        handle = hxdial(addr, keyhex);
+        return handle >= 0;
+    }
+
+    method bool ok() {
+        return handle >= 0;
+    }
+
+    method string read(string path) {
+        return hxread(handle, path);
+    }
+
+    method string list(string path) {
+        return hxlist(handle, path);
+    }
+
+    method string err() {
+        return hxerr(handle);
+    }
+
+    method void close() {
+        hxclose(handle);
+        handle = -1;
+    }
+}

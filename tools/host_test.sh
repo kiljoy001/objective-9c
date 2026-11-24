@@ -236,7 +236,8 @@ for ui_src in "$ROOT"/stdlib/e2e_draw*.o9 \
               "$ROOT"/stdlib/e2e_wirecrypto.o9 \
               "$ROOT"/stdlib/e2e_edexchange.o9 \
               "$ROOT"/stdlib/e2e_ed25519.o9 \
-              "$ROOT"/stdlib/e2e_nstream.o9; do
+              "$ROOT"/stdlib/e2e_nstream.o9 \
+              "$ROOT"/stdlib/e2e_hxdial.o9; do
 	ui_name=$(basename "$ui_src" .o9)
 	ui_expected="$ROOT/stdlib/$ui_name.expected"
 	[ -f "$ui_expected" ] || continue

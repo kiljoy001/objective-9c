@@ -6,6 +6,7 @@
 #include "o9_noise.h"
 #include "o9_secretstream.h"
 #include "o9_nstream.h"
+#include "o9_hclient.h"
 #include "o9.h"
 
 /*
@@ -359,6 +360,163 @@ o9_nz_free(int64 h)
 		memset(streams[h], 0, sizeof *streams[h]);
 		free(streams[h]);
 		streams[h] = nil;
+	}
+	return 0;
+}
+
+/*
+ * Hyperdrive over the wire: one TCP peer, Noise, protomux and the
+ * hypercore sync protocol.  The handle owns the socket and both cores.
+ */
+
+enum { MaxHyper = 4 };
+
+static HXHyper *hypers[MaxHyper];
+static char hyperr[MaxHyper][256];
+static char hyperrlast[256];
+
+static HXHyper*
+gethyper(int64 h)
+{
+	if(h < 0 || h >= MaxHyper)
+		return nil;
+	return hypers[h];
+}
+
+/* hxdial(addr, drivekeyhex) -> handle, or -1 with hxerr(). */
+int64
+o9_hx_dial(O9String *addr, O9String *keyhex)
+{
+	uchar key[32];
+	HXHyper *s;
+	int i;
+
+	if(addr == nil || keyhex == nil){
+		snprint(hyperrlast, sizeof hyperrlast, "hyper: missing address or key");
+		return -1;
+	}
+	if(fromhex(o9_string_data(keyhex), key, sizeof key) != 32){
+		snprint(hyperrlast, sizeof hyperrlast, "hyper: drive key is not 32 bytes of hex");
+		return -1;
+	}
+	s = mallocz(sizeof *s, 1);
+	if(s == nil)
+		return -1;
+	if(hcx_dial(s, o9_string_data(addr)) < 0){
+		snprint(hyperrlast, sizeof hyperrlast, "%s", s->err);
+		free(s);
+		return -1;
+	}
+	if(hcx_attach(s, key) < 0){
+		snprint(hyperrlast, sizeof hyperrlast, "%s", s->err);
+		hcx_close(s);
+		free(s);
+		return -1;
+	}
+	for(i = 0; i < MaxHyper; i++){
+		if(hypers[i] == nil){
+			hypers[i] = s;
+			hyperr[i][0] = '\0';
+			return i;
+		}
+	}
+	hcx_close(s);
+	free(s);
+	return -1;
+}
+
+/* hxread(handle, path) -> hex file bytes, or nil. */
+O9String*
+o9_hx_read(int64 h, O9String *path)
+{
+	HXHyper *s;
+	uchar *data;
+	int len;
+
+	s = gethyper(h);
+	if(s == nil || path == nil)
+		return nil;
+	data = nil;
+	len = 0;
+	if(hcx_read(s, o9_string_data(path), &data, &len) < 0)
+		return nil;
+	if(data == nil)
+		return o9_string_new("", 0);
+	{
+		O9String *r = hexstring(data, len);
+		free(data);
+		return r;
+	}
+}
+
+typedef struct NameBuf NameBuf;
+struct NameBuf {
+	char *p;
+	int n;
+	int cap;
+};
+
+static void
+collect(void *v, char *name, int len)
+{
+	NameBuf *b;
+	char *np;
+
+	b = v;
+	if(b->n + len + 2 > b->cap){
+		b->cap = (b->n + len + 2) * 2;
+		np = realloc(b->p, b->cap);
+		if(np == nil)
+			return;
+		b->p = np;
+	}
+	memmove(b->p + b->n, name, len);
+	b->n += len;
+	b->p[b->n++] = '\n';
+}
+
+/* hxlist(handle, path) -> newline-separated names, or nil. */
+O9String*
+o9_hx_list(int64 h, O9String *path)
+{
+	HXHyper *s;
+	NameBuf b;
+	O9String *r;
+
+	s = gethyper(h);
+	if(s == nil || path == nil)
+		return nil;
+	b.p = malloc(256);
+	b.n = 0;
+	b.cap = 256;
+	if(b.p == nil)
+		return nil;
+	if(hcx_readdir(s, o9_string_data(path), collect, &b) < 0){
+		free(b.p);
+		return nil;
+	}
+	r = o9_string_new(b.p, b.n);
+	free(b.p);
+	return r;
+}
+
+/* hxerr(handle) -> last attach/dial error text. */
+O9String*
+o9_hx_err(int64 h)
+{
+	USED(h);
+	return o9_string_new(hyperrlast, strlen(hyperrlast));
+}
+
+int64
+o9_hx_close(int64 h)
+{
+	if(h < 0 || h >= MaxHyper)
+		return -1;
+	if(hypers[h] != nil){
+		hcx_close(hypers[h]);
+		free(hypers[h]);
+		hypers[h] = nil;
 	}
 	return 0;
 }

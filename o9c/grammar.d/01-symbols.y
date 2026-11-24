@@ -176,6 +176,12 @@ static Builtin builtins[] = {
     {"nzns",      "o9_nz_ns",             1, "string", {"int64", nil}},
     {"nzsid",     "o9_nz_sid",            2, "string", {"string", "int64"}},
     {"nzfree",    "o9_nz_free",           1, "int64",  {"int64", nil}},
+    /* hyperdrive over one TCP peer (noise + protomux + hypercore) */
+    {"hxdial",    "o9_hx_dial",           2, "int64",  {"string", "string"}},
+    {"hxread",    "o9_hx_read",           2, "string", {"int64", "string"}},
+    {"hxlist",    "o9_hx_list",           2, "string", {"int64", "string"}},
+    {"hxerr",     "o9_hx_err",            1, "string", {"int64", nil}},
+    {"hxclose",   "o9_hx_close",          1, "int64",  {"int64", nil}},
     {"edkeygen",  "o9_edkeygen",   0, "string", {nil, nil}},
     {"edsign",    "o9_edsign",     2, "string", {"string", "string"}},
     {"edverify",  "o9_edverify",   3, "int64",  {"string", "string", "string"}},
