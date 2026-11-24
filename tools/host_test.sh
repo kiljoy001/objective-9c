@@ -226,7 +226,8 @@ for ui_src in "$ROOT"/stdlib/e2e_draw*.o9 \
               "$ROOT"/stdlib/e2e_result.o9 \
               "$ROOT"/stdlib/e2e_rune.o9 \
               "$ROOT"/stdlib/e2e_service.o9 \
-              "$ROOT"/stdlib/e2e_sync.o9; do
+              "$ROOT"/stdlib/e2e_sync.o9 \
+              "$ROOT"/stdlib/e2e_web.o9; do
 	ui_name=$(basename "$ui_src" .o9)
 	ui_expected="$ROOT/stdlib/$ui_name.expected"
 	[ -f "$ui_expected" ] || continue

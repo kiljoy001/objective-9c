@@ -310,6 +310,7 @@ stdlibcase e2e_draw_menu
 stdlibcase e2e_draw_scrollbar
 stdlibcase e2e_class_return
 stdlibcase e2e_testing
+stdlibcase e2e_web
 runcase e2e_hard_recursion
 runcase e2e_hard_nesttry
 runcase e2e_hard_defer

@@ -1,0 +1,5 @@
+ok=1 status=0
+len=11 ct=text/plain
+url=http://example.com/x errlen=0
+hello body
+bad ok=0 status=-1 haserr=1

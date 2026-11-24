@@ -148,3 +148,24 @@ Hypercore vectors.
 - No Hyperdrive metadata feed; the `.tab` manifest is the drive index.
 - Binary file payloads in the 9P view should be hex-encoded at the application
   layer; the view is text.
+
+## Remote drives
+
+This module is the local, self-contained feed.  For real Holepunch peers
+(the noise handshake, hyperswarm discovery and UDX transport) use the
+webfs `hyper://` transport instead, which goes through `hyperfs` on
+9front.  `stdlib/hyperdrive.o9` exposes that as `Remote`:
+
+```o9
+import "hyperdrive.o9";
+
+Remote r = new Remote();               // uses /mnt/web
+WebResponse resp = r.get("8z3y3gq54edonuur19g813xm3nnr73n5cb51kt4jy9sqzctiizgo", "/hello.txt");
+if(resp.ok()) { print(resp.text()); }
+else { print(resp.err(), "\n"); }
+```
+
+`stdlib/webfs.o9` is the client underneath: it allocates a webfs
+connection (`clone`, `url`, `body`), so the same code fetches `http`,
+`https`, `gemini`, `9p`, `styx` and `hyper` URLs, and the transport
+(including TLS and the hyper helper) stays in webfs.
