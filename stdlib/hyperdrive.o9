@@ -25,7 +25,6 @@
 import "hypercore.o9";
 import "string.o9";
 import "view.o9";
-import "webfs.o9";
 
 class Drive {
     prop string feedDir;
@@ -259,41 +258,5 @@ class DriveController {
 
     internal method int64 writeText(string id, string path, int64 offset, string text, bool truncate) {
         return -1;
-    }
-}
-
-/*
- * Remote reads a Hyperdrive through webfs's hyper:// transport.  That path
- * goes to hyperfs, which speaks the Holepunch wire protocol (Noise,
- * hyperswarm, UDX) against real peers -- unlike this module's local .tab
- * store.  Use it when the drive lives somewhere else:
- *
- *     Remote r = new Remote();          // /mnt/web
- *     WebResponse resp = r.get("8z3y...zgo", "/hello.txt");
- *     if(resp.ok()) { print(resp.text()); }
- */
-class Remote {
-    prop string mount;
-
-    method Remote() {
-        mount = "/mnt/web";
-    }
-
-    method void via(string m) {
-        mount = m;
-    }
-
-    method WebResponse get(string key, string path) {
-        Web w = new Web();
-        w.at(mount);
-        WebResponse r = w.get(cat("hyper://", cat(key, path)));
-        return r;
-    }
-
-    method WebResponse list(string key) {
-        Web w = new Web();
-        w.at(mount);
-        WebResponse r = w.get(cat("hyper://", cat(key, "/")));
-        return r;
     }
 }

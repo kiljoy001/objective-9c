@@ -149,23 +149,17 @@ Hypercore vectors.
 - Binary file payloads in the 9P view should be hex-encoded at the application
   layer; the view is text.
 
-## Remote drives
+## The wire protocol lives in the stdlib
 
-This module is the local, self-contained feed.  For real Holepunch peers
-(the noise handshake, hyperswarm discovery and UDX transport) use the
-webfs `hyper://` transport instead, which goes through `hyperfs` on
-9front.  `stdlib/hyperdrive.o9` exposes that as `Remote`:
+The Holepunch wire protocol is being brought into the runtime itself, not
+reached through a file server:
 
-```o9
-import "hyperdrive.o9";
+- `o9_noise.c` — Noise XX handshake (X25519/Ed25519, BLAKE2b, ChaCha20-
+  Poly1305), byte-identical to hyper9's vectors, which match Node.
+- `o9_secretstream.c` — XChaCha20 secretstream framing.
+- `o9_nstream.c` — handshake followed by the encrypted stream.
 
-Remote r = new Remote();               // uses /mnt/web
-WebResponse resp = r.get("8z3y3gq54edonuur19g813xm3nnr73n5cb51kt4jy9sqzctiizgo", "/hello.txt");
-if(resp.ok()) { print(resp.text()); }
-else { print(resp.err(), "\n"); }
-```
-
-`stdlib/webfs.o9` is the client underneath: it allocates a webfs
-connection (`clone`, `url`, `body`), so the same code fetches `http`,
-`https`, `gemini`, `9p`, `styx` and `hyper` URLs, and the transport
-(including TLS and the hyper helper) stays in webfs.
+`mk noise-c-test` runs the three vector tests (all PASS), and the host gate
+runs them too.  Next: protomux channels and the Hypercore sync protocol
+over a direct TCP peer, then the Hyperbee metadata feed that turns a feed
+into a drive, then discovery.
