@@ -16,10 +16,9 @@
 
 void randombytes(u8*, u64);
 
-enum {
-	Port = "7777",
-	MaxFrame = 1 << 20,
-};
+enum { MaxFrame = 1 << 20 };
+
+#define Port "7777"
 
 static NStream cns;
 static PM cpm;
