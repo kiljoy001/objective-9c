@@ -430,6 +430,17 @@ o9_dht.$O:	o9_dht.c o9_dht.h o9_punch.h tweetnacl_p9.h monocypher.h
 o9_swarmproc.$O:	o9_swarmproc.c o9_swarmproc.h o9_hswarm.h o9.h monocypher.h
 	$CC -DMONO_PLAN9 o9_swarmproc.c
 
+o9hxdrive.$O:	o9hxdrive.c o9_hswarm.h o9_dht.h o9_udx9.h o9_punch.h o9_holepunch.h monocypher.h tweetnacl_p9.h
+	$CC -DMONO_PLAN9 o9hxdrive.c
+
+HXWIREOBJ=o9hxdrive.$O o9_hswarm.$O o9_noise.$O o9_secretstream.$O \
+	o9_nstream.$O o9_protomux.$O o9_hcwire.$O o9_hyperbee.$O \
+	o9_hdrive.$O o9_dht.$O o9_udx9.$O o9_punch.$O o9_holepunch.$O \
+	tweetnacl_p9.$O monocypher.$O
+
+o9hxdrive:V: $HXWIREOBJ
+	$LD -o o9hxdrive $HXWIREOBJ /$objtype/lib/libndb.a
+
 o9_hswarm.$O:	o9_hswarm.c o9_hswarm.h o9_dht.h o9_udx9.h o9_punch.h o9_holepunch.h o9_noise.h o9_secretstream.h o9_protomux.h o9_hdrive.h o9_hcwire.h monocypher.h tweetnacl_p9.h
 	$CC -DMONO_PLAN9 o9_hswarm.c
 
