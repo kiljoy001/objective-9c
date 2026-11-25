@@ -139,11 +139,11 @@ main(void)
 	uvlong want[3] = {5, 4000, 32768};
 	int i, ctl, lfd, pid, n, ol, tries;
 	char dir[64], ndir[64];
-	char *root = "/tmp/hxserve-test";
+	char root[64];
 
 	fmtinstall('H', encodefmt);
 	randombytes(seed, 32);
-	remove(root);
+	snprint(root, sizeof root, "/tmp/hxserve-%d", getpid());
 	if(hc_create_seed(&f, root, seed) < 0){
 		fprint(2, "create: %r\n");
 		exits("create");
