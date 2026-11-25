@@ -1,4 +1,4 @@
-// Manual network test: read hello.txt from a live public Hyperdrive.
+// Manual network test: read a live public Hyperdrive through the swarm.
 // Not part of the CI gates.
 main {
     print("start\n");
@@ -10,8 +10,12 @@ main {
         print("open ok\n");
         string body = hxswarmread(h, "/hello.txt");
         print("hello: ", body, "\n");
-        string names = hxswarmlist(h, "/");
-        print("names: ", names, "\n");
+        string idx = hxswarmread(h, "/index.html");
+        print("index len: ", len(idx), "\n");
+        string n1 = hxswarmlist(h, "/");
+        print("list / len: ", len(n1), "\n", n1);
+        string n2 = hxswarmlist(h, "");
+        print("list \"\" len: ", len(n2), "\n", n2);
         hxswarmclose(h);
     }
 }
