@@ -682,7 +682,7 @@ trydirect(Conn *c, DHTAddr *addrs, int naddr, char *err, int errlen)
 static int
 connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 {
-	DHT d;
+	DHT *d;
 	DHTNode nodes[16];
 	DHTPeer peers[32];
 	Noise no;
@@ -699,11 +699,21 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 	fmtinstall('H', encodefmt);
 	dht_namespace(ns, "hyperswarm/dht", 0);
 	randombytes(seed, 32);
-	dht_init(&d);
-	np = dht_lookup_topic(&d, topic, peers, nelem(peers), nodes, nelem(nodes),
-		err, errlen);
-	if(np < 0)
+	/*
+	 * DHT holds 512 nodes (~24k); the o9 runtime runs application code on
+	 * a small thread stack, so keep it off it.
+	 */
+	if((d = mallocz(sizeof *d, 1)) == nil){
+		snprint(err, errlen, "swarm: %r");
 		return -1;
+	}
+	dht_init(d);
+	np = dht_lookup_topic(d, topic, peers, nelem(peers), nodes, nelem(nodes),
+		err, errlen);
+	if(np < 0){
+		free(d);
+		return -1;
+	}
 
 	for(i = 0; i < np; i++){
 		if(peerkey != nil && memcmp(peers[i].publicKey, peerkey, 32) != 0)
@@ -752,10 +762,12 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 				&serveraddr, addrs, naddr, nodes, 4,
 				err, errlen) == 0){
 				dht_freereply(&r);
+				free(d);
 				return 0;
 			}
 			if(trydirect(c, addrs, naddr, err, errlen) == 0){
 				dht_freereply(&r);
+				free(d);
 				return 0;
 			}
 			dht_freereply(&r);
