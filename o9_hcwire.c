@@ -1171,6 +1171,28 @@ srvframe(HXSrv *s)
 	return srvframe2(s->fd, s->frame, SMaxFrame);
 }
 
+/*
+ * A handshake or id frame keeps its 3-byte length prefix: ns_read_*()
+ * check it against the buffer they are given, unlike the data frames that
+ * ss_pull() takes.
+ */
+static int
+srvhsframe(int fd, u8 *buf, int max, NStream *ns, int id)
+{
+	int n;
+
+	if(readn(fd, buf, 3) != 3)
+		return -1;
+	n = buf[0] | buf[1] << 8 | buf[2] << 16;
+	if(n <= 0 || n > max - 3)
+		return -1;
+	if(readn(fd, buf + 3, n) != n)
+		return -1;
+	if(id)
+		return ns_read_id(ns, buf, n + 3);
+	return ns_read_handshake(ns, buf, n + 3);
+}
+
 static void
 srvsync(HXSrv *s)
 {
@@ -1416,36 +1438,24 @@ hx_serve(int fd, struct HCFeed *feed, char *err, int errlen)
 	randombytes(seed, sizeof seed);
 	ns_init(&s->ns, 0, seed, nil);
 
-	if((n = srvframe2(fd, buf, sizeof buf)) < 0){
-		if(srvdbg()) fprint(2, "serve: h1 read: %r\n");
-		goto fail;
-	}
-	if(ns_read_handshake(&s->ns, buf, n) < 0){
-		if(srvdbg()) fprint(2, "serve: h1 noise: %r (n=%d)\n", n);
+	if(srvhsframe(fd, buf, sizeof buf, &s->ns, 0) < 0){
+		if(srvdbg()) fprint(2, "serve: h1: %r\n");
 		goto fail;
 	}
 	if(ns_write_handshake(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0){
 		if(srvdbg()) fprint(2, "serve: h2 write: %r\n");
 		goto fail;
 	}
-	if((n = srvframe2(fd, buf, sizeof buf)) < 0){
-		if(srvdbg()) fprint(2, "serve: h3 read: %r\n");
-		goto fail;
-	}
-	if(ns_read_handshake(&s->ns, buf, n) < 0){
-		if(srvdbg()) fprint(2, "serve: h3 noise: %r\n");
+	if(srvhsframe(fd, buf, sizeof buf, &s->ns, 0) < 0){
+		if(srvdbg()) fprint(2, "serve: h3: %r\n");
 		goto fail;
 	}
 	if(ns_write_id(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0){
 		if(srvdbg()) fprint(2, "serve: id write: %r\n");
 		goto fail;
 	}
-	if((n = srvframe2(fd, buf, sizeof buf)) < 0){
-		if(srvdbg()) fprint(2, "serve: id read: %r\n");
-		goto fail;
-	}
-	if(ns_read_id(&s->ns, buf, n) < 0){
-		if(srvdbg()) fprint(2, "serve: id check: %r\n");
+	if(srvhsframe(fd, buf, sizeof buf, &s->ns, 1) < 0){
+		if(srvdbg()) fprint(2, "serve: id: %r\n");
 		goto fail;
 	}
 
