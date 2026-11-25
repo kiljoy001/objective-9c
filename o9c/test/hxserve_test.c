@@ -29,8 +29,7 @@ clopen(void *v, PMChan *c, u8 *hs, int hl)
 {
 	USED(v);
 	if(hx_onopen(gcore, c, hs, hl) < 0)
-		fprint(2, "open: %s
-", gcore->err);
+		fprint(2, "open: %s\n", gcore->err);
 }
 
 static void
