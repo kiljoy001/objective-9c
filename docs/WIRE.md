@@ -46,7 +46,12 @@ Builtins (`o9c/grammar.d/01-symbols.y`, implemented in `o9_wire.c`,
   `hxswarmstat`, `hxswarmrange`, `hxswarmerr`, `hxswarmclose`
 
 Object surface: `stdlib/noise.o9` (`NoiseStream`), and `stdlib/hyperdrive.o9`
-with `Remote` (peer address) and `Swarm` (key only).
+with `Remote` (peer address) and `Swarm` (key only).  Both expose
+`read`, `list`, `stat`, `range`, `err` and `close`.
+
+`hxswarm` keeps one helper per drive: opening the same key again bumps a
+refcount and returns the same handle, so the DHT walk and punch are paid
+once per drive rather than once per open.
 
 ```o9
 Swarm s = new Swarm();
