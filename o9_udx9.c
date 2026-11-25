@@ -43,6 +43,8 @@ reader(void *v)
 		p.len = u->xrecv != nil ? u->xrecv(u->xctx, p.data, sizeof p.data)
 			: read(u->fd, p.data, sizeof p.data);
 		alarm(0);
+		if(p.len > 0)
+			u->nrx++;
 		if(p.len < 0 && interrupted()){
 			udx_probe(u);
 			continue;
@@ -223,7 +225,8 @@ udx_probe(Udx *u)
 		return;
 	header(buf, UdxHeartbeat, u->remoteid,
 		u->rwnd > (uint)u->rlen ? u->rwnd - u->rlen : 0, u->seq, u->ack);
-	xwrite(u, buf, sizeof buf);
+	if(xwrite(u, buf, sizeof buf) == sizeof buf)
+		u->nprobe++;
 }
 
 static void

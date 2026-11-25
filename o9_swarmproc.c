@@ -21,6 +21,11 @@
  * other request is the opcode, a slot byte, a 4-byte big-endian path
  * length, then the path.  Replies are a 4-byte length and the data,
  * 0xffffffff meaning failure.
+ *
+ * Two pipes, not one: with a single #| channel the helper holds a
+ * reference to the parent's end, so a parent exit never looks like EOF and
+ * every helper would outlive its program.  With a request pipe and a reply
+ * pipe, the helper's read returns 0 when the parent is gone.
  */
 
 enum {
@@ -29,7 +34,8 @@ enum {
 
 static QLock helplock;
 static QLock pipelock;
-static int helperfd = -1;
+static int helperfd = -1;	/* replies */
+static int helperwfd = -1;	/* requests */
 static int helpergen;
 static int dbg = -1;
 
@@ -112,6 +118,15 @@ get32(int fd, ulong *v)
 	return 0;
 }
 
+/* The request side of the helper pipe, valid only for the live helper. */
+static int
+reqw(int fd)
+{
+	if(fd < 0 || fd != helperfd || helperwfd < 0)
+		return -1;
+	return helperwfd;
+}
+
 /* opcode and drive slot, which starts every request but 'o'. */
 static int
 putreq(int fd, char op, int slot)
@@ -125,7 +140,10 @@ putreq(int fd, char op, int slot)
 
 typedef struct SpawnJ SpawnJ;
 struct SpawnJ {
-	int	fd;
+	int	creq;	/* child: request read end */
+	int	crep;	/* child: reply write end */
+	int	preq;	/* parent: request write end */
+	int	prep;	/* parent: reply read end */
 };
 
 static char*
@@ -161,9 +179,12 @@ execjob(void *v)
 	int n;
 
 	j = v;
-	dup(j->fd, 0);
-	dup(j->fd, 1);
-	close(j->fd);
+	dup(j->creq, 0);
+	dup(j->crep, 1);
+	close(j->creq);
+	close(j->crep);
+	close(j->preq);
+	close(j->prep);
 	h = helperpath();
 	execl(h, "o9hxdrive", nil);
 	n = snprint(msg, sizeof msg, "swarm: cannot exec %s: %r", h);
@@ -174,38 +195,47 @@ execjob(void *v)
 
 /* Caller holds helplock. */
 static int
-starthelper(char *err, int errlen)
+starthelper(int *wfd, char *err, int errlen)
 {
-	int p[2], fd;
+	int req[2], rep[2], fd;
 	ulong st;
 	char buf[256];
 	SpawnJ *j;
 
-	if(pipe(p) < 0){
+	if(pipe(req) < 0 || pipe(rep) < 0){
 		snprint(err, errlen, "swarm: %r");
 		return -1;
 	}
 	j = mallocz(sizeof *j, 1);
 	if(j == nil){
-		close(p[0]);
-		close(p[1]);
+		close(req[0]);
+		close(req[1]);
+		close(rep[0]);
+		close(rep[1]);
 		snprint(err, errlen, "swarm: %r");
 		return -1;
 	}
-	j->fd = p[1];
+	j->creq = req[0];
+	j->crep = rep[1];
+	j->preq = req[1];
+	j->prep = rep[0];
 	if(procrfork(execjob, j, 32*1024, RFFDG|RFNOTEG) < 0){
-		close(p[0]);
-		close(p[1]);
+		close(req[0]);
+		close(req[1]);
+		close(rep[0]);
+		close(rep[1]);
 		snprint(err, errlen, "swarm: procrfork: %r");
 		return -1;
 	}
-	close(p[1]);
+	close(req[0]);
+	close(rep[1]);
 	/* j is shared with the child (RFMEM); it execs at once, so leak it
 	 * rather than risk freeing memory still in use. */
-	fd = p[0];
+	fd = rep[0];
 	if(get32(fd, &st) < 0){
 		snprint(err, errlen, "swarm: no answer from o9hxdrive");
 		close(fd);
+		close(req[1]);
 		return -1;
 	}
 	if(st != 0){
@@ -216,8 +246,10 @@ starthelper(char *err, int errlen)
 		buf[st] = 0;
 		snprint(err, errlen, "%s", buf);
 		close(fd);
+		close(req[1]);
 		return -1;
 	}
+	*wfd = req[1];
 	helpergen++;
 	return fd;
 }
@@ -228,8 +260,10 @@ swarm_helper(void)
 	int fd;
 
 	qlock(&helplock);
-	if(helperfd < 0)
-		helperfd = starthelper(nil, 0);
+	if(helperfd < 0){
+		helperwfd = -1;
+		helperfd = starthelper(&helperwfd, nil, 0);
+	}
 	fd = helperfd;
 	qunlock(&helplock);
 	return fd;
@@ -268,7 +302,9 @@ swarm_helper_hangup(void)
 	qlock(&helplock);
 	if(helperfd >= 0){
 		close(helperfd);
+		close(helperwfd);
 		helperfd = -1;
+		helperwfd = -1;
 		helpergen++;
 	}
 	qunlock(&helplock);
@@ -280,6 +316,7 @@ swarm_pipe_open(int fd, char *keyhex, char *err, int errlen)
 	ulong n, plen;
 	ulong st;
 	char buf[256];
+	int w;
 
 	if(fd < 0){
 		snprint(err, errlen, "swarm: no helper");
@@ -287,8 +324,14 @@ swarm_pipe_open(int fd, char *keyhex, char *err, int errlen)
 	}
 	plen = strlen(keyhex);
 	qlock(&pipelock);
-	if(hxwriten(fd, "o", 1) < 0 || put32(fd, plen) < 0 ||
-	   hxwriten(fd, keyhex, plen) < 0 || get32(fd, &st) < 0){
+	w = reqw(fd);
+	if(w < 0){
+		qunlock(&pipelock);
+		snprint(err, errlen, "swarm: no helper");
+		return -1;
+	}
+	if(hxwriten(w, "o", 1) < 0 || put32(w, plen) < 0 ||
+	   hxwriten(w, keyhex, plen) < 0 || get32(fd, &st) < 0){
 		qunlock(&pipelock);
 		swarm_helper_hangup();
 		snprint(err, errlen, "swarm: lost the helper");
@@ -321,6 +364,7 @@ swarm_pipe_read(int fd, int slot, char *path, uchar **data, int *len)
 {
 	ulong n, plen;
 	uchar *buf;
+	int w;
 
 	*data = nil;
 	*len = 0;
@@ -328,8 +372,13 @@ swarm_pipe_read(int fd, int slot, char *path, uchar **data, int *len)
 		return -1;
 	plen = strlen(path);
 	qlock(&pipelock);
-	if(putreq(fd, 'r', slot) < 0 || put32(fd, plen) < 0 ||
-	   hxwriten(fd, path, plen) < 0 || get32(fd, &n) < 0 ||
+	w = reqw(fd);
+	if(w < 0){
+		qunlock(&pipelock);
+		return -1;
+	}
+	if(putreq(w, 'r', slot) < 0 || put32(w, plen) < 0 ||
+	   hxwriten(w, path, plen) < 0 || get32(fd, &n) < 0 ||
 	   n == 0xffffffffUL){
 		qunlock(&pipelock);
 		return -1;
@@ -358,6 +407,7 @@ swarm_pipe_list(int fd, int slot, char *path, char **out, int *outlen)
 {
 	ulong n, plen;
 	char *buf;
+	int w;
 
 	*out = nil;
 	*outlen = 0;
@@ -365,8 +415,13 @@ swarm_pipe_list(int fd, int slot, char *path, char **out, int *outlen)
 		return -1;
 	plen = strlen(path);
 	qlock(&pipelock);
-	if(putreq(fd, 'l', slot) < 0 || put32(fd, plen) < 0 ||
-	   hxwriten(fd, path, plen) < 0 || get32(fd, &n) < 0 ||
+	w = reqw(fd);
+	if(w < 0){
+		qunlock(&pipelock);
+		return -1;
+	}
+	if(putreq(w, 'l', slot) < 0 || put32(w, plen) < 0 ||
+	   hxwriten(w, path, plen) < 0 || get32(fd, &n) < 0 ||
 	   n == 0xffffffffUL){
 		qunlock(&pipelock);
 		return -1;
@@ -396,13 +451,19 @@ swarm_pipe_stat(int fd, int slot, char *path, char *out, int outlen)
 {
 	ulong n, plen;
 	char buf[256];
+	int w;
 
 	if(fd < 0)
 		return -1;
 	plen = strlen(path);
 	qlock(&pipelock);
-	if(putreq(fd, 's', slot) < 0 || put32(fd, plen) < 0 ||
-	   hxwriten(fd, path, plen) < 0 || get32(fd, &n) < 0 ||
+	w = reqw(fd);
+	if(w < 0){
+		qunlock(&pipelock);
+		return -1;
+	}
+	if(putreq(w, 's', slot) < 0 || put32(w, plen) < 0 ||
+	   hxwriten(w, path, plen) < 0 || get32(fd, &n) < 0 ||
 	   n == 0xffffffffUL){
 		qunlock(&pipelock);
 		return -1;
@@ -427,7 +488,7 @@ swarm_pipe_range(int fd, int slot, char *path, uvlong off, int len, uchar **data
 {
 	ulong n, plen;
 	uchar *buf, ob[8];
-	int i;
+	int i, w;
 
 	if(fd < 0)
 		return -1;
@@ -435,9 +496,14 @@ swarm_pipe_range(int fd, int slot, char *path, uvlong off, int len, uchar **data
 	for(i = 0; i < 8; i++)
 		ob[i] = off >> (8*(7-i));
 	qlock(&pipelock);
-	if(putreq(fd, 'g', slot) < 0 || put32(fd, plen) < 0 ||
-	   hxwriten(fd, path, plen) < 0 || hxwriten(fd, ob, 8) < 0 ||
-	   put32(fd, (ulong)len) < 0 || get32(fd, &n) < 0 ||
+	w = reqw(fd);
+	if(w < 0){
+		qunlock(&pipelock);
+		return -1;
+	}
+	if(putreq(w, 'g', slot) < 0 || put32(w, plen) < 0 ||
+	   hxwriten(w, path, plen) < 0 || hxwriten(w, ob, 8) < 0 ||
+	   put32(w, (ulong)len) < 0 || get32(fd, &n) < 0 ||
 	   n == 0xffffffffUL){
 		qunlock(&pipelock);
 		return -1;
@@ -463,11 +529,17 @@ void
 swarm_pipe_close(int fd, int slot)
 {
 	ulong st;
+	int w;
 
 	if(fd < 0 || slot < 0)
 		return;
 	qlock(&pipelock);
-	if(putreq(fd, 'c', slot) < 0 || get32(fd, &st) < 0)
+	w = reqw(fd);
+	if(w < 0){
+		qunlock(&pipelock);
+		return;
+	}
+	if(putreq(w, 'c', slot) < 0 || get32(fd, &st) < 0)
 		swarm_helper_hangup();
 	qunlock(&pipelock);
 }

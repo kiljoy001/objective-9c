@@ -78,6 +78,8 @@ struct Udx {
 	int	rpid;
 	int	rdead;
 	int	closed;
+	uvlong	nrx;
+	uvlong	nprobe;
 	int	writeEnded;
 	int	endSent;
 	Lock	lk;

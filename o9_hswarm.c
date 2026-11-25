@@ -1589,6 +1589,36 @@ swarm_read(void *v, char *path, u8 **data, int *len)
 	return hdv_get(&c->drive, path, data, len);
 }
 
+void
+swarm_stats(void *v, char *buf, int len)
+{
+	Conn *c;
+
+	c = v;
+	if(c == nil){
+		snprint(buf, len, "no conn");
+		return;
+	}
+	snprint(buf, len, "closed %d rdead %d nrx %llud nprobe %llud seq %ud ack %ud",
+		c->u.closed, c->u.rdead, c->u.nrx, c->u.nprobe,
+		c->u.seq, c->u.ack);
+}
+
+char*
+swarm_err(void *v)
+{
+	Conn *c;
+
+	c = v;
+	if(c == nil)
+		return "no connection";
+	if(c->drive.meta.err[0] != 0)
+		return c->drive.meta.err;
+	if(c->drive.blob.err[0] != 0)
+		return c->drive.blob.err;
+	return "";
+}
+
 int
 swarm_stat(void *v, char *path, struct HXStat *st)
 {

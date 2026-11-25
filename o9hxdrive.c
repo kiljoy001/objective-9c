@@ -256,7 +256,7 @@ openslot(int fd, char *keyhex)
 }
 
 static void
-serve(int fd)
+serve(int rfd, int wfd)
 {
 	uchar op, slot;
 	ulong want, use;
@@ -268,26 +268,26 @@ serve(int fd)
 	int n, i, got;
 
 	for(;;){
-		if(hxreadn(fd, &op, 1) < 0)
+		if(hxreadn(rfd, &op, 1) < 0)
 			break;
 		if(op == OpQuit)
 			break;
 		if(op == OpOpen){
-			path = getstr(fd, nil);
+			path = getstr(rfd, nil);
 			if(path == nil)
 				break;
-			openslot(fd, path);
+			openslot(wfd, path);
 			free(path);
 			continue;
 		}
-		if(hxreadn(fd, &slot, 1) < 0)
+		if(hxreadn(rfd, &slot, 1) < 0)
 			break;
 		if(op == OpClose){
 			if(slot < MaxDrives && (conn = conns[slot]) != nil){
 				conns[slot] = nil;
 				swarm_close(conn);
 			}
-			put32(fd, 0);
+			put32(wfd, 0);
 			continue;
 		}
 		/*
@@ -295,17 +295,17 @@ serve(int fd)
 		 * unknown opcode must not leave bytes in the pipe for the next
 		 * request to misread.
 		 */
-		path = getstr(fd, nil);
+		path = getstr(rfd, nil);
 		if(path == nil)
 			break;
 		off = 0;
 		want = 0;
-		if(op == OpRange && (get64(fd, &off) < 0 || get32(fd, &want) < 0)){
+		if(op == OpRange && (get64(rfd, &off) < 0 || get32(rfd, &want) < 0)){
 			free(path);
 			break;
 		}
 		if(slot >= MaxDrives || (conn = conns[slot]) == nil){
-			put32(fd, 0xffffffffUL);
+			put32(wfd, 0xffffffffUL);
 			free(path);
 			continue;
 		}
@@ -315,12 +315,19 @@ serve(int fd)
 			data = nil;
 			n = 0;
 			if(swarm_read(conn, path, &data, &n) < 0 || data == nil){
-				put32(fd, 0xffffffffUL);
+				put32(wfd, 0xffffffffUL);
+				if(getenv("o9hxdebug") != nil || getenv("O9HXDEBUG") != nil){
+					char st[128];
+
+					swarm_stats(conn, st, sizeof st);
+					fprint(2, "o9hxdrive: read failed: %s [%s]\n",
+						swarm_err(conn), st);
+				}
 			} else {
 				if(n > MaxReply)
 					n = MaxReply;
-				put32(fd, n);
-				hxwriten(fd, data, n);
+				put32(wfd, n);
+				hxwriten(wfd, data, n);
 				free(data);
 			}
 		} else if(op == OpList){
@@ -329,10 +336,10 @@ serve(int fd)
 			nb.cap = 256;
 			if(nb.p == nil || swarm_list(conn, path, collect, &nb) < 0){
 				free(nb.p);
-				put32(fd, 0xffffffffUL);
+				put32(wfd, 0xffffffffUL);
 			} else {
-				put32(fd, nb.n);
-				hxwriten(fd, nb.p, nb.n);
+				put32(wfd, nb.n);
+				hxwriten(wfd, nb.p, nb.n);
 				free(nb.p);
 			}
 		} else if(op == OpStat){
@@ -341,29 +348,29 @@ serve(int fd)
 			int sl;
 
 			if(swarm_stat(conn, path, &st) < 0){
-				put32(fd, 0xffffffffUL);
+				put32(wfd, 0xffffffffUL);
 			} else {
 				sl = snprint(sbuf, sizeof sbuf, "%llud %d %llud",
 					st.size, st.isdir, st.mtime);
-				put32(fd, sl);
-				hxwriten(fd, sbuf, sl);
+				put32(wfd, sl);
+				hxwriten(wfd, sbuf, sl);
 			}
 		} else if(op == OpRange){
 			uchar *buf;
 
 			use = want > MaxReply ? MaxReply : want;
 			if((buf = malloc(use + 1)) == nil){
-				put32(fd, 0xffffffffUL);
+				put32(wfd, 0xffffffffUL);
 			} else if(swarm_range(conn, path, off, (int)use, buf, &got) < 0){
 				free(buf);
-				put32(fd, 0xffffffffUL);
+				put32(wfd, 0xffffffffUL);
 			} else {
-				put32(fd, got);
-				hxwriten(fd, buf, got);
+				put32(wfd, got);
+				hxwriten(wfd, buf, got);
 				free(buf);
 			}
 		} else {
-			put32(fd, 0xffffffffUL);
+			put32(wfd, 0xffffffffUL);
 		}
 		free(path);
 	}
@@ -395,7 +402,7 @@ main(int argc, char **argv)
 	USED(n);
 	if(argc > 2)
 		exits("usage: o9hxdrive [drivekey-hex]");
-	if(argc == 1 && put32(0, 0) < 0)
+	if(argc == 1 && put32(1, 0) < 0)
 		exits("write");
 	if(argc == 2){
 		/* For hand testing: connect now, then answer on slot 0. */
@@ -404,16 +411,16 @@ main(int argc, char **argv)
 		conn = swarm_connect(key, err, sizeof err);
 		if(conn == nil){
 			n = strlen(err);
-			if(put32(0, n) == 0)
-				hxwriten(0, err, n);
+			if(put32(1, n) == 0)
+				hxwriten(1, err, n);
 			exits("connect");
 		}
 		conns[0] = conn;
-		if(put32(0, 0) < 0){
+		if(put32(1, 0) < 0){
 			swarm_close(conn);
 			exits("write");
 		}
 	}
-	serve(0);
+	serve(0, 1);
 	exits(nil);
 }
