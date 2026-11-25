@@ -745,6 +745,8 @@ o9_hc_drive_manifest(O9String *feeddirs, O9String *manifest)
 
 void randombytes(uchar*, uvlong);
 
+static int debugpublish = -1;
+
 typedef struct PubEntry PubEntry;
 struct PubEntry {
 	char	*key;
@@ -871,6 +873,11 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 	uvlong idx, start, count, i, boff, blen, nent;
 	int n, hlen, b, o, ll, pl, il, last, ok;
 
+	if(debugpublish < 0){
+		char *d = getenv("o9hxdebug");
+
+		debugpublish = d != nil && *d != 0 && strcmp(d, "0") != 0;
+	}
 	if(srcdir == nil || srcman == nil || metadir == nil || blobdir == nil)
 		return -1;
 	if(hc_open(&src, feeddir(srcdir)) < 0)
@@ -909,9 +916,9 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 	if(hdr == nil)
 		sysfatal("publish: %r");
 	hlen = pbfield(hdr, 2, sp, 34);
-	ok = hc_append(meta, hdr, hlen, &idx) == 0;
+	n = hc_append(meta, hdr, hlen, &idx);
 	free(hdr);
-	if(!ok){
+	if(n < 0){
 		werrstr("publish: header append: %r");
 		goto out;
 	}
@@ -999,6 +1006,9 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 		werrstr("publish: drive has no files");
 		goto out;
 	}
+	if(debugpublish)
+		fprint(2, "publish: %d entries, manifest %d bytes\n",
+			(int)nent, (int)strlen(m));
 	qsort(ents, nent, sizeof *ents, pubcmp);
 
 	for(b = 0; b < (int)nent; b++){
