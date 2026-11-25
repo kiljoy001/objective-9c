@@ -711,6 +711,7 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 	u8 *noise;
 	char uaddr[128];
 	int i, j, np, naddr, plen, mlen, hlen, nlen, mode, ver, e, fw;
+	int tries;
 	int hasudx, haspeer;
 	uvlong udx = 0;
 
@@ -737,12 +738,19 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 		snprint(err, errlen, "swarm: %r");
 		return -1;
 	}
-	fprint(2, "connectpeer: dht_init\n");
-	dht_init(d);
-	fprint(2, "connectpeer: lookup_topic\n");
-	np = dht_lookup_topic(d, topic, peers, nelem(peers), nodes, nelem(nodes),
-		err, errlen);
-	fprint(2, "connectpeer: np=%d\n", np);
+	/*
+	 * Topic results are probabilistic: a lookup can come back empty when
+	 * the first nodes it picks do not know the topic.  Ask a few times
+	 * with a fresh node set before giving up.
+	 */
+	np = 0;
+	for(tries = 0; tries < 3 && np == 0; tries++){
+		dht_init(d);
+		fprint(2, "connectpeer: lookup_topic %d\n", tries);
+		np = dht_lookup_topic(d, topic, peers, nelem(peers), nodes,
+			nelem(nodes), err, errlen);
+		fprint(2, "connectpeer: np=%d\n", np);
+	}
 	if(np < 0){
 		free(d);
 		free(nodes);
