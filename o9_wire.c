@@ -548,7 +548,9 @@ o9_hx_swarm(O9String *keyhex)
 		snprint(swarmerr, sizeof swarmerr, "swarm: drive key is not 32 bytes of hex");
 		return -1;
 	}
+	fprint(2, "hxswarm: connecting\n");
 	c = swarm_connect(key, swarmerr, sizeof swarmerr);
+	fprint(2, "hxswarm: connect -> %p\n", c);
 	if(c == nil)
 		return -1;
 	for(i = 0; i < MaxSwarm; i++){

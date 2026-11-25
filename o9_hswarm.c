@@ -1417,7 +1417,9 @@ swarm_connect(u8 *drivekey, char *err, int errlen)
 	c->haspunch = 1;
 	c->punch.data = -1;
 	c->punch.ctl = -1;
+	fprint(2, "swarm: punch_open\n");
 	p = punch_open("udp!*!0", err, errlen);
+	fprint(2, "swarm: punch %p\n", p);
 	if(p == nil){
 		free(c);
 		return nil;
@@ -1435,9 +1437,12 @@ swarm_connect(u8 *drivekey, char *err, int errlen)
 		return nil;
 	}
 	crypto_blake2b_keyed(topic, 32, drivekey, 32, (u8*)"hypercore", 9);
+	fprint(2, "swarm: connectpeer\n");
 	if(connectpeer(c, topic, nil, err, errlen) < 0)
 		goto fail;
+	fprint(2, "swarm: connected, pm_init\n");
 	pm_init(&c->pm, pmwrite, c, hcopen, hcmsg, nil);
+	fprint(2, "swarm: opendrive\n");
 	if(opendrive(c, drivekey, err, errlen) < 0)
 		goto fail;
 	return c;
