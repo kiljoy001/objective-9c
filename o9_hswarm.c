@@ -666,10 +666,15 @@ trydirect(Conn *c, DHTAddr *addrs, int naddr, char *err, int errlen)
 		snprint(remote, sizeof remote, "udp!%d.%d.%d.%d!%d",
 			addrs[i].ip[0], addrs[i].ip[1], addrs[i].ip[2],
 			addrs[i].ip[3], addrs[i].port);
+		fprint(2, "trydirect: %s\n", remote);
 		if(udx_open(&c->u, remote, nil, c->localid, c->peerudx,
-			err, errlen) < 0)
+			err, errlen) < 0){
+			fprint(2, "trydirect: udx: %s\n", err);
 			continue;
+		}
+		fprint(2, "trydirect: stream handshake\n");
 		if(hshake(c, err, errlen) < 0){
+			fprint(2, "trydirect: hshake: %s\n", err);
 			udx_close(&c->u);
 			continue;
 		}
