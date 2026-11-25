@@ -481,6 +481,7 @@ class LocalDrive {
             bool under = p.startsWith(prefix.value);
             if(under) {
                 string rest = p.slice(len(prefix.value), len(p.value) - len(prefix.value));
+                print("DBG len ", len(prefix.value), " plen ", len(p.value), " rest [", rest, "]\n");
                 String r = new String(rest);
                 int64 slash = r.indexOf("/");
                 string child;
