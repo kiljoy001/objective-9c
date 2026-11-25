@@ -747,8 +747,7 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 	for(tries = 0; tries < 3 && np == 0; tries++){
 		dht_init(d);
 		fprint(2, "connectpeer: lookup_topic %d\n", tries);
-		np = dht_lookup_topic(d, topic, peers, nelem(peers), nodes,
-			nelem(nodes), err, errlen);
+		np = dht_lookup_topic(d, topic, peers, 32, nodes, 16, err, errlen);
 		fprint(2, "connectpeer: np=%d\n", np);
 	}
 	if(np < 0){
