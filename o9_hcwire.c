@@ -1416,19 +1416,38 @@ hx_serve(int fd, struct HCFeed *feed, char *err, int errlen)
 	randombytes(seed, sizeof seed);
 	ns_init(&s->ns, 0, seed, nil);
 
-	if((n = srvframe2(fd, buf, sizeof buf)) < 0
-	|| ns_read_handshake(&s->ns, buf, n) < 0)
+	if((n = srvframe2(fd, buf, sizeof buf)) < 0){
+		if(srvdbg()) fprint(2, "serve: h1 read: %r\n");
 		goto fail;
-	if(ns_write_handshake(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0)
+	}
+	if(ns_read_handshake(&s->ns, buf, n) < 0){
+		if(srvdbg()) fprint(2, "serve: h1 noise: %r\n");
 		goto fail;
-	if((n = srvframe2(fd, buf, sizeof buf)) < 0
-	|| ns_read_handshake(&s->ns, buf, n) < 0)
+	}
+	if(ns_write_handshake(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0){
+		if(srvdbg()) fprint(2, "serve: h2 write: %r\n");
 		goto fail;
-	if(ns_write_id(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0)
+	}
+	if((n = srvframe2(fd, buf, sizeof buf)) < 0){
+		if(srvdbg()) fprint(2, "serve: h3 read: %r\n");
 		goto fail;
-	if((n = srvframe2(fd, buf, sizeof buf)) < 0
-	|| ns_read_id(&s->ns, buf, n) < 0)
+	}
+	if(ns_read_handshake(&s->ns, buf, n) < 0){
+		if(srvdbg()) fprint(2, "serve: h3 noise: %r\n");
 		goto fail;
+	}
+	if(ns_write_id(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0){
+		if(srvdbg()) fprint(2, "serve: id write: %r\n");
+		goto fail;
+	}
+	if((n = srvframe2(fd, buf, sizeof buf)) < 0){
+		if(srvdbg()) fprint(2, "serve: id read: %r\n");
+		goto fail;
+	}
+	if(ns_read_id(&s->ns, buf, n) < 0){
+		if(srvdbg()) fprint(2, "serve: id check: %r\n");
+		goto fail;
+	}
 
 	hx_setup(&s->core, &s->pm, feed->key, 0, s->ns.hash);
 	pm_init(&s->pm, srvwrite, s, srvopen, srvmsg, nil);

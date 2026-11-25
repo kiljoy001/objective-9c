@@ -190,8 +190,14 @@ main(void)
 	ns_init(&cns, 1, seed, nil);
 	if(ns_write_handshake(&cns, buf, &ol) < 0 || srvwriten(cfd, buf, ol) < 0)
 		exits("hs1");
-	if((n = getframe(cfd, buf, sizeof buf)) < 0 || ns_read_handshake(&cns, buf, n) < 0)
+	if((n = getframe(cfd, buf, sizeof buf)) < 0){
+		fprint(2, "hs2 frame: %r\n");
 		exits("hs2");
+	}
+	if(ns_read_handshake(&cns, buf, n) < 0){
+		fprint(2, "hs2 noise: %r (n=%d)\n", n);
+		exits("hs2");
+	}
 	if(ns_write_handshake(&cns, buf, &ol) < 0 || srvwriten(cfd, buf, ol) < 0)
 		exits("hs3");
 	if(ns_write_id(&cns, buf, &ol) < 0 || srvwriten(cfd, buf, ol) < 0)
