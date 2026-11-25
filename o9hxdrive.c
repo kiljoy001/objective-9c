@@ -1,5 +1,6 @@
 #include <u.h>
 #include <libc.h>
+#include "tweetnacl_p9.h"
 #include "o9_hswarm.h"
 
 /*
