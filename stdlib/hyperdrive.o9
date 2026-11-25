@@ -406,6 +406,12 @@ class LocalDrive {
         return hcdriveentry(dir, manifest, i, "path");
     }
 
+    method string restFor(string base, string full) {
+        String prefix = new String(cat(base, "/"));
+        String p = new String(full);
+        return p.slice(len(prefix.value), len(p.value) - len(prefix.value));
+    }
+
     internal method int64 entry(string path) {
         int64 i;
         int64 n;
