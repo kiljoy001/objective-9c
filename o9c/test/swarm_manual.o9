@@ -11,6 +11,13 @@ main {
         int64 h2 = hxswarm("3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd");
         print("dedupe: ", h2 == h, "\n");
         hxswarmclose(h2);
+
+        // A drive nobody serves fails its own open and leaves the helper
+        // usable for the drive that is already open.
+        int64 bad = hxswarm("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+        print("bad open: ", bad, "\n");
+        print("bad err: ", hxswarmerr(bad), "\n");
+
         string body = hxswarmread(h, "/hello.txt");
         print("hello: ", body, "\n");
         string idx = hxswarmread(h, "/index.html");
