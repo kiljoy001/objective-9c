@@ -401,6 +401,11 @@ class LocalDrive {
         return hcdrivecount(dir, manifest);
     }
 
+    // Manifest path of entry i, for callers that walk the drive.
+    method string path(int64 i) {
+        return hcdriveentry(dir, manifest, i, "path");
+    }
+
     internal method int64 entry(string path) {
         int64 i;
         int64 n;
