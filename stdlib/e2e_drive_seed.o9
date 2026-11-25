@@ -16,39 +16,39 @@ main {
     int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
     print("publish: ", pub, "\n");
 
-    string mkey = hckey(metadir);
-    string bkey = hckey(blobdir);
-    print("meta key: ", mkey, "\n");
-    print("blob key: ", bkey, "\n");
-
     if(pub != 0) {
         print("publish failed, not serving\n");
-        return;
-    }
-    Seed s = new Seed();
-    bool served = s.serveDrive(metadir, blobdir, "tcp!127.0.0.1!0");
-    print("serve: ", served, "\n");
-    print("addr: ", s.address(), "\n");
-    if(served) {
-        Remote r = new Remote();
-        bool opened = r.open(s.address(), mkey);
-        print("open: ", opened, "\n");
-        if(opened) {
-            string h = r.read("/hello.txt");
-            print("hello: ", h, "\n");
-            string a = r.read("/sub/a.txt");
-            print("a: ", a, "\n");
-            string l = r.list("/");
-            print("list: [", l, "]\n");
-            string st = r.stat("/hello.txt");
-            print("stat: ", st, "\n");
-            print("err: ", r.err(), "\n");
-            r.close();
-        } else {
-            print("remote error: ", r.err(), "\n");
-        }
-        s.close();
     } else {
-        print("seed error: ", s.err(), "\n");
+        string mkey = hckey(metadir);
+        string bkey = hckey(blobdir);
+        print("meta key: ", mkey, "\n");
+        print("blob key: ", bkey, "\n");
+
+        Seed s = new Seed();
+        bool served = s.serveDrive(metadir, blobdir, "tcp!127.0.0.1!0");
+        print("serve: ", served, "\n");
+        print("addr: ", s.address(), "\n");
+        if(served) {
+            Remote r = new Remote();
+            bool opened = r.open(s.address(), mkey);
+            print("open: ", opened, "\n");
+            if(opened) {
+                string h = r.read("/hello.txt");
+                print("hello: ", h, "\n");
+                string a = r.read("/sub/a.txt");
+                print("a: ", a, "\n");
+                string l = r.list("/");
+                print("list: [", l, "]\n");
+                string st = r.stat("/hello.txt");
+                print("stat: ", st, "\n");
+                print("err: ", r.err(), "\n");
+                r.close();
+            } else {
+                print("remote error: ", r.err(), "\n");
+            }
+            s.close();
+        } else {
+            print("seed error: ", s.err(), "\n");
+        }
     }
 }
