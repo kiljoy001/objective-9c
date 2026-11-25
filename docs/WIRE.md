@@ -139,6 +139,44 @@ reported `closed 0 rdead 0 nrx 30 nprobe 33 seq 13 ack 11` — 30 frames had
 arrived and 33 probes had gone out, but none of the arrived frames was ever
 acknowledged.
 
+## Publishing a drive
+
+`hcpublish(srcdir, srcmanifest, metadir, blobdir, mseed, bseed)` turns a
+`.tab` drive into a v9 Hyperdrive, the layout a normal Hyperdrive client
+reads:
+
+- **meta feed**: block 0 is the drive header (protobuf field 2 -> field 1
+  = the content feed key); every other block is one bee node
+  (`"files\0/path"` -> JSON `blockOffset`/`blockLength`/`byteLength`);
+  the last block carries a flat YoloIndex listing every entry block in
+  key order;
+- **blob feed**: the file bytes in 64 KiB blocks, which is what
+  `blockOffset` and `blockLength` count.
+
+Serve both feeds with `Seed.serveDrive(metadir, blobdir, addr)`; the
+server matches each protomux channel to a feed by discovery key, so the
+two feeds share one connection and one handshake.  `Remote` then reads it
+exactly like a public drive, verification included (compat tree
+signature, upgrade roots, per-block Merkle proofs).
+
+Verified on dev9p with a two-file drive and a 70 KiB file:
+
+```
+publish: 0
+open: 1
+hello: 68656c6c6f2064726976650a      ("hello drive\n")
+a: 6161610a                          ("aaa\n")
+list: [hello.txt
+sub
+]
+stat: 12 0 0
+big: 141400                          (70 700 bytes, 2 blob blocks)
+```
+
+Limits: the flat index must fit in one block (hundreds of files), a file
+is read into memory when publishing, and only files are stored; directory
+entries are derived from the paths, so an empty directory does not exist.
+
 ## Serving a feed from .o9
 
 ```o9
