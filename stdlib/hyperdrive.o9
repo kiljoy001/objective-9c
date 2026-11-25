@@ -447,7 +447,12 @@ class LocalDrive {
         int64 i;
         int64 n;
         string pref;
+        String s = new String(path);
+        bool root = s.equals("") || s.equals("/");
 
+        if(root) {
+            return count() > 0;
+        }
         if(entry(path) >= 0) {
             return false;
         }
