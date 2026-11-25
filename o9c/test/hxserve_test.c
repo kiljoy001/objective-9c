@@ -211,6 +211,7 @@ main(void)
 	gcore = &core;
 	pm_init(&cpm, clwrite, nil, clopen, clmsg, nil);
 	hx_open(&core);
+	hx_verify_compat(&core);	/* check the served upgrade and proofs */
 
 	for(tries = 0; core.remoteLength == 0 && tries < 500; tries++){
 		if(clpump(nil) < 0)
