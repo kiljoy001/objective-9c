@@ -672,6 +672,7 @@ punched:
 	return 0;
 
 fail:
+	fprint(2, "tryholepunch: failed: %s\n", err);
 	free(pre);
 	free(msg);
 	return -1;
