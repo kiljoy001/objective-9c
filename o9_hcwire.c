@@ -1119,6 +1119,12 @@ srvwriten(int fd, u8 *buf, int n)
 	return 0;
 }
 
+static int
+srvdbg(void)
+{
+	return getenv("o9hxdebug") != nil || getenv("O9HXDEBUG") != nil;
+}
+
 static void
 srvwrite(void *v, u8 *buf, int len)
 {
@@ -1131,6 +1137,8 @@ srvwrite(void *v, u8 *buf, int len)
 	if(out == nil)
 		sysfatal("hypercore serve: %r");
 	n = ss_push(&s->ns.tx, out, buf, len, SSMessage);
+	if(srvdbg())
+		fprint(2, "serve: write %d -> %d\n", len, n);
 	if(n > 0){
 		hdr[0] = n;
 		hdr[1] = n >> 8;
@@ -1174,6 +1182,8 @@ srvsync(HXSrv *s)
 	o += putuint(body + o, s->feed->fork);
 	o += putuint(body + o, s->feed->length);
 	o += putuint(body + o, 0);
+	if(srvdbg())
+		fprint(2, "serve: sync len %llud fork %llud\n", s->feed->length, s->feed->fork);
 	pm_send(s->core.chan, 0, body, o);
 }
 
@@ -1337,6 +1347,8 @@ srvmsg(void *v, PMChan *c, int type, u8 *buf, int len)
 
 	s = v;
 	USED(c);
+	if(srvdbg())
+		fprint(2, "serve: msg type %d len %d\n", type, len);
 	r.p = buf;
 	r.n = len;
 	switch(type){
@@ -1369,7 +1381,11 @@ srvopen(void *v, PMChan *c, u8 *hs, int hslen)
 	HXSrv *s;
 
 	s = v;
+	if(srvdbg())
+		fprint(2, "serve: open hslen %d\n", hslen);
 	if(hx_onopen(&s->core, c, hs, hslen) < 0){
+		if(srvdbg())
+			fprint(2, "serve: open rejected: %s\n", s->core.err);
 		s->bad = 1;
 		return;
 	}
