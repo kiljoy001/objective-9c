@@ -139,6 +139,45 @@ reported `closed 0 rdead 0 nrx 30 nprobe 33 seq 13 ack 11` — 30 frames had
 arrived and 33 probes had gone out, but none of the arrived frames was ever
 acknowledged.
 
+## Serving a feed from .o9
+
+```o9
+import "hyperdrive.o9";
+
+main {
+    Seed s = new Seed();
+    if(!s.serve("/tmp/feed", "tcp!*!0")) {
+        print(s.err());
+        return;
+    }
+    print(s.address());          // tcp!127.0.0.1:65047
+
+    FeedRemote f = new FeedRemote();
+    if(f.open(s.address(), keyhex)) {
+        print(f.length());        // blocks
+        print(f.block(0));        // hex bytes
+        f.close();
+    }
+    s.close();
+}
+```
+
+`Seed.serve` starts the `o9hxseed` helper (announce/listen, one proc per
+connection, exits when the program is gone or `close()` kills it), and
+returns the address actually bound.  `FeedRemote` speaks the client half
+with verification on: the served upgrade is checked against the feed key
+and every block against the served proof.
+
+Verified on dev9p with a local feed of two blocks:
+
+```
+addr: tcp!127.0.0.1!65047
+open: 1
+flen: 2
+block0: 68656c6c6f            ("hello")
+block1: 776f726c642121        ("world!!")
+```
+
 ## Serving a feed
 
 `hx_serve(fd, feed, err, len)` is the writer's half of the same protocol:

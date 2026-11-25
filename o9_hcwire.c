@@ -1122,7 +1122,12 @@ srvwriten(int fd, u8 *buf, int n)
 static int
 srvdbg(void)
 {
-	return getenv("o9hxdebug") != nil || getenv("O9HXDEBUG") != nil;
+	char *d;
+
+	d = getenv("o9hxdebug");
+	if(d == nil)
+		d = getenv("O9HXDEBUG");
+	return d != nil && *d != 0 && strcmp(d, "0") != 0;
 }
 
 static void
