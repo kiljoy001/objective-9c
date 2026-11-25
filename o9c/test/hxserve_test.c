@@ -54,20 +54,20 @@ srvwriten(int fd, u8 *b, int n)
 	return 0;
 }
 
+/* total length, length prefix retained (ns_read_* check it) */
 static int
 getframe(int fd, u8 *buf, int max)
 {
-	u8 h[3];
 	int n;
 
-	if(readn(fd, h, 3) != 3)
+	if(readn(fd, buf, 3) != 3)
 		return -1;
-	n = h[0] | h[1] << 8 | h[2] << 16;
-	if(n <= 0 || n > max)
+	n = buf[0] | buf[1] << 8 | buf[2] << 16;
+	if(n <= 0 || n > max - 3)
 		return -1;
-	if(readn(fd, buf, n) != n)
+	if(readn(fd, buf + 3, n) != n)
 		return -1;
-	return n;
+	return n + 3;
 }
 
 static void
@@ -98,7 +98,7 @@ clpump(void *v)
 	alarm(0);
 	if(n < 0)
 		return -1;
-	m = ss_pull(&cns.rx, cplain, cframe, n, &tag);
+	m = ss_pull(&cns.rx, cplain, cframe + 3, n - 3, &tag);
 	if(m < 0)
 		return -1;
 	if(m == 0)
