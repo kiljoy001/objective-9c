@@ -589,6 +589,11 @@ tryholepunch(Conn *c, u8 target[32], DHTAddr *relay, HPInfo *hp,
 			cand[ncand++] = la;
 	}
 	fprint(2, "tryholepunch: ncand %d\n", ncand);
+	for(i = 0; i < ncand; i++){
+		fprint(2, "swarm: cand %d.%d.%d.%d:%d\n",
+			cand[i].ip[0], cand[i].ip[1], cand[i].ip[2],
+			cand[i].ip[3], cand[i].port);
+	}
 	if(ncand == 0){
 		snprint(err, errlen, "holepunch: no candidates");
 		goto fail;
@@ -659,6 +664,9 @@ tryholepunch(Conn *c, u8 target[32], DHTAddr *relay, HPInfo *hp,
 
 punched:
 	fprint(2, "tryholepunch: punched\n");
+	fprint(2, "swarm: punched from %d.%d.%d.%d:%d havepre %d\n",
+		from.ip[0], from.ip[1], from.ip[2], from.ip[3], from.port,
+		havepre);
 	punch_attach_udx(&c->punch, &c->u, c->localid, c->peerudx);
 	if(havepre)
 		udx_inject(&c->u, pre, havepre);
