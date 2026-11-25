@@ -93,7 +93,10 @@ clpump(void *v)
 	int n, m, tag;
 
 	USED(v);
-	if((n = getframe(cfd, cframe, MaxFrame)) < 0)
+	alarm(3000);
+	n = getframe(cfd, cframe, MaxFrame);
+	alarm(0);
+	if(n < 0)
 		return -1;
 	m = ss_pull(&cns.rx, cplain, cframe, n, &tag);
 	if(m < 0)
@@ -104,22 +107,18 @@ clpump(void *v)
 }
 
 static void
-server(int lfd, HCFeed *f)
+server(char *dir, HCFeed *f)
 {
-	char dir[64], path[128], err[160];
-	int cfd, fd;
+	char ndir[64], err[160];
+	int lfd, fd;
 
-	cfd = accept(lfd, dir);
-	if(cfd < 0)
-		exits("accept");
+	lfd = listen(dir, ndir);	/* blocks until the client dials */
+	if(lfd < 0)
+		exits("listen");
+	fd = accept(lfd, ndir);
 	close(lfd);
-	snprint(path, sizeof path, "%s/data", dir);
-	fd = open(path, ORDWR);
-	if(fd < 0){
-		fprint(2, "open %s: %r\n", path);
-		exits("open");
-	}
-	close(cfd);
+	if(fd < 0)
+		exits("accept");
 	if(hx_serve(fd, f, err, sizeof err) < 0)
 		fprint(2, "serve: %s\n", err);
 	close(fd);
@@ -135,8 +134,8 @@ main(void)
 	u8 *blk;
 	uvlong got;
 	uvlong want[3] = {5, 4000, 32768};
-	int i, ctl, lfd, pid, n, ol, tries;
-	char dir[64], ndir[64], addr[64];
+	int i, ctl, pid, n, ol, tries;
+	char dir[64], addr[64];
 	char root[64];
 
 	fmtinstall('H', encodefmt);
@@ -173,19 +172,12 @@ main(void)
 		fprint(2, "announce: %r\n");
 		exits("announce");
 	}
-	lfd = listen(dir, ndir);
-	if(lfd < 0){
-		fprint(2, "listen: %r\n");
-		exits("listen");
-	}
-	close(ctl);
 	switch(pid = rfork(RFPROC|RFNOTEG)){
 	case -1:
 		exits("rfork");
 	case 0:
-		server(lfd, f);
+		server(dir, f);
 	}
-	close(lfd);
 	sleep(100);
 
 	/* client half */
