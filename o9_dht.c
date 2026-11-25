@@ -235,6 +235,23 @@ bad:
 	return -1;
 }
 
+static void (*yieldfn)(void*);
+static void *yieldctx;
+
+void
+dht_setyield(void (*f)(void*), void *ctx)
+{
+	yieldfn = f;
+	yieldctx = ctx;
+}
+
+static void
+yield(void)
+{
+	if(yieldfn != nil)
+		yieldfn(yieldctx);
+}
+
 static int
 query2(char *addr, uvlong command, int internal, u8 *target,
 	u8 *value, int vlen, DHTReply *r, char *err, int errlen)
@@ -253,6 +270,7 @@ query2(char *addr, uvlong command, int internal, u8 *target,
 		close(fd);
 		return -1;
 	}
+	yield();
 	alarm(4000);
 	n = read(fd, buf, sizeof buf);
 	alarm(0);
@@ -308,6 +326,7 @@ dht_request_punch(Punch *p, DHTAddr *to, uvlong command, int internal,
 		return -1;
 	}
 	for(;;){
+		yield();
 		n = punch_recv(p, &from, buf, sizeof buf, 5000);
 		if(n < 0){
 			snprint(err, errlen, "punch recv: %r");

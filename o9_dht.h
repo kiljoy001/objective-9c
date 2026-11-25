@@ -77,6 +77,7 @@ int	dht_request_punch(struct Punch *p, DHTAddr *to, uvlong command,
 void	dht_namespace(u8 out[32], char *name, int id);
 void	dht_freereply(DHTReply*);
 void	dht_init(DHT*);
+void	dht_setyield(void (*)(void*), void*);
 void	dht_idfromaddr(u8 out[32], DHTAddr*);
 int	dht_lookup(DHT*, u8 target[32], DHTNode *out, int max, char *err, int errlen);
 int	dht_lookup_topic(DHT*, u8 target[32], DHTPeer *peers, int maxpeers,

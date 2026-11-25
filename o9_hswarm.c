@@ -24,6 +24,29 @@
 #include "o9_hdrive.h"
 #include "o9_hyperbee.h"
 
+/*
+ * A long connect must not starve the drives that are already open: their
+ * keepalives need acknowledgements.  The helper installs a tick callback
+ * that runs on this proc between the blocking waits.
+ */
+static void (*yieldfn)(void*);
+static void *yieldctx;
+
+void
+swarm_setyield(void (*f)(void*), void *ctx)
+{
+	yieldfn = f;
+	yieldctx = ctx;
+	dht_setyield(f, ctx);
+}
+
+static void
+swarmyield(void)
+{
+	if(yieldfn != nil)
+		yieldfn(yieldctx);
+}
+
 void randombytes(u8*, u64);
 
 enum {
@@ -767,6 +790,7 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 	 */
 	np = 0;
 	for(tries = 0; tries < 3 && np == 0; tries++){
+		swarmyield();
 		dht_init(d);
 		fprint(2, "connectpeer: lookup_topic %d\n", tries);
 		np = dht_lookup_topic(d, topic, peers, 32, nodes, 16, err, errlen);
@@ -780,11 +804,13 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 	}
 
 	for(i = 0; i < np; i++){
+		swarmyield();
 		fprint(2, "cp: peer %d nrelay %d\n", i, peers[i].nrelay);
 		if(peerkey != nil && memcmp(peers[i].publicKey, peerkey, 32) != 0)
 			continue;
 		crypto_blake2b(target, 32, peers[i].publicKey, 32);
 		for(j = 0; j < peers[i].nrelay && j < 4; j++){
+			swarmyield();
 			fprint(2, "cp: noise_init_ik\n");
 			noise_init_ik(&no, 1, seed, peers[i].publicKey, ns, 32);
 			fprint(2, "cp: encpayload\n");
@@ -1530,6 +1556,7 @@ swarm_connect(u8 *drivekey, char *err, int errlen)
 	c->punch.data = -1;
 	c->punch.ctl = -1;
 	for(attempt = 0; attempt < 4; attempt++){
+		swarmyield();
 		randombytes((u8*)&c->localid, sizeof c->localid);
 		if(c->localid == 0)
 			c->localid = 1;
@@ -1559,6 +1586,7 @@ swarm_connect(u8 *drivekey, char *err, int errlen)
 			break;
 		fprint(2, "swarm: attempt %d: %s\n", attempt, err);
 		sleep(2000);
+		swarmyield();
 	}
 	if(!c->connected){
 		if(err[0] == 0)

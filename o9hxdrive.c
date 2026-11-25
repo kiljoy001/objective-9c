@@ -267,6 +267,31 @@ getstr(int fd, ulong *lenp)
 	return p;
 }
 
+/*
+ * A connect walks the DHT and punches, which can take minutes.  Blocking
+ * here would stop the idle ticks, and the drives already open would be
+ * dropped for want of acknowledgements.  swarm_connect calls back into
+ * yielddrives between its waits, still on this proc, so ticking cannot
+ * race a read.
+ */
+static void
+yielddrives(void *v)
+{
+	USED(v);
+	tickdrives();
+}
+
+static void
+openfail(int fd, char *msg)
+{
+	int n;
+
+	n = strlen(msg);
+	put32(fd, 0xffffffffUL);
+	put32(fd, n);
+	hxwriten(fd, msg, n);
+}
+
 static int
 openslot(int fd, char *keyhex)
 {
@@ -276,17 +301,14 @@ openslot(int fd, char *keyhex)
 	int i;
 
 	if(hex2bin(keyhex, key, 32) < 0){
-		put32(fd, 0xffffffffUL);
-		put32(fd, 13);
-		hxwriten(fd, "bad drive key", 13);
+		openfail(fd, "bad drive key");
 		return -1;
 	}
+	swarm_setyield(yielddrives, nil);
 	conn = swarm_connect(key, err, sizeof err);
+	swarm_setyield(nil, nil);
 	if(conn == nil){
-		int n = strlen(err);
-		put32(fd, 0xffffffffUL);
-		put32(fd, n);
-		hxwriten(fd, err, n);
+		openfail(fd, err[0] != 0 ? err : "no reachable peer");
 		return -1;
 	}
 	for(i = 0; i < MaxDrives; i++){
@@ -297,9 +319,7 @@ openslot(int fd, char *keyhex)
 		}
 	}
 	swarm_close(conn);
-	put32(fd, 0xffffffffUL);
-	put32(fd, 31);
-	hxwriten(fd, "helper is full: too many drives", 31);
+	openfail(fd, "helper is full: too many drives");
 	return -1;
 }
 
