@@ -67,14 +67,14 @@ hexstring(uchar *in, int n)
 }
 
 static NStream*
-getstream(int64 h)
+getstream(vlong h)
 {
 	if(h < 0 || h >= MaxStream)
 		return nil;
 	return streams[h];
 }
 
-static int64
+static vlong
 newstream(NStream *s)
 {
 	int i;
@@ -89,8 +89,8 @@ newstream(NStream *s)
 }
 
 /* nzinit(seedhex, initiator, remotepubhex) -> handle or -1. */
-int64
-o9_nz_init(O9String *seedhex, int64 initiator, O9String *remotepub)
+vlong
+o9_nz_init(O9String *seedhex, vlong initiator, O9String *remotepub)
 {
 	uchar seed[32], pub[32], *pp;
 	NStream *s;
@@ -119,8 +119,8 @@ o9_nz_init(O9String *seedhex, int64 initiator, O9String *remotepub)
 }
 
 /* nzephemeral(handle, seedhex) -> 0, for deterministic tests. */
-int64
-o9_nz_ephemeral(int64 h, O9String *seedhex)
+vlong
+o9_nz_ephemeral(vlong h, O9String *seedhex)
 {
 	uchar seed[32];
 	NStream *s;
@@ -136,7 +136,7 @@ o9_nz_ephemeral(int64 h, O9String *seedhex)
 
 /* nzwritehandshake(handle) -> hex frame, or nil. */
 O9String*
-o9_nz_write_handshake(int64 h)
+o9_nz_write_handshake(vlong h)
 {
 	uchar out[512];
 	NStream *s;
@@ -151,8 +151,8 @@ o9_nz_write_handshake(int64 h)
 }
 
 /* nzreadhandshake(handle, framehex) -> 0 ok, -1 bad. */
-int64
-o9_nz_read_handshake(int64 h, O9String *frame)
+vlong
+o9_nz_read_handshake(vlong h, O9String *frame)
 {
 	uchar *buf;
 	NStream *s;
@@ -176,7 +176,7 @@ o9_nz_read_handshake(int64 h, O9String *frame)
 
 /* nzwriteid(handle) -> hex frame, or nil. */
 O9String*
-o9_nz_write_id(int64 h)
+o9_nz_write_id(vlong h)
 {
 	uchar out[512];
 	NStream *s;
@@ -191,8 +191,8 @@ o9_nz_write_id(int64 h)
 }
 
 /* nzreadid(handle, framehex) -> 0 ok, -1 bad. */
-int64
-o9_nz_read_id(int64 h, O9String *frame)
+vlong
+o9_nz_read_id(vlong h, O9String *frame)
 {
 	uchar *buf;
 	NStream *s;
@@ -216,7 +216,7 @@ o9_nz_read_id(int64 h, O9String *frame)
 
 /* nzhash(handle) -> 64-byte handshake hash, hex. */
 O9String*
-o9_nz_hash(int64 h)
+o9_nz_hash(vlong h)
 {
 	NStream *s;
 
@@ -228,7 +228,7 @@ o9_nz_hash(int64 h)
 
 /* nztxid(handle) / nzrxid(handle) -> 32-byte stream ids, hex. */
 O9String*
-o9_nz_txid(int64 h)
+o9_nz_txid(vlong h)
 {
 	NStream *s;
 
@@ -239,7 +239,7 @@ o9_nz_txid(int64 h)
 }
 
 O9String*
-o9_nz_rxid(int64 h)
+o9_nz_rxid(vlong h)
 {
 	NStream *s;
 
@@ -251,7 +251,7 @@ o9_nz_rxid(int64 h)
 
 /* nzsend(handle, datahex) -> hex frame, or nil. */
 O9String*
-o9_nz_send(int64 h, O9String *datahex)
+o9_nz_send(vlong h, O9String *datahex)
 {
 	uchar *data, *out;
 	NStream *s;
@@ -288,7 +288,7 @@ o9_nz_send(int64 h, O9String *datahex)
 
 /* nzrecv(handle, framehex) -> hex payload, or nil when the tag fails. */
 O9String*
-o9_nz_recv(int64 h, O9String *framehex)
+o9_nz_recv(vlong h, O9String *framehex)
 {
 	uchar *frame, *out;
 	NStream *s;
@@ -325,7 +325,7 @@ o9_nz_recv(int64 h, O9String *framehex)
 
 /* nzns(which) -> 32-byte namespace value (0 initiator, 1 responder, 2 send). */
 O9String*
-o9_nz_ns(int64 which)
+o9_nz_ns(vlong which)
 {
 	uchar a[32], b[32], c[32];
 
@@ -339,7 +339,7 @@ o9_nz_ns(int64 which)
 
 /* nzsid(hashhex, initiator) -> 32-byte stream id, hex. */
 O9String*
-o9_nz_sid(O9String *hashhex, int64 initiator)
+o9_nz_sid(O9String *hashhex, vlong initiator)
 {
 	uchar hash[64], id[32];
 
@@ -352,8 +352,8 @@ o9_nz_sid(O9String *hashhex, int64 initiator)
 }
 
 /* nzfree(handle) -> 0. */
-int64
-o9_nz_free(int64 h)
+vlong
+o9_nz_free(vlong h)
 {
 	if(h < 0 || h >= MaxStream)
 		return -1;
@@ -377,7 +377,7 @@ static char hyperr[MaxHyper][256];
 static char hyperrlast[256];
 
 static HXHyper*
-gethyper(int64 h)
+gethyper(vlong h)
 {
 	if(h < 0 || h >= MaxHyper)
 		return nil;
@@ -385,7 +385,7 @@ gethyper(int64 h)
 }
 
 /* hxdial(addr, drivekeyhex) -> handle, or -1 with hxerr(). */
-int64
+vlong
 o9_hx_dial(O9String *addr, O9String *keyhex)
 {
 	uchar key[32];
@@ -428,7 +428,7 @@ o9_hx_dial(O9String *addr, O9String *keyhex)
 
 /* hxread(handle, path) -> hex file bytes, or nil. */
 O9String*
-o9_hx_read(int64 h, O9String *path)
+o9_hx_read(vlong h, O9String *path)
 {
 	HXHyper *s;
 	uchar *data;
@@ -478,7 +478,7 @@ collect(void *v, char *name, int len)
 
 /* hxlist(handle, path) -> newline-separated names, or nil. */
 O9String*
-o9_hx_list(int64 h, O9String *path)
+o9_hx_list(vlong h, O9String *path)
 {
 	HXHyper *s;
 	NameBuf b;
@@ -503,14 +503,14 @@ o9_hx_list(int64 h, O9String *path)
 
 /* hxerr(handle) -> last attach/dial error text. */
 O9String*
-o9_hx_err(int64 h)
+o9_hx_err(vlong h)
 {
 	USED(h);
 	return o9_string_new(hyperrlast, strlen(hyperrlast));
 }
 
-int64
-o9_hx_close(int64 h)
+vlong
+o9_hx_close(vlong h)
 {
 	if(h < 0 || h >= MaxHyper)
 		return -1;
@@ -531,7 +531,7 @@ enum { MaxSwarm = 2 };
 static void *swarms[MaxSwarm];
 static char swarmerr[256];
 
-int64
+vlong
 o9_hx_swarm(O9String *keyhex)
 {
 	uchar key[32];
@@ -561,7 +561,7 @@ o9_hx_swarm(O9String *keyhex)
 }
 
 O9String*
-o9_hx_swarmread(int64 h, O9String *path)
+o9_hx_swarmread(vlong h, O9String *path)
 {
 	uchar *data;
 	int len;
@@ -581,7 +581,7 @@ o9_hx_swarmread(int64 h, O9String *path)
 }
 
 O9String*
-o9_hx_swarmlist(int64 h, O9String *path)
+o9_hx_swarmlist(vlong h, O9String *path)
 {
 	NameBuf b;
 	O9String *r;
@@ -603,14 +603,14 @@ o9_hx_swarmlist(int64 h, O9String *path)
 }
 
 O9String*
-o9_hx_swarmerr(int64 h)
+o9_hx_swarmerr(vlong h)
 {
 	USED(h);
 	return o9_string_new(swarmerr, strlen(swarmerr));
 }
 
-int64
-o9_hx_swarmclose(int64 h)
+vlong
+o9_hx_swarmclose(vlong h)
 {
 	if(h < 0 || h >= MaxSwarm)
 		return -1;

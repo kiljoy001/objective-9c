@@ -1088,7 +1088,7 @@ hmac_blake2b(uchar *out, int outlen, uchar *key, int keylen, uchar *data, int da
 
 /* hashx(msg, outlen) -> hex BLAKE2b of outlen bytes (1..64). */
 O9String*
-o9_hashx(O9String *msg, int64 outlen)
+o9_hashx(O9String *msg, vlong outlen)
 {
 	uchar h[64];
 	char hex[129];
@@ -1127,7 +1127,7 @@ o9_hmac(O9String *keyhex, O9String *msg)
 
 /* chacha(key, nonce, counter, msg) -> hex ChaCha20-IETF keystream XOR. */
 O9String*
-o9_chacha(O9String *keyhex, O9String *noncehex, int64 counter, O9String *msg)
+o9_chacha(O9String *keyhex, O9String *noncehex, vlong counter, O9String *msg)
 {
 	uchar key[32], nonce[12], *out;
 	char *hex;
@@ -1265,12 +1265,12 @@ o9_edsign(O9String *seedhex, O9String *msg)
 }
 
 /* edverify(pubhex, msg, sighex) -> 1 valid, 0 invalid. */
-int64
+vlong
 o9_edverify(O9String *pubhex, O9String *msg, O9String *sighex)
 {
 	uchar pub[32], sig[64], *sm, *out;
 	unsigned long long outlen;
-	int64 r;
+	vlong r;
 	int n;
 
 	if(pubhex == nil || msg == nil || sighex == nil)
