@@ -11,6 +11,7 @@
 #include "o9_nstream.h"
 #include "o9_hclient.h"
 #include "o9_hswarm.h"
+#include "o9_swarmproc.h"
 #include "o9.h"
 
 /*
@@ -534,38 +535,11 @@ enum { MaxSwarm = 2 };
 static void *swarms[MaxSwarm];
 static char swarmerr[256];
 
-typedef struct SwarmJob SwarmJob;
-struct SwarmJob {
-	uchar	key[32];
-	char	err[256];
-	void	*conn;
-	Channel	*done;
-};
-
-/*
- * The connect path (DHT walk, holepunch, hypercore sync) needs more stack
- * than the runtime's application thread has, so run it on its own thread
- * with a generous stack and wait for the result.
- */
-static void
-swarmthread(void *v)
-{
-	SwarmJob *j;
-	int ok;
-
-	j = v;
-	j->conn = swarm_connect(j->key, j->err, sizeof j->err);
-	ok = j->conn != nil;
-	send(j->done, &ok);
-	threadexits(nil);
-}
-
 vlong
 o9_hx_swarm(O9String *keyhex)
 {
 	uchar key[32];
-	void *c;
-	int i;
+	int fd, i;
 
 	if(keyhex == nil){
 		snprint(swarmerr, sizeof swarmerr, "swarm: no drive key");
@@ -575,47 +549,75 @@ o9_hx_swarm(O9String *keyhex)
 		snprint(swarmerr, sizeof swarmerr, "swarm: drive key is not 32 bytes of hex");
 		return -1;
 	}
-	fprint(2, "hxswarm: connecting\n");
-	{
-		SwarmJob *j;
-		int ok, tid;
-
-		j = mallocz(sizeof *j, 1);
-		if(j == nil){
-			snprint(swarmerr, sizeof swarmerr, "swarm: %r");
-			return -1;
-		}
-		memmove(j->key, key, 32);
-		j->done = chancreate(sizeof(int), 1);
-		if(j->done == nil){
-			free(j);
-			snprint(swarmerr, sizeof swarmerr, "swarm: %r");
-			return -1;
-		}
-		tid = threadcreate(swarmthread, j, 512*1024);
-		if(tid < 0){
-			snprint(swarmerr, sizeof swarmerr, "swarm: threadcreate: %r");
-			free(j);
-			return -1;
-		}
-		recv(j->done, &ok);
-		c = j->conn;
-		if(c == nil)
-			snprint(swarmerr, sizeof swarmerr, "%s", j->err);
-		free(j);
-	}
-	fprint(2, "hxswarm: connect -> %p\n", c);
-	if(c == nil)
+	fd = spawn_swarm(key, swarmerr, sizeof swarmerr);
+	if(fd < 0)
 		return -1;
 	for(i = 0; i < MaxSwarm; i++){
 		if(swarms[i] == nil){
-			swarms[i] = c;
+			swarms[i] = (void*)(vlong)fd;
 			return i;
 		}
 	}
-	swarm_close(c);
+	swarm_pipe_close(fd);
 	snprint(swarmerr, sizeof swarmerr, "swarm: too many open drives");
 	return -1;
+}
+
+O9String*
+o9_hx_swarmread(vlong h, O9String *path)
+{
+	uchar *data;
+	int len;
+	O9String *r;
+
+	if(h < 0 || h >= MaxSwarm || swarms[h] == nil || path == nil)
+		return nil;
+	data = nil;
+	len = 0;
+	if(swarm_pipe_read((int)(vlong)swarms[h], o9_string_data(path), &data, &len) < 0)
+		return nil;
+	if(data == nil)
+		return o9_string_new("", 0);
+	r = hexstring(data, len);
+	free(data);
+	return r;
+}
+
+O9String*
+o9_hx_swarmlist(vlong h, O9String *path)
+{
+	char *names;
+	int len;
+	O9String *r;
+
+	if(h < 0 || h >= MaxSwarm || swarms[h] == nil || path == nil)
+		return nil;
+	names = nil;
+	len = 0;
+	if(swarm_pipe_list((int)(vlong)swarms[h], o9_string_data(path), &names, &len) < 0)
+		return nil;
+	r = o9_string_new(names, len);
+	free(names);
+	return r;
+}
+
+O9String*
+o9_hx_swarmerr(vlong h)
+{
+	USED(h);
+	return o9_string_new(swarmerr, strlen(swarmerr));
+}
+
+vlong
+o9_hx_swarmclose(vlong h)
+{
+	if(h < 0 || h >= MaxSwarm)
+		return -1;
+	if(swarms[h] != nil){
+		swarm_pipe_close((int)(vlong)swarms[h]);
+		swarms[h] = nil;
+	}
+	return 0;
 }
 
 O9String*
