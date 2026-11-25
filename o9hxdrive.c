@@ -489,5 +489,10 @@ main(int argc, char **argv)
 		}
 	}
 	serve(0, 1);
+	/*
+	 * exits() ends this proc only; the UDX readers are procs too, and
+	 * leaving one behind keeps the whole process (and its pipe) alive.
+	 */
+	postnote(PNGROUP, getpid(), "die");
 	exits(nil);
 }
