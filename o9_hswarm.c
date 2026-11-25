@@ -1508,6 +1508,7 @@ swarm_connect(u8 *drivekey, char *err, int errlen)
 	Punch *p;
 	u8 topic[32];
 	char a[64];
+	int attempt;
 
 	if(drivekey == nil){
 		snprint(err, errlen, "swarm: no drive key");
@@ -1518,34 +1519,50 @@ swarm_connect(u8 *drivekey, char *err, int errlen)
 		snprint(err, errlen, "swarm: %r");
 		return nil;
 	}
-	randombytes((u8*)&c->localid, sizeof c->localid);
-	if(c->localid == 0)
-		c->localid = 1;
-	c->haspunch = 1;
+	/*
+	 * Punching is probabilistic: a NAT mapping that fails now can work a
+	 * few seconds later from a fresh source port.  Retry the connect with
+	 * a new local id and a new punch socket.
+	 */
 	c->punch.data = -1;
 	c->punch.ctl = -1;
-	fprint(2, "swarm: punch_open\n");
-	p = punch_open("udp!*!0", err, errlen);
-	if(p == nil){
-		free(c);
-		return nil;
+	for(attempt = 0; attempt < 4; attempt++){
+		randombytes((u8*)&c->localid, sizeof c->localid);
+		if(c->localid == 0)
+			c->localid = 1;
+		c->haspunch = 1;
+		if(c->punch.data >= 0)
+			punch_close(&c->punch);
+		c->punch.data = -1;
+		c->punch.ctl = -1;
+		fprint(2, "swarm: punch_open (attempt %d)\n", attempt);
+		p = punch_open("udp!*!0", err, errlen);
+		if(p == nil)
+			break;
+		c->punch = *p;
+		free(p);
+		dht_addrstr(&c->punch.local, a, sizeof a);
+		if(c->frame == nil){
+			c->frame = mallocz(MaxFrame, 1);
+			c->plain = mallocz(MaxFrame, 1);
+			if(c->frame == nil || c->plain == nil){
+				snprint(err, errlen, "swarm: %r");
+				goto fail;
+			}
+		}
+		crypto_blake2b_keyed(topic, 32, drivekey, 32, (u8*)"hypercore", 9);
+		fprint(2, "swarm: connectpeer (attempt %d)\n", attempt);
+		if(connectpeer(c, topic, nil, err, errlen) == 0)
+			break;
+		fprint(2, "swarm: attempt %d: %s\n", attempt, err);
+		sleep(2000);
 	}
-	c->punch = *p;
-	free(p);
-	dht_addrstr(&c->punch.local, a, sizeof a);
-	c->frame = mallocz(MaxFrame, 1);
-	c->plain = mallocz(MaxFrame, 1);
-	if(c->frame == nil || c->plain == nil){
-		snprint(err, errlen, "swarm: %r");
-		free(c->frame);
-		free(c->plain);
-		free(c);
-		return nil;
-	}
-	crypto_blake2b_keyed(topic, 32, drivekey, 32, (u8*)"hypercore", 9);
-	fprint(2, "swarm: connectpeer\n");
-	if(connectpeer(c, topic, nil, err, errlen) < 0)
+	if(!c->connected){
+		if(err[0] == 0)
+			snprint(err, errlen, "swarm: no reachable peer");
+		fprint(2, "swarm: giving up: %s\n", err);
 		goto fail;
+	}
 	fprint(2, "swarm: connected, pm_init\n");
 	pm_init(&c->pm, pmwrite, c, hcopen, hcmsg, nil);
 	fprint(2, "swarm: opendrive\n");
