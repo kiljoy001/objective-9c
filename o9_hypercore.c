@@ -4,7 +4,9 @@
 #include <sys/stat.h>
 #endif
 #ifndef HC_HOST
+#ifndef MONO_PLAN9
 #define MONO_PLAN9
+#endif
 #endif
 #include "monocypher.h"
 #include "tweetnacl_p9.h"

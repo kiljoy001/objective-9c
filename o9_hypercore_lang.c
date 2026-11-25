@@ -1,7 +1,9 @@
 #include <u.h>
 #include <libc.h>
 #ifndef HC_HOST
+#ifndef MONO_PLAN9
 #define MONO_PLAN9
+#endif
 #endif
 #include "monocypher.h"
 #include "o9.h"
