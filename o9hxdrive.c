@@ -259,12 +259,13 @@ static void
 serve(int fd)
 {
 	uchar op, slot;
-	ulong len;
+	ulong want, use;
+	uvlong off;
 	char *path;
 	NameBuf nb;
 	void *conn;
 	uchar *data;
-	int n, i;
+	int n, i, got;
 
 	for(;;){
 		if(hxreadn(fd, &op, 1) < 0)
@@ -281,29 +282,35 @@ serve(int fd)
 		}
 		if(hxreadn(fd, &slot, 1) < 0)
 			break;
-		if(slot >= MaxDrives || conns[slot] == nil){
-			put32(fd, 0xffffffffUL);
-			continue;
-		}
-		conn = conns[slot];
 		if(op == OpClose){
-			for(i = 0; i < MaxDrives; i++)
-				if(conns[i] == conn)
-					conns[i] = nil;
-			swarm_close(conn);
+			if(slot < MaxDrives && (conn = conns[slot]) != nil){
+				conns[slot] = nil;
+				swarm_close(conn);
+			}
 			put32(fd, 0);
 			continue;
 		}
-		if(get32(fd, &len) < 0 || len > MaxPath)
-			break;
-		path = malloc(len + 1);
+		/*
+		 * Read the whole request before acting on it: a stale slot or an
+		 * unknown opcode must not leave bytes in the pipe for the next
+		 * request to misread.
+		 */
+		path = getstr(fd, nil);
 		if(path == nil)
 			break;
-		if(hxreadn(fd, path, len) < 0){
+		off = 0;
+		want = 0;
+		if(op == OpRange && (get64(fd, &off) < 0 || get32(fd, &want) < 0)){
 			free(path);
 			break;
 		}
-		path[len] = 0;
+		if(slot >= MaxDrives || (conn = conns[slot]) == nil){
+			put32(fd, 0xffffffffUL);
+			free(path);
+			continue;
+		}
+		if(getenv("o9hxdebug") != nil || getenv("O9HXDEBUG") != nil)
+			fprint(2, "o9hxdrive: op %c slot %d %s\n", op, slot, path);
 		if(op == OpRead){
 			data = nil;
 			n = 0;
@@ -342,18 +349,12 @@ serve(int fd)
 				hxwriten(fd, sbuf, sl);
 			}
 		} else if(op == OpRange){
-			uvlong off;
-			ulong want;
 			uchar *buf;
-			int got;
 
-			if(get64(fd, &off) < 0 || get32(fd, &want) < 0){
+			use = want > MaxReply ? MaxReply : want;
+			if((buf = malloc(use + 1)) == nil){
 				put32(fd, 0xffffffffUL);
-			} else if(want > MaxReply){
-				put32(fd, 0xffffffffUL);
-			} else if((buf = malloc(want + 1)) == nil){
-				put32(fd, 0xffffffffUL);
-			} else if(swarm_range(conn, path, off, want, buf, &got) < 0){
+			} else if(swarm_range(conn, path, off, (int)use, buf, &got) < 0){
 				free(buf);
 				put32(fd, 0xffffffffUL);
 			} else {

@@ -1,0 +1,18 @@
+// Manual network test: does a drive survive being idle?
+main {
+    print("start\n");
+    int64 h = hxswarm("3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd");
+    print("ret ", h, "\n");
+    if(h < 0) {
+        print("open failed: ", hxswarmerr(h), "\n");
+    } else {
+        string a = hxswarmread(h, "/hello.txt");
+        print("before: ", a, "\n");
+        sleep(180000);
+        string b = hxswarmread(h, "/hello.txt");
+        print("after: [", b, "]\n");
+        string l = hxswarmlist(h, "/");
+        print("list after: [", l, "]\n");
+        hxswarmclose(h);
+    }
+}

@@ -534,7 +534,7 @@ o9_hx_close(vlong h)
  * Drives reached through the swarm (DHT + holepunch + UDX).
  */
 
-enum { MaxSwarm = 8 };
+enum { MaxSwarm = 8, MaxSwarmRange = 1 << 20 };
 
 static int swarms[MaxSwarm];	/* helper drive slot plus one; 0 is free */
 static int swarmgen[MaxSwarm];	/* helper epoch the slot belongs to */
@@ -553,6 +553,7 @@ vlong
 o9_hx_swarm(O9String *keyhex)
 {
 	uchar key[32];
+	char canon[65];
 	int fd, slot, i, gen;
 
 	if(keyhex == nil){
@@ -563,12 +564,16 @@ o9_hx_swarm(O9String *keyhex)
 		snprint(swarmerr, sizeof swarmerr, "swarm: drive key is not 32 bytes of hex");
 		return -1;
 	}
+	/* One spelling per key, so "AB.." and "ab.." share a drive. */
+	for(i = 0; i < 32; i++)
+		snprint(canon + 2*i, 3, "%02x", key[i]);
+	canon[64] = 0;
 	/*
 	 * One helper per drive: reopening the same key shares the connection
 	 * instead of paying for another DHT walk and punch.
 	 */
 	for(i = 0; i < MaxSwarm; i++){
-		if(swarmlive(i) && strcmp(swarmkey[i], o9_string_data(keyhex)) == 0){
+		if(swarmlive(i) && strcmp(swarmkey[i], canon) == 0){
 			swarmref[i]++;
 			return i;
 		}
@@ -592,7 +597,7 @@ o9_hx_swarm(O9String *keyhex)
 		return -1;
 	}
 	gen = swarm_epoch();
-	slot = swarm_pipe_open(fd, o9_string_data(keyhex), swarmerr, sizeof swarmerr);
+	slot = swarm_pipe_open(fd, canon, swarmerr, sizeof swarmerr);
 	if(slot < 0)
 		return -1;
 	if(swarm_epoch() != gen){
@@ -601,7 +606,7 @@ o9_hx_swarm(O9String *keyhex)
 	}
 	swarms[i] = slot + 1;
 	swarmgen[i] = gen;
-	snprint(swarmkey[i], sizeof swarmkey[i], "%s", o9_string_data(keyhex));
+	snprint(swarmkey[i], sizeof swarmkey[i], "%s", canon);
 	swarmref[i] = 1;
 	return i;
 }
@@ -653,6 +658,8 @@ o9_hx_swarmrange(vlong h, O9String *path, vlong off, vlong len)
 		off = 0;
 	if(len <= 0)
 		return o9_string_new("", 0);
+	if(len > MaxSwarmRange)
+		len = MaxSwarmRange;
 	data = nil;
 	got = 0;
 	if(swarm_pipe_range(swarm_helper_fd(), swarms[h] - 1,
@@ -739,6 +746,8 @@ o9_hx_range(vlong h, O9String *path, vlong off, vlong len)
 		off = 0;
 	if(len <= 0)
 		return o9_string_new("", 0);
+	if(len > MaxSwarmRange)
+		len = MaxSwarmRange;
 	buf = malloc(len + 1);
 	if(buf == nil)
 		return nil;

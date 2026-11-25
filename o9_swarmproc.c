@@ -31,6 +31,15 @@ static QLock helplock;
 static QLock pipelock;
 static int helperfd = -1;
 static int helpergen;
+static int dbg = -1;
+
+static int
+debug(void)
+{
+	if(dbg < 0)
+		dbg = getenv("o9hxdebug") != nil || getenv("O9HXDEBUG") != nil;
+	return dbg;
+}
 
 /*
  * A stray alarm -- alarms are per process, so the connect code's timeouts
@@ -337,6 +346,8 @@ swarm_pipe_read(int fd, int slot, char *path, uchar **data, int *len)
 		return -1;
 	}
 	qunlock(&pipelock);
+	if(debug())
+		fprint(2, "swarm: read slot=%d %s -> %lud bytes\n", slot, path, n);
 	*data = buf;
 	*len = n;
 	return 0;
@@ -373,6 +384,8 @@ swarm_pipe_list(int fd, int slot, char *path, char **out, int *outlen)
 	}
 	qunlock(&pipelock);
 	buf[n] = 0;
+	if(debug())
+		fprint(2, "swarm: list slot=%d %s -> %lud bytes\n", slot, path, n);
 	*out = buf;
 	*outlen = n;
 	return 0;
@@ -403,6 +416,8 @@ swarm_pipe_stat(int fd, int slot, char *path, char *out, int outlen)
 	}
 	qunlock(&pipelock);
 	buf[n] = 0;
+	if(debug())
+		fprint(2, "swarm: stat slot=%d %s -> %s\n", slot, path, buf);
 	snprint(out, outlen, "%s", buf);
 	return 0;
 }
