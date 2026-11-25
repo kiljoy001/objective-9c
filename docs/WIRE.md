@@ -139,6 +139,30 @@ reported `closed 0 rdead 0 nrx 30 nprobe 33 seq 13 ack 11` — 30 frames had
 arrived and 33 probes had gone out, but none of the arrived frames was ever
 acknowledged.
 
+## Serving a feed
+
+`hx_serve(fd, feed, err, len)` is the writer's half of the same protocol:
+it answers the Noise XX handshake as the responder, exchanges stream ids,
+opens the feed's protomux channel with the responder capability, sends a
+sync with the feed's length, and answers requests.
+
+- a block request gets the block, its length, and the flat-tree sibling
+  path that the client's `verify_full()` reconstructs (the same
+  `ftparent`/`ftsibling` indexing on both sides);
+- an upgrade request gets the feed's roots, no additional nodes, and the
+  head signature;
+- out-of-range blocks get `noData`.
+
+Verified with a loopback test (`o9c/test/hxserve_test.c`): a local feed
+with blocks of 5, 4000 and 32768 bytes is served on TCP and read back by
+the client half of the wire code -- `block 0/1/2: ok`.
+
+Not wired yet: DHT announce and punch listening (this server is reached by
+TCP address), Hyperbee/drive metadata (this serves a raw feed), and
+client-side proof verification for a plain feed (the test runs with
+verification off, so the served sibling paths and signature are not yet
+checked by the client).
+
 The helper is located through `$o9hxdrive` first, then `/bin/o9hxdrive`,
 `$home/bin/o9hxdrive` and `$home/bin/$objtype/o9hxdrive`, so a user install
 works without root.
