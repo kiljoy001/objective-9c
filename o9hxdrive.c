@@ -34,29 +34,6 @@ enum {
 	MaxDrives = 8,
 };
 
-void
-randombytes(u8 *p, u64 n)
-{
-	int fd;
-	long got, m;
-
-	if(p == nil)
-		return;
-	fd = open("/dev/random", OREAD);
-	if(fd < 0)
-		fd = open("#c/random", OREAD);
-	if(fd < 0){
-		memset(p, 0x5a, n);
-		return;
-	}
-	for(got = 0; got < n; got += m){
-		m = read(fd, p + got, n - got);
-		if(m <= 0)
-			break;
-	}
-	close(fd);
-}
-
 /*
  * A stray alarm -- alarms are per process, so the connect code's timeouts
  * can land on this proc -- makes read/write return Eintr.  Retry instead

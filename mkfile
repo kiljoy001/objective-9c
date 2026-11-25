@@ -437,7 +437,7 @@ o9_seedproc.$O:	o9_seedproc.c o9_seedproc.h
 o9hxdrive.$O:	o9hxdrive.c o9_hswarm.h o9_dht.h o9_udx9.h o9_punch.h o9_holepunch.h monocypher.h tweetnacl_p9.h
 	$CC -DMONO_PLAN9 o9hxdrive.c
 
-HXWIRELIB=o9_hswarm.$O o9_noise.$O o9_secretstream.$O \
+HXWIRELIB=o9_hswarm.$O o9_hypercore.$O o9_noise.$O o9_secretstream.$O \
 	o9_nstream.$O o9_protomux.$O o9_hcwire.$O o9_hyperbee.$O \
 	o9_hdrive.$O o9_dht.$O o9_udx9.$O o9_punch.$O o9_holepunch.$O \
 	tweetnacl_p9.$O monocypher.$O
