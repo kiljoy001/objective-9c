@@ -471,17 +471,23 @@ class LocalDrive {
     // Names directly under path, one per line; directories end in "/".
     method string list(string path) {
         String out = new String("\n");
-        String prefix = new String(cat(path, "/"));
+        String pre = new String(path);
+        String prefix;
         int64 i;
         int64 n;
+        bool trail = pre.endsWith("/");
 
+        if(trail) {
+            prefix = new String(path);
+        } else {
+            prefix = new String(cat(path, "/"));
+        }
         n = hcdrivecount(dir, manifest);
         for(i = 0; i < n; i = i + 1) {
             String p = new String(hcdriveentry(dir, manifest, i, "path"));
             bool under = p.startsWith(prefix.value);
             if(under) {
                 string rest = p.slice(len(prefix.value), len(p.value) - len(prefix.value));
-                print("DBG len ", len(prefix.value), " plen ", len(p.value), " rest [", rest, "]\n");
                 String r = new String(rest);
                 int64 slash = r.indexOf("/");
                 string child;
