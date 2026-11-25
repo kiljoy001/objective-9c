@@ -12,6 +12,7 @@ main {
     if(r == 0) {
         print("add1: ", hcdriveadd(dir, man, "/hello.txt", "hello local\n") >= 0, "\n");
         print("add2: ", hcdriveadd(dir, man, "/sub/other.txt", "other\n") >= 0, "\n");
+        print("add3: ", hcdriveadd(dir, man, "/sub/second.txt", "second\n") >= 0, "\n");
 
         LocalDrive d = new LocalDrive();
         print("open: ", d.open(dir, man), "\n");

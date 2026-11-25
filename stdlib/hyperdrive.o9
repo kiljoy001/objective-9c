@@ -507,7 +507,7 @@ class LocalDrive {
                 }
                 if(!dup) {
                     if(len(out) > 0) {
-                        out = cat(out, "\\n");
+                        out = cat(out, "\n");
                     }
                     out = cat(out, child);
                 }
