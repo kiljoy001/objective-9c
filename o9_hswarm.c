@@ -657,6 +657,8 @@ punched:
 		goto fail;
 	}
 	c->connected = 1;
+	free(pre);
+	free(msg);
 	return 0;
 
 fail:
