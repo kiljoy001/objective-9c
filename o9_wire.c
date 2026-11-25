@@ -461,12 +461,16 @@ struct NameBuf {
 	int cap;
 };
 
+/* hdv_list's third argument is isdir, not a length. */
 static void
-collect(void *v, char *name, int len)
+collect(void *v, char *name, int isdir)
 {
 	NameBuf *b;
 	char *np;
+	int len;
 
+	USED(isdir);
+	len = strlen(name);
 	b = v;
 	if(b->n + len + 2 > b->cap){
 		b->cap = (b->n + len + 2) * 2;
