@@ -637,326 +637,36 @@ o9_hc_drive_count(O9String *feeddirs, O9String *manifest)
 	if(m == nil)
 		return 0;
 	n = 0;
-	for(p = m; p != nil && *p != 0; p = e){
-		if(strncmp(p, "path=", 5) == 0)
-			n++;
-		e = strchr(p, '\n');
-		if(e == nil)
-			break;
-		e++;
-	}
-	free(m);
-	return n;
-}
-
-O9String*
-o9_hc_drive_entry(O9String *feeddirs, O9String *manifest, vlong index, O9String *field)
-{
-	char *mpath, *m, *p, *e, *entry;
-	char val[512];
-	int n;
-	O9String *s;
-
-	if(feeddirs == nil || manifest == nil || field == nil || index < 0)
-		return nil;
-	mpath = manifestpath(feeddirs, manifest);
-	if(mpath == nil)
-		return nil;
-	m = readtext(mpath);
-	free(mpath);
-	if(m == nil)
-		return nil;
-	n = 0;
-	entry = nil;
-	for(p = m; p != nil && *p != 0; p = e){
-		if(strncmp(p, "path=", 5) == 0){
-			if(n == index){
-				entry = p;
-				break;
-			}
-			n++;
-		}
-		e = strchr(p, '\n');
-		if(e == nil)
-			break;
-		e++;
-	}
-	if(entry == nil){
-		free(m);
-		return nil;
-	}
-	if(strcmp(o9_string_data(field), "path") == 0){
-		e = strchr(entry, '\n');
-		snprint(val, sizeof val, "%.*s", (int)(e - (entry + 5)), entry + 5);
-	} else if(entryfield(entry, o9_string_data(field), val, sizeof val) == nil){
-		free(m);
-		return nil;
-	}
-	s = o9_string_from_c(val);
-	free(m);
-	return s;
-}
-
-vlong
-o9_hc_drive_entryint(O9String *feeddirs, O9String *manifest, vlong index, O9String *field)
-{
-	O9String *s;
-	vlong v;
-
-	s = o9_hc_drive_entry(feeddirs, manifest, index, field);
-	if(s == nil)
-		return -1;
-	v = o9_intvalue(s, 0);
-	o9_string_release(s);
-	return v;
-}
-
-O9String*
-o9_hc_drive_manifest(O9String *feeddirs, O9String *manifest)
-{
-	char *mpath, *m;
-
-	if(feeddirs == nil || manifest == nil)
-		return nil;
-	if(o9_string_data(manifest)[0] == '/')
-		mpath = strdup(o9_string_data(manifest));
-	else
-		mpath = smprint("%s/%s", feeddir(feeddirs), o9_string_data(manifest));
-	if(mpath == nil)
-		return nil;
-	m = readtext(mpath);
-	free(mpath);
-	if(m == nil)
-		m = strdup("");
-	if(m == nil)
-		return nil;
-	return o9_string_take(m);
-}
-
-/* ---- Publishing a .tab drive as a v9 Hyperdrive ----------------------
- *
- * The meta feed is a Hyperbee: block 0 is the drive header (protobuf
- * field 2 -> field 1 = the content feed key), every other block is one
- * key/value node ("files\0/path" -> JSON), and the last block carries the
- * YoloIndex that lists every entry block by sequence.  The blob feed is
- * the file bytes in 64 KiB blocks, which is what blockOffset/blockLength
- * count.
- */
-
-void randombytes(uchar*, uvlong);
-
-static int debugpublish = -1;
-
-typedef struct PubEntry PubEntry;
-struct PubEntry {
-	char	*key;
-	int	klen;
-	char	*val;
-	int	vlen;
-};
-
-static int
-pbvar(uchar *p, uvlong v)
-{
-	int o;
-
-	o = 0;
-	do {
-		uchar c;
-
-		c = v & 0x7f;
-		v >>= 7;
-		if(v != 0)
-			c |= 0x80;
-		p[o++] = c;
-	} while(v != 0);
-	return o;
-}
-
-static int
-pbfield(uchar *p, int field, uchar *data, int len)
-{
-	int o;
-
-	o = 0;
-	p[o++] = (field << 3) | 2;
-	o += pbvar(p + o, len);
-	memmove(p + o, data, len);
-	return o + len;
-}
-
-static int
-pubcmp(const void *va, const void *vb)
-{
-	PubEntry *a, *b;
-	int n, r;
-
-	a = (PubEntry*)va;
-	b = (PubEntry*)vb;
-	n = a->klen < b->klen ? a->klen : b->klen;
-	r = memcmp(a->key, b->key, n);
-	if(r != 0)
-		return r;
-	return a->klen - b->klen;
-}
-
-static int
-readblocks(HCFeed *f, uvlong start, uvlong count, uchar **out, uvlong *len)
-{
-	uchar *buf, *d, *nb;
-	uvlong i, total;
-	int n;
-
-	buf = nil;
-	total = 0;
-	for(i = 0; i < count; i++){
-		uvlong bl;
-
-		if(hc_get(f, start + i, &d, &bl) < 0){
-			free(buf);
-			return -1;
-		}
-		n = bl;
-		nb = realloc(buf, total + n);
-		if(nb == nil){
-			free(d);
-			free(buf);
-			return -1;
-		}
-		buf = nb;
-		memmove(buf + total, d, n);
-		total += n;
-		free(d);
-	}
-	*out = buf;
-	*len = total;
-	return 0;
-}
-
-static int
-mkseed(uchar seed[32], O9String *hex)
-{
-	char *h;
-
-	if(hex == nil || o9_string_len(hex) == 0){
-		randombytes(seed, 32);
-		return 0;
-	}
-	h = o9_string_data(hex);
-	if(o9_string_len(hex) != 64 || hexparse(h, seed, 32) < 0)
-		return -1;
-	return 0;
-}
-
-static void
-entfree(PubEntry *ents, int n)
-{
-	int i;
-
-	for(i = 0; i < n; i++){
-		free(ents[i].key);
-		free(ents[i].val);
-	}
-	free(ents);
-}
-
-vlong
-o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
-	O9String *blobdir, O9String *mseed, O9String *bseed)
-{
-	HCFeed *src, *meta, *blob;
-	PubEntry *ents;
-	char *mpath, *m, *p, *e, *v, line[2048];
-	char field[64], pbuf[1024];
-	uchar seed[32], sp[64];
-	uchar *hdr, *data, *body, *lev, *pk, *ix;
-	uvlong idx, start, count, i, boff, blen, nent;
-	int n, hlen, b, o, ll, pl, il, last, ok;
-
-	if(debugpublish < 0){
-		char *d = getenv("o9hxdebug");
-
-		debugpublish = d != nil && *d != 0 && strcmp(d, "0") != 0;
-	}
-	if(srcdir == nil || srcman == nil || metadir == nil || blobdir == nil)
-		return -1;
-	if(hc_open(&src, feeddir(srcdir)) < 0)
-		return -1;
-	if((mpath = manifestpath(srcdir, srcman)) == nil){
-		hc_close(src);
-		return -1;
-	}
-	m = readtext(mpath);
-	free(mpath);
-	if(m == nil){
-		if(debugpublish)
-			fprint(2, "publish: cannot read the manifest: %r\n");
-		hc_close(src);
-		return -1;
-	}
-	if(debugpublish)
-		fprint(2, "publish: manifest %d bytes: [%.*s]\n",
-			(int)strlen(m), (int)(strlen(m) < 120 ? strlen(m) : 120), m);
-
-	if(mkseed(seed, bseed) < 0 || hc_create_seed(&blob, feeddir(blobdir), seed) < 0){
-		free(m);
-		hc_close(src);
-		return -1;
-	}
-	if(mkseed(seed, mseed) < 0 || hc_create_seed(&meta, feeddir(metadir), seed) < 0){
-		hc_close(blob);
-		free(m);
-		hc_close(src);
-		return -1;
-	}
-	ents = nil;
-	nent = 0;
-	ok = 0;
-
-	/* block 0: header, field 2 { field 1 = content key } */
-	sp[0] = 0x0a;
-	sp[1] = 32;
-	memmove(sp + 2, blob->key, 32);
-	hdr = mallocz(64, 1);
-	if(hdr == nil)
-		sysfatal("publish: %r");
-	hlen = pbfield(hdr, 2, sp, 34);
-	n = hc_append(meta, hdr, hlen, &idx);
-	free(hdr);
-	if(n < 0){
-		werrstr("publish: header append: %r");
-		goto out;
-	}
-
-	for(p = m; p != nil && *p != 0; p = e){
-		char *path, *nl;
+	for(p = m; p != nil && *p != 0; ){
+		char *path, *nl, *rend;
 		int plen;
 
-		e = strchr(p, '\n');
-		if(e == nil)
-			e = p + strlen(p);
 		if(strncmp(p, "path=", 5) != 0){
-			if(*e == 0)
+			nl = strchr(p, '\n');
+			if(nl == nil)
 				break;
-			e++;
+			p = nl + 1;
 			continue;
 		}
-		/* work on the entry alone so a field lookup cannot wander */
+		/* the entry runs to the blank line */
+		rend = strstr(p, "\n\n");
+		if(rend == nil)
+			rend = p + strlen(p);
 		path = p + 5;
-		nl = memchr(path, '\n', e - path);
-		plen = nl != nil ? nl - path : e - path;
+		nl = memchr(path, '\n', rend - path);
+		plen = nl != nil ? nl - path : rend - path;
 		if(plen <= 0 || plen >= (int)sizeof pbuf){
 			werrstr("publish: bad path");
 			goto out;
 		}
 		memmove(pbuf, path, plen);
 		pbuf[plen] = 0;
-		if(e - p >= (int)sizeof line){
+		if(rend - p >= (int)sizeof line){
 			werrstr("publish: entry too long");
 			goto out;
 		}
-		memmove(line, p, e - p);
-		line[e - p] = 0;
+		memmove(line, p, rend - p);
+		line[rend - p] = 0;
 
 		v = entryfield(line, "startBlock", field, sizeof field);
 		if(v == nil || (start = strtoull(v, nil, 10)) < 0){
@@ -1000,9 +710,12 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 		ents[nent].val = v;
 		ents[nent].vlen = strlen(v);
 		nent++;
-		if(*e == 0)
-			break;
-		e++;
+
+		p = rend;
+		if(*p == '\n')
+			p++;
+		if(*p == '\n')
+			p++;
 	}
 	free(m);
 	m = nil;
