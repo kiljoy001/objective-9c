@@ -1439,19 +1439,16 @@ swarm_connect(u8 *drivekey, char *err, int errlen)
 	randombytes((u8*)&c->localid, sizeof c->localid);
 	if(c->localid == 0)
 		c->localid = 1;
-	c->haspunch = 1;
+	/*
+	 * Direct UDP first: punch's alarm-based recv is unsafe in the
+	 * runtime's threaded environment (it killed the process after the
+	 * PEER_HANDSHAKE reply).  Holepunching is a later step.
+	 */
+	c->haspunch = 0;
 	c->punch.data = -1;
 	c->punch.ctl = -1;
-	fprint(2, "swarm: punch_open\n");
-	p = punch_open("udp!*!0", err, errlen);
-	fprint(2, "swarm: punch %p\n", p);
-	if(p == nil){
-		free(c);
-		return nil;
-	}
-	c->punch = *p;
-	free(p);
-	dht_addrstr(&c->punch.local, a, sizeof a);
+	USED(p);
+	USED(a);
 	c->frame = mallocz(MaxFrame, 1);
 	c->plain = mallocz(MaxFrame, 1);
 	if(c->frame == nil || c->plain == nil){
