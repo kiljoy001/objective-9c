@@ -379,8 +379,9 @@ main(int argc, char **argv)
 	char err[256];
 	ulong n;
 
-	/* Diagnostics go to stderr; keep them out of the way unless asked. */
-	if(getenv("o9hxdebug") == nil){
+	/* Diagnostics go to stderr; keep them out of the way unless asked.
+	 * rc convention is lower case, but accept the upper-case spelling too. */
+	if(getenv("o9hxdebug") == nil && getenv("O9HXDEBUG") == nil){
 		int fd = open("/dev/null", OWRITE);
 		if(fd >= 0){
 			dup(fd, 2);

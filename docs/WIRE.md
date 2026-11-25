@@ -113,7 +113,8 @@ mk install          # copies o9c, libo9.a and o9hxdrive (or $home/bin)
 ```
 
 The helper links the wire modules only; it does not link the O9 runtime.
-Its connect tracing is silent by default; set `O9HXDEBUG=1` to see the
+Its connect tracing is silent by default; set `o9hxdebug=1` (or
+`O9HXDEBUG=1`) to see the
 DHT/punch stages (`punchsample`, `punched from …`, retries).
 
 ## Verified on dev9p

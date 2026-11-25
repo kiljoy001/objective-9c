@@ -30,6 +30,7 @@ enum {
 static QLock helplock;
 static QLock pipelock;
 static int helperfd = -1;
+static int helpergen;
 
 /*
  * A stray alarm -- alarms are per process, so the connect code's timeouts
@@ -208,6 +209,7 @@ starthelper(char *err, int errlen)
 		close(fd);
 		return -1;
 	}
+	helpergen++;
 	return fd;
 }
 
@@ -235,6 +237,22 @@ swarm_helper_fd(void)
 	return fd;
 }
 
+/*
+ * A helper restart invalidates every drive slot it handed out: a new helper
+ * numbers slots from zero again.  The epoch lets the caller tell a live
+ * handle from one that belongs to a helper that is gone.
+ */
+int
+swarm_epoch(void)
+{
+	int g;
+
+	qlock(&helplock);
+	g = helpergen;
+	qunlock(&helplock);
+	return g;
+}
+
 void
 swarm_helper_hangup(void)
 {
@@ -242,6 +260,7 @@ swarm_helper_hangup(void)
 	if(helperfd >= 0){
 		close(helperfd);
 		helperfd = -1;
+		helpergen++;
 	}
 	qunlock(&helplock);
 }
@@ -296,6 +315,8 @@ swarm_pipe_read(int fd, int slot, char *path, uchar **data, int *len)
 
 	*data = nil;
 	*len = 0;
+	if(fd < 0)
+		return -1;
 	plen = strlen(path);
 	qlock(&pipelock);
 	if(putreq(fd, 'r', slot) < 0 || put32(fd, plen) < 0 ||
@@ -329,6 +350,8 @@ swarm_pipe_list(int fd, int slot, char *path, char **out, int *outlen)
 
 	*out = nil;
 	*outlen = 0;
+	if(fd < 0)
+		return -1;
 	plen = strlen(path);
 	qlock(&pipelock);
 	if(putreq(fd, 'l', slot) < 0 || put32(fd, plen) < 0 ||
@@ -361,6 +384,8 @@ swarm_pipe_stat(int fd, int slot, char *path, char *out, int outlen)
 	ulong n, plen;
 	char buf[256];
 
+	if(fd < 0)
+		return -1;
 	plen = strlen(path);
 	qlock(&pipelock);
 	if(putreq(fd, 's', slot) < 0 || put32(fd, plen) < 0 ||
@@ -389,6 +414,8 @@ swarm_pipe_range(int fd, int slot, char *path, uvlong off, int len, uchar **data
 	uchar *buf, ob[8];
 	int i;
 
+	if(fd < 0)
+		return -1;
 	plen = strlen(path);
 	for(i = 0; i < 8; i++)
 		ob[i] = off >> (8*(7-i));

@@ -3,6 +3,7 @@
 
 int	swarm_helper(void);
 int	swarm_helper_fd(void);
+int	swarm_epoch(void);
 void	swarm_helper_hangup(void);
 int	swarm_pipe_open(int fd, char *keyhex, char *err, int errlen);
 int	swarm_pipe_read(int fd, int slot, char *path, uchar **data, int *len);

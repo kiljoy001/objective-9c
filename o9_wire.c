@@ -537,15 +537,23 @@ o9_hx_close(vlong h)
 enum { MaxSwarm = 8 };
 
 static int swarms[MaxSwarm];	/* helper drive slot plus one; 0 is free */
+static int swarmgen[MaxSwarm];	/* helper epoch the slot belongs to */
 static char swarmkey[MaxSwarm][65];
 static int swarmref[MaxSwarm];
 static char swarmerr[256];
+
+/* A handle from a helper that has since gone is dead, not reusable. */
+static int
+swarmlive(int i)
+{
+	return swarms[i] != 0 && swarmgen[i] == swarm_epoch();
+}
 
 vlong
 o9_hx_swarm(O9String *keyhex)
 {
 	uchar key[32];
-	int fd, slot, i;
+	int fd, slot, i, gen;
 
 	if(keyhex == nil){
 		snprint(swarmerr, sizeof swarmerr, "swarm: no drive key");
@@ -560,14 +568,20 @@ o9_hx_swarm(O9String *keyhex)
 	 * instead of paying for another DHT walk and punch.
 	 */
 	for(i = 0; i < MaxSwarm; i++){
-		if(swarms[i] != 0 && strcmp(swarmkey[i], o9_string_data(keyhex)) == 0){
+		if(swarmlive(i) && strcmp(swarmkey[i], o9_string_data(keyhex)) == 0){
 			swarmref[i]++;
 			return i;
 		}
 	}
-	for(i = 0; i < MaxSwarm; i++)
+	for(i = 0; i < MaxSwarm; i++){
+		if(swarms[i] != 0 && !swarmlive(i)){
+			swarms[i] = 0;
+			swarmkey[i][0] = 0;
+			swarmref[i] = 0;
+		}
 		if(swarms[i] == 0)
 			break;
+	}
 	if(i == MaxSwarm){
 		snprint(swarmerr, sizeof swarmerr, "swarm: too many open drives");
 		return -1;
@@ -577,10 +591,16 @@ o9_hx_swarm(O9String *keyhex)
 		snprint(swarmerr, sizeof swarmerr, "swarm: cannot start o9hxdrive");
 		return -1;
 	}
+	gen = swarm_epoch();
 	slot = swarm_pipe_open(fd, o9_string_data(keyhex), swarmerr, sizeof swarmerr);
 	if(slot < 0)
 		return -1;
+	if(swarm_epoch() != gen){
+		snprint(swarmerr, sizeof swarmerr, "swarm: helper restarted during open");
+		return -1;
+	}
 	swarms[i] = slot + 1;
+	swarmgen[i] = gen;
 	snprint(swarmkey[i], sizeof swarmkey[i], "%s", o9_string_data(keyhex));
 	swarmref[i] = 1;
 	return i;
@@ -593,7 +613,7 @@ o9_hx_swarmread(vlong h, O9String *path)
 	int len;
 	O9String *r;
 
-	if(h < 0 || h >= MaxSwarm || swarms[h] == 0 || path == nil)
+	if(h < 0 || h >= MaxSwarm || !swarmlive(h) || path == nil)
 		return nil;
 	data = nil;
 	len = 0;
@@ -612,7 +632,7 @@ o9_hx_swarmstat(vlong h, O9String *path)
 {
 	char buf[128];
 
-	if(h < 0 || h >= MaxSwarm || swarms[h] == 0 || path == nil)
+	if(h < 0 || h >= MaxSwarm || !swarmlive(h) || path == nil)
 		return nil;
 	if(swarm_pipe_stat(swarm_helper_fd(), swarms[h] - 1,
 			   o9_string_data(path), buf, sizeof buf) < 0)
@@ -627,7 +647,7 @@ o9_hx_swarmrange(vlong h, O9String *path, vlong off, vlong len)
 	int got;
 	O9String *r;
 
-	if(h < 0 || h >= MaxSwarm || swarms[h] == 0 || path == nil)
+	if(h < 0 || h >= MaxSwarm || !swarmlive(h) || path == nil)
 		return nil;
 	if(off < 0)
 		off = 0;
@@ -653,7 +673,7 @@ o9_hx_swarmlist(vlong h, O9String *path)
 	int len;
 	O9String *r;
 
-	if(h < 0 || h >= MaxSwarm || swarms[h] == 0 || path == nil)
+	if(h < 0 || h >= MaxSwarm || !swarmlive(h) || path == nil)
 		return nil;
 	names = nil;
 	len = 0;
@@ -680,7 +700,8 @@ o9_hx_swarmclose(vlong h)
 	if(swarms[h] != 0){
 		if(--swarmref[h] > 0)
 			return 0;
-		swarm_pipe_close(swarm_helper_fd(), swarms[h] - 1);
+		if(swarmgen[h] == swarm_epoch())
+			swarm_pipe_close(swarm_helper_fd(), swarms[h] - 1);
 		swarms[h] = 0;
 		swarmkey[h][0] = 0;
 		swarmref[h] = 0;
