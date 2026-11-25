@@ -106,6 +106,37 @@ with `procrfork` and `exec`, and keeps a pipe:
   needs a drive read while another connects should open the drives in
   separate processes.
 
+Two pipes, not one: a Plan 9 `#|` channel is hung up only when every
+reference closes, and a helper holding a dup of the program's end would
+never see EOF — every helper outlived its program.  Requests go one way and
+replies the other, so the request pipe hangs up when the program exits.
+
+## Idle connections
+
+The peer keeps a stream alive with a zero-length secretstream message every
+5 s of write silence (hyperswarm-secret-stream's `keepAlive`, 5000 ms from
+hyperdht).  That is an ordinary UDX data frame, so it needs an
+acknowledgement; libudx retransmits an unacknowledged frame and closes the
+stream after six RTOs.  That is why a drive went silent after a couple of
+idle minutes.
+
+Acknowledgements, heartbeats and window updates are handled by `process()`,
+which only ran inside `udx_read` — while a request was in flight.  Now:
+
+- `udx_tick()` drains queued packets through `process()` without taking
+  payload out of `rbuf`, so a tick cannot split a framed read;
+- the helper waits on the request pipe with a one second alarm and ticks
+  every open drive when it expires (`hyperfs` does the same between 9P
+  messages);
+- the reader sends a UDX heartbeat probe after 5 s of its own silence, which
+  also keeps the NAT mapping warm;
+- `hcpump` drops an empty decrypted frame, which is the peer's keepalive.
+
+The failing counter sample that pinned this down: after 180 s idle a read
+reported `closed 0 rdead 0 nrx 30 nprobe 33 seq 13 ack 11` — 30 frames had
+arrived and 33 probes had gone out, but none of the arrived frames was ever
+acknowledged.
+
 The helper is located through `$o9hxdrive` first, then `/bin/o9hxdrive`,
 `$home/bin/o9hxdrive` and `$home/bin/$objtype/o9hxdrive`, so a user install
 works without root.
