@@ -1,5 +1,6 @@
 #include <u.h>
 #include <libc.h>
+#include <thread.h>
 #ifndef MONO_PLAN9
 #define MONO_PLAN9
 #endif
@@ -533,6 +534,32 @@ enum { MaxSwarm = 2 };
 static void *swarms[MaxSwarm];
 static char swarmerr[256];
 
+typedef struct SwarmJob SwarmJob;
+struct SwarmJob {
+	uchar	key[32];
+	char	err[256];
+	void	*conn;
+	Channel	*done;
+};
+
+/*
+ * The connect path (DHT walk, holepunch, hypercore sync) needs more stack
+ * than the runtime's application thread has, so run it on its own thread
+ * with a generous stack and wait for the result.
+ */
+static void
+swarmthread(void *v)
+{
+	SwarmJob *j;
+	int ok;
+
+	j = v;
+	j->conn = swarm_connect(j->key, j->err, sizeof j->err);
+	ok = j->conn != nil;
+	send(j->done, &ok);
+	threadexits(nil);
+}
+
 vlong
 o9_hx_swarm(O9String *keyhex)
 {
@@ -549,7 +576,34 @@ o9_hx_swarm(O9String *keyhex)
 		return -1;
 	}
 	fprint(2, "hxswarm: connecting\n");
-	c = swarm_connect(key, swarmerr, sizeof swarmerr);
+	{
+		SwarmJob *j;
+		int ok, tid;
+
+		j = mallocz(sizeof *j, 1);
+		if(j == nil){
+			snprint(swarmerr, sizeof swarmerr, "swarm: %r");
+			return -1;
+		}
+		memmove(j->key, key, 32);
+		j->done = chancreate(sizeof(int), 1);
+		if(j->done == nil){
+			free(j);
+			snprint(swarmerr, sizeof swarmerr, "swarm: %r");
+			return -1;
+		}
+		tid = threadcreate(swarmthread, j, 512*1024);
+		if(tid < 0){
+			snprint(swarmerr, sizeof swarmerr, "swarm: threadcreate: %r");
+			free(j);
+			return -1;
+		}
+		recv(j->done, &ok);
+		c = j->conn;
+		if(c == nil)
+			snprint(swarmerr, sizeof swarmerr, "%s", j->err);
+		free(j);
+	}
 	fprint(2, "hxswarm: connect -> %p\n", c);
 	if(c == nil)
 		return -1;
