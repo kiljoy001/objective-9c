@@ -816,14 +816,23 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 			c->peerudx = udx;
 			c->no = no;
 			serveraddr = haspeer ? peeraddr : peers[i].relay[j];
-			fprint(2, "cp: haspunch %d hp.n %d\n", c->haspunch, hp.n);
-			if(c->haspunch && hp.n > 0
-			&& tryholepunch(c, target, &peers[i].relay[j], &hp,
-				&serveraddr, addrs, naddr, nodes, 4,
-				err, errlen) == 0){
-				dht_freereply(&r);
-				free(d);
-				return 0;
+			/*
+			 * Try the address the relay saw the peer at first: it is
+			 * the public one.  Holepunching is avoided here until its
+			 * alarm path is safe in the runtime's forked helper.
+			 */
+			fprint(2, "cp: haspeer %d peeraddr %d.%d.%d.%d:%d\n",
+				haspeer, peeraddr.ip[0], peeraddr.ip[1],
+				peeraddr.ip[2], peeraddr.ip[3], peeraddr.port);
+			if(haspeer){
+				DHTAddr pub[1];
+
+				pub[0] = peeraddr;
+				if(trydirect(c, pub, 1, err, errlen) == 0){
+					dht_freereply(&r);
+					free(d);
+					return 0;
+				}
 			}
 			if(trydirect(c, addrs, naddr, err, errlen) == 0){
 				dht_freereply(&r);
