@@ -719,14 +719,19 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 	}
 
 	for(i = 0; i < np; i++){
+		fprint(2, "cp: peer %d nrelay %d\n", i, peers[i].nrelay);
 		if(peerkey != nil && memcmp(peers[i].publicKey, peerkey, 32) != 0)
 			continue;
 		crypto_blake2b(target, 32, peers[i].publicKey, 32);
 		for(j = 0; j < peers[i].nrelay && j < 4; j++){
+			fprint(2, "cp: noise_init_ik\n");
 			noise_init_ik(&no, 1, seed, peers[i].publicKey, ns, 32);
+			fprint(2, "cp: encpayload\n");
 			plen = encpayload(payload, sizeof payload, c->localid, 0);
+			fprint(2, "cp: ik_write\n");
 			if(noise_ik_write(&no, payload, plen, msg, &mlen) < 0)
 				continue;
+			fprint(2, "cp: ik_write ok %d\n", mlen);
 			hlen = encpayloadhandshake(hv, sizeof hv, msg, mlen);
 			snprint(uaddr, sizeof uaddr, "udp!%d.%d.%d.%d!%d",
 				peers[i].relay[j].ip[0], peers[i].relay[j].ip[1],
