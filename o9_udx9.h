@@ -76,6 +76,7 @@ struct Udx {
 	int	rcap;
 
 	int	rpid;
+	int	rdead;
 	int	closed;
 	int	writeEnded;
 	int	endSent;

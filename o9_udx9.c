@@ -3,6 +3,30 @@
 #include <libc.h>
 #include "o9_udx9.h"
 
+/*
+ * Alarms are per process, not per proc, so the DHT and holepunch reads in
+ * the main proc can deliver their alarm note to this reader.  Without a
+ * handler that read would return Eintr, the reader would exit, and the
+ * drive would go silent while the connection still looked open.
+ */
+static int
+readernote(void *v, char *msg)
+{
+	USED(v);
+	if(msg != nil && strcmp(msg, "alarm") == 0)
+		return 1;
+	return 0;
+}
+
+static int
+interrupted(void)
+{
+	char e[ERRMAX];
+
+	rerrstr(e, sizeof e);
+	return strstr(e, "interrupt") != nil;
+}
+
 static void
 reader(void *v)
 {
@@ -11,9 +35,12 @@ reader(void *v)
 	int next;
 
 	u = v;
+	atnotify(readernote, 1);
 	for(;;){
 		p.len = u->xrecv != nil ? u->xrecv(u->xctx, p.data, sizeof p.data)
 			: read(u->fd, p.data, sizeof p.data);
+		if(p.len < 0 && interrupted())
+			continue;
 		lock(&u->lk);
 		next = (u->rawh + 1) % nelem(u->raw);
 		if(next != u->rawt){
@@ -24,6 +51,7 @@ reader(void *v)
 		if(p.len <= 0)
 			break;
 	}
+	u->rdead = 1;
 	exits(nil);
 }
 
@@ -452,7 +480,7 @@ udx_read(Udx *u, u8 *buf, int cap, int timeoutms)
 			u->rlen -= m;
 			return m;
 		}
-		if(u->closed)
+		if(u->closed || u->rdead)
 			return -1;
 		if(u->remoteEnded && u->nooo == 0 && u->ack > u->remoteEndSeq)
 			return 0;

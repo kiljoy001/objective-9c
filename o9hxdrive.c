@@ -57,6 +57,20 @@ randombytes(u8 *p, u64 n)
 	close(fd);
 }
 
+/*
+ * A stray alarm -- alarms are per process, so the connect code's timeouts
+ * can land on this proc -- makes read/write return Eintr.  Retry instead
+ * of treating that as a closed pipe.
+ */
+static int
+interrupted(void)
+{
+	char e[ERRMAX];
+
+	rerrstr(e, sizeof e);
+	return strstr(e, "interrupt") != nil;
+}
+
 static int
 hxwriten(int fd, void *buf, int n)
 {
@@ -65,6 +79,8 @@ hxwriten(int fd, void *buf, int n)
 	got = 0;
 	while(got < n){
 		m = write(fd, (char*)buf + got, n - got);
+		if(m < 0 && interrupted())
+			continue;
 		if(m <= 0)
 			return -1;
 		got += m;
@@ -80,6 +96,8 @@ hxreadn(int fd, void *buf, int n)
 	got = 0;
 	while(got < n){
 		m = read(fd, (char*)buf + got, n - got);
+		if(m < 0 && interrupted())
+			continue;
 		if(m <= 0)
 			return -1;
 		got += m;
