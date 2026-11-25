@@ -1,0 +1,15 @@
+// Manual network test: read hello.txt from a live public Hyperdrive.
+// Not part of the CI gates.
+main {
+    int64 h = hxswarm("3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd");
+    if(h < 0) {
+        print("open failed: ", hxswarmerr(h), "\n");
+    } else {
+        print("open ok\n");
+        string body = hxswarmread(h, "/hello.txt");
+        print("hello: ", body, "\n");
+        string names = hxswarmlist(h, "/");
+        print("names: ", names, "\n");
+        hxswarmclose(h);
+    }
+}

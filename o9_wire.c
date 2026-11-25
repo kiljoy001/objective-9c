@@ -7,6 +7,7 @@
 #include "o9_secretstream.h"
 #include "o9_nstream.h"
 #include "o9_hclient.h"
+#include "o9_hswarm.h"
 #include "o9.h"
 
 /*
@@ -517,6 +518,105 @@ o9_hx_close(int64 h)
 		hcx_close(hypers[h]);
 		free(hypers[h]);
 		hypers[h] = nil;
+	}
+	return 0;
+}
+
+/*
+ * Drives reached through the swarm (DHT + holepunch + UDX).
+ */
+
+enum { MaxSwarm = 2 };
+
+static void *swarms[MaxSwarm];
+static char swarmerr[256];
+
+int64
+o9_hx_swarm(O9String *keyhex)
+{
+	uchar key[32];
+	void *c;
+	int i;
+
+	if(keyhex == nil){
+		snprint(swarmerr, sizeof swarmerr, "swarm: no drive key");
+		return -1;
+	}
+	if(fromhex(o9_string_data(keyhex), key, sizeof key) != 32){
+		snprint(swarmerr, sizeof swarmerr, "swarm: drive key is not 32 bytes of hex");
+		return -1;
+	}
+	c = swarm_connect(key, swarmerr, sizeof swarmerr);
+	if(c == nil)
+		return -1;
+	for(i = 0; i < MaxSwarm; i++){
+		if(swarms[i] == nil){
+			swarms[i] = c;
+			return i;
+		}
+	}
+	swarm_close(c);
+	snprint(swarmerr, sizeof swarmerr, "swarm: too many open drives");
+	return -1;
+}
+
+O9String*
+o9_hx_swarmread(int64 h, O9String *path)
+{
+	uchar *data;
+	int len;
+	O9String *r;
+
+	if(h < 0 || h >= MaxSwarm || swarms[h] == nil || path == nil)
+		return nil;
+	data = nil;
+	len = 0;
+	if(swarm_read(swarms[h], o9_string_data(path), &data, &len) < 0)
+		return nil;
+	if(data == nil)
+		return o9_string_new("", 0);
+	r = hexstring(data, len);
+	free(data);
+	return r;
+}
+
+O9String*
+o9_hx_swarmlist(int64 h, O9String *path)
+{
+	NameBuf b;
+	O9String *r;
+
+	if(h < 0 || h >= MaxSwarm || swarms[h] == nil || path == nil)
+		return nil;
+	b.p = malloc(256);
+	b.n = 0;
+	b.cap = 256;
+	if(b.p == nil)
+		return nil;
+	if(swarm_list(swarms[h], o9_string_data(path), collect, &b) < 0){
+		free(b.p);
+		return nil;
+	}
+	r = o9_string_new(b.p, b.n);
+	free(b.p);
+	return r;
+}
+
+O9String*
+o9_hx_swarmerr(int64 h)
+{
+	USED(h);
+	return o9_string_new(swarmerr, strlen(swarmerr));
+}
+
+int64
+o9_hx_swarmclose(int64 h)
+{
+	if(h < 0 || h >= MaxSwarm)
+		return -1;
+	if(swarms[h] != nil){
+		swarm_close(swarms[h]);
+		swarms[h] = nil;
 	}
 	return 0;
 }
