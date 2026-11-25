@@ -28,6 +28,12 @@ main {
         print("stat: ", st, "\n");
         string rng = hxswarmrange(h, "/hello.txt", 0, 5);
         print("range: ", rng, "\n");
+        string mid = hxswarmrange(h, "/hello.txt", 6, 5);
+        print("range mid: ", mid, "\n");
+        string past = hxswarmrange(h, "/hello.txt", 11, 100);
+        print("range past: ", past, "\n");
+        string eof = hxswarmrange(h, "/hello.txt", 16, 4);
+        print("range eof: [", eof, "]\n");
         string n2 = hxswarmlist(h, "");
         print("list \"\" len: ", len(n2), "\n", n2);
         hxswarmclose(h);
