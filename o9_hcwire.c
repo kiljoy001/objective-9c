@@ -5,6 +5,8 @@
 #include <libc.h>
 #include "monocypher.h"
 #include "o9_hcwire.h"
+#include "o9_nstream.h"
+#include "o9_hypercore.h"
 
 typedef struct Rd Rd;
 struct Rd {
@@ -1075,4 +1077,367 @@ hx_free(HXCore *h)
 	h->nsnaps = 0;
 	h->roots = nil;
 	h->nroots = 0;
+}
+
+
+/* ======================================================================
+ * The serving side: one TCP connection, one drive feed.
+ *
+ * A writer's side of the sync protocol.  It answers an upgrade request
+ * with the feed's roots and head signature, and a block request with the
+ * block plus its sibling path, which is exactly what the client's
+ * verify_full() reconstructs.
+ */
+
+enum { SMaxFrame = 1 << 20 };
+
+typedef struct HXSrv HXSrv;
+struct HXSrv {
+	int	fd;
+	NStream	ns;
+	PM	pm;
+	HXCore	core;
+	HCFeed	*feed;
+	u8	*frame;
+	u8	*plain;
+	int	bad;
+	char	err[160];
+};
+
+static int
+srvwriten(int fd, u8 *buf, int n)
+{
+	int got, m;
+
+	got = 0;
+	while(got < n){
+		m = write(fd, buf + got, n - got);
+		if(m <= 0)
+			return -1;
+		got += m;
+	}
+	return 0;
+}
+
+static void
+srvwrite(void *v, u8 *buf, int len)
+{
+	HXSrv *s;
+	u8 *out, hdr[3];
+	int n;
+
+	s = v;
+	out = mallocz(len + 64, 1);
+	if(out == nil)
+		sysfatal("hypercore serve: %r");
+	n = ss_push(&s->ns.tx, out, buf, len, SSMessage);
+	if(n > 0){
+		hdr[0] = n;
+		hdr[1] = n >> 8;
+		hdr[2] = n >> 16;
+		if(srvwriten(s->fd, hdr, 3) == 0)
+			srvwriten(s->fd, out, n);
+	}
+	free(out);
+}
+
+static int
+srvframe2(int fd, u8 *buf, int max)
+{
+	u8 hdr[3];
+	int n;
+
+	if(readn(fd, hdr, 3) != 3)
+		return -1;
+	n = hdr[0] | hdr[1] << 8 | hdr[2] << 16;
+	if(n <= 0 || n > max)
+		return -1;
+	if(readn(fd, buf, n) != n)
+		return -1;
+	return n;
+}
+
+static int
+srvframe(HXSrv *s)
+{
+	return srvframe2(s->fd, s->frame, SMaxFrame);
+}
+
+static void
+srvsync(HXSrv *s)
+{
+	u8 body[64];
+	int o;
+
+	o = 0;
+	o += putuint(body + o, 1 | 2);	/* canUpgrade | uploading */
+	o += putuint(body + o, s->feed->fork);
+	o += putuint(body + o, s->feed->length);
+	o += putuint(body + o, 0);
+	pm_send(s->core.chan, 0, body, o);
+}
+
+static HCNode*
+srvnode(HCFeed *f, uvlong index)
+{
+	int i;
+
+	for(i = 0; i < f->nnodes; i++)
+		if(f->nodes[i].index == index)
+			return &f->nodes[i];
+	return nil;
+}
+
+/* bottom-up sibling path from block index to the root that covers it */
+static int
+srvproof(HXSrv *s, uvlong index, HCNode *nodes, int max)
+{
+	HCFeed *f;
+	HCNode cur, sib, par, *st;
+	u8 *data;
+	uvlong len, idx, bi;
+	int n, i;
+
+	f = s->feed;
+	if(index >= f->length)
+		return -1;
+	if(hc_get(f, index, &data, &len) < 0)
+		return -1;
+	cur.index = 2*index;
+	cur.size = len;
+	datahash(cur.hash, data, len);
+	free(data);
+	idx = cur.index;
+	n = 0;
+	for(;;){
+		for(i = 0; i < f->nroots; i++)
+			if(f->roots[i].index == cur.index
+			&& f->roots[i].size == cur.size
+			&& memcmp(f->roots[i].hash, cur.hash, 32) == 0)
+				return n;
+		if(n >= max)
+			return -1;
+		sib.index = ftsibling(idx);
+		if(ftdepth(sib.index) == 0){
+			bi = sib.index / 2;
+			if(bi >= f->length)
+				return -1;
+			if(hc_get(f, bi, &data, &len) < 0)
+				return -1;
+			sib.size = len;
+			datahash(sib.hash, data, len);
+			free(data);
+		} else {
+			if((st = srvnode(f, sib.index)) == nil)
+				return -1;
+			sib = *st;
+		}
+		nodes[n++] = sib;
+		parenthash(par.hash, (HXNode*)&cur, (HXNode*)&sib);
+		par.index = ftparent(idx);
+		par.size = cur.size + sib.size;
+		cur = par;
+		idx = par.index;
+	}
+}
+
+static void
+srvnodearray(u8 **pp, u8 *end, HCNode *nodes, int n)
+{
+	u8 *p;
+	int i;
+
+	p = *pp;
+	if(p + 32 > end)
+		return;
+	p += putuint(p, n);
+	for(i = 0; i < n; i++){
+		p += putuint(p, nodes[i].index);
+		p += putuint(p, nodes[i].size);
+		memmove(p, nodes[i].hash, 32);
+		p += 32;
+	}
+	*pp = p;
+}
+
+static void
+srvblock(HXSrv *s, uvlong req, uvlong fork, uvlong index)
+{
+	HCFeed *f;
+	HCNode nodes[128];
+	u8 *data, *body, *p, *end;
+	uvlong len;
+	int n, o;
+
+	f = s->feed;
+	body = mallocz(SMaxFrame, 1);
+	if(body == nil)
+		sysfatal("hypercore serve: %r");
+	if(index >= f->length || hc_get(f, index, &data, &len) < 0){
+		o = putuint(body, req);
+		pm_send(s->core.chan, 4, body, o);	/* noData */
+		free(body);
+		return;
+	}
+	n = 0;
+	srvproof(s, index, nodes, nelem(nodes));	/* best effort */
+	p = body;
+	end = body + SMaxFrame - 64;
+	if((uvlong)(end - p) > 64 + len){
+		p += putuint(p, HXBlock);
+		p += putuint(p, req);
+		p += putuint(p, fork);
+		p += putuint(p, index);
+		p += putuint(p, len);
+		memmove(p, data, len);
+		p += len;
+		srvnodearray(&p, end, nodes, n);
+		pm_send(s->core.chan, 3, body, p - body);
+	}
+	free(data);
+	free(body);
+}
+
+static void
+srvupgrade(HXSrv *s, uvlong req, uvlong fork, uvlong start, uvlong length)
+{
+	HCFeed *f;
+	u8 *body, *p, *end;
+	int siglen;
+
+	f = s->feed;
+	if(start != 0 || length != f->length || f->nroots == 0)
+		return;
+	body = mallocz(64 + 128*(f->nroots+1) + 64, 1);
+	if(body == nil)
+		sysfatal("hypercore serve: %r");
+	p = body;
+	end = body + 64 + 128*(f->nroots+1) + 64 - 8;
+	p += putuint(p, HXUpgrade);
+	p += putuint(p, req);
+	p += putuint(p, fork);
+	p += putuint(p, start);
+	p += putuint(p, length);
+	srvnodearray(&p, end, f->roots, f->nroots);
+	p += putuint(p, 0);		/* additionalNodes */
+	siglen = 64;
+	p += putuint(p, siglen);
+	memmove(p, f->signature, siglen);
+	p += siglen;
+	pm_send(s->core.chan, 3, body, p - body);
+	free(body);
+}
+
+static void
+srvmsg(void *v, PMChan *c, int type, u8 *buf, int len)
+{
+	HXSrv *s;
+	Rd r;
+	uvlong flags, req, fork, index, start, length, maxmissing;
+
+	s = v;
+	USED(c);
+	r.p = buf;
+	r.n = len;
+	switch(type){
+	case 0:	/* sync */
+		if(rdu(&r, &flags) < 0 || rdu(&r, &fork) < 0
+		|| rdu(&r, &length) < 0 || rdu(&r, &flags) < 0)
+			return;
+		srvsync(s);
+		return;
+	case 1:	/* request */
+		if(rdu(&r, &flags) < 0 || rdu(&r, &req) < 0 || rdu(&r, &fork) < 0)
+			return;
+		if(flags & HXBlock){
+			if(rdu(&r, &index) < 0)
+				return;
+			rdu(&r, &maxmissing);
+			srvblock(s, req, fork, index);
+		} else if(flags & HXUpgrade){
+			if(rdu(&r, &start) < 0 || rdu(&r, &length) < 0)
+				return;
+			srvupgrade(s, req, fork, start, length);
+		}
+		return;
+	}
+}
+
+static void
+srvopen(void *v, PMChan *c, u8 *hs, int hslen)
+{
+	HXSrv *s;
+
+	s = v;
+	if(hx_onopen(&s->core, c, hs, hslen) < 0){
+		s->bad = 1;
+		return;
+	}
+	srvsync(s);
+}
+
+int
+hx_serve(int fd, struct HCFeed *feed, char *err, int errlen)
+{
+	HXSrv *s;
+	u8 seed[32], buf[1024];
+	int n, ol, m, tag;
+
+	s = mallocz(sizeof *s, 1);
+	if(s == nil){
+		snprint(err, errlen, "serve: %r");
+		return -1;
+	}
+	s->fd = fd;
+	s->feed = feed;
+	s->frame = mallocz(SMaxFrame + 16, 1);
+	s->plain = mallocz(SMaxFrame + 16, 1);
+	if(s->frame == nil || s->plain == nil){
+		snprint(err, errlen, "serve: %r");
+		free(s);
+		return -1;
+	}
+	randombytes(seed, sizeof seed);
+	ns_init(&s->ns, 0, seed, nil);
+
+	if((n = srvframe2(fd, buf, sizeof buf)) < 0
+	|| ns_read_handshake(&s->ns, buf, n) < 0)
+		goto fail;
+	if(ns_write_handshake(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0)
+		goto fail;
+	if((n = srvframe2(fd, buf, sizeof buf)) < 0
+	|| ns_read_handshake(&s->ns, buf, n) < 0)
+		goto fail;
+	if(ns_write_id(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0)
+		goto fail;
+	if((n = srvframe2(fd, buf, sizeof buf)) < 0
+	|| ns_read_id(&s->ns, buf, n) < 0)
+		goto fail;
+
+	hx_setup(&s->core, &s->pm, feed->key, 0, s->ns.hash);
+	pm_init(&s->pm, srvwrite, s, srvopen, srvmsg, nil);
+	hx_open(&s->core);
+
+	for(;;){
+		if((n = srvframe(s)) < 0)
+			break;
+		m = ss_pull(&s->ns.rx, s->plain, s->frame, n, &tag);
+		if(m < 0)
+			break;
+		if(m == 0)
+			continue;
+		if(pm_recv(&s->pm, s->plain, m) < 0 || s->bad)
+			break;
+	}
+	free(s->frame);
+	free(s->plain);
+	free(s);
+	return 0;
+
+fail:
+	snprint(err, errlen, "serve: handshake: %r");
+	free(s->frame);
+	free(s->plain);
+	free(s);
+	return -1;
 }

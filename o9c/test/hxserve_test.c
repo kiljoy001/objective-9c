@@ -1,0 +1,218 @@
+/*
+ * Loopback test of the hypercore sync server: a local feed is served over
+ * TCP and read back by the client half of the same wire code.
+ *
+ * Not part of the .o9 API; this pins the server before it is wrapped in a
+ * helper and builtins.
+ */
+#include <u.h>
+#include <libc.h>
+#include "monocypher.h"
+#include "o9_nstream.h"
+#include "o9_secretstream.h"
+#include "o9_protomux.h"
+#include "o9_hcwire.h"
+#include "o9_hypercore.h"
+
+void randombytes(u8*, u64);
+
+enum {
+	Port = "7777",
+	MaxFrame = 1 << 20,
+};
+
+static NStream cns;
+static PM cpm;
+static int cfd;
+static u8 *cframe, *cplain;
+
+static int
+srvwriten(int fd, u8 *b, int n)
+{
+	int got, m;
+
+	got = 0;
+	while(got < n){
+		m = write(fd, b + got, n - got);
+		if(m <= 0)
+			return -1;
+		got += m;
+	}
+	return 0;
+}
+
+static int
+getframe(int fd, u8 *buf, int max)
+{
+	u8 h[3];
+	int n;
+
+	if(readn(fd, h, 3) != 3)
+		return -1;
+	n = h[0] | h[1] << 8 | h[2] << 16;
+	if(n <= 0 || n > max)
+		return -1;
+	if(readn(fd, buf, n) != n)
+		return -1;
+	return n;
+}
+
+static void
+clwrite(void *v, u8 *buf, int len)
+{
+	u8 h[3], *out;
+	int n;
+
+	USED(v);
+	out = mallocz(len + 64, 1);
+	n = ss_push(&cns.tx, out, buf, len, SSMessage);
+	if(n > 0){
+		h[0] = n, h[1] = n >> 8, h[2] = n >> 16;
+		if(srvwriten(cfd, h, 3) == 0)
+			srvwriten(cfd, out, n);
+	}
+	free(out);
+}
+
+static int
+clpump(void *v)
+{
+	int n, m, tag;
+
+	USED(v);
+	if((n = getframe(cfd, cframe, MaxFrame)) < 0)
+		return -1;
+	m = ss_pull(&cns.rx, cplain, cframe, n, &tag);
+	if(m < 0)
+		return -1;
+	if(m == 0)
+		return 0;
+	return pm_recv(&cpm, cplain, m);
+}
+
+static void
+server(int ctl, HCFeed *f)
+{
+	char dir[64], err[160];
+	int fd;
+
+	fd = accept(ctl, dir);
+	if(fd < 0)
+		exits("accept");
+	close(ctl);
+	if(hx_serve(fd, f, err, sizeof err) < 0)
+		fprint(2, "serve: %s\n", err);
+	close(fd);
+	exits(nil);
+}
+
+void
+main(void)
+{
+	HCFeed *f;
+	HXCore core;
+	u8 seed[32], buf[1024];
+	u8 *blk;
+	uvlong got;
+	uvlong want[3] = {5, 4000, 32768};
+	int i, ctl, pid, n, ol, tries;
+	char dir[64];
+	char *root = "/tmp/hxserve-test";
+
+	fmtinstall('H', encodefmt);
+	randombytes(seed, 32);
+	remove(root);
+	if(hc_create_seed(&f, root, seed) < 0){
+		fprint(2, "create: %r\n");
+		exits("create");
+	}
+	for(i = 0; i < nelem(want); i++){
+		blk = mallocz(want[i], 1);
+		memset(blk, 'a' + i, want[i]);
+		if(hc_append(f, blk, want[i], &got) < 0){
+			fprint(2, "append %d: %r\n", i);
+			exits("append");
+		}
+		free(blk);
+	}
+	hc_close(f);
+	if(hc_open(&f, root) < 0){
+		fprint(2, "open: %r\n");
+		exits("open");
+	}
+	print("feed key %H length %llud roots %d\n", f->key, 32, f->length, f->nroots);
+
+	cframe = mallocz(MaxFrame, 1);
+	cplain = mallocz(MaxFrame, 1);
+	if(cframe == nil || cplain == nil)
+		exits("mem");
+
+	ctl = listen("tcp!127.0.0.1!" Port, dir);
+	if(ctl < 0){
+		fprint(2, "listen: %r\n");
+		exits("listen");
+	}
+	switch(pid = rfork(RFPROC|RFNOTEG)){
+	case -1:
+		exits("rfork");
+	case 0:
+		server(ctl, f);
+	}
+	close(ctl);
+	sleep(100);
+
+	/* client half */
+	cfd = dial("tcp!127.0.0.1!" Port, nil, nil, nil);
+	if(cfd < 0){
+		fprint(2, "dial: %r\n");
+		exits("dial");
+	}
+	randombytes(seed, 32);
+	ns_init(&cns, 1, seed, nil);
+	if(ns_write_handshake(&cns, buf, &ol) < 0 || srvwriten(cfd, buf, ol) < 0)
+		exits("hs1");
+	if((n = getframe(cfd, buf, sizeof buf)) < 0 || ns_read_handshake(&cns, buf, n) < 0)
+		exits("hs2");
+	if(ns_write_handshake(&cns, buf, &ol) < 0 || srvwriten(cfd, buf, ol) < 0)
+		exits("hs3");
+	if(ns_write_id(&cns, buf, &ol) < 0 || srvwriten(cfd, buf, ol) < 0)
+		exits("id1");
+	if((n = getframe(cfd, buf, sizeof buf)) < 0 || ns_read_id(&cns, buf, n) < 0)
+		exits("id2");
+
+	memset(&core, 0, sizeof core);
+	hx_setup(&core, &cpm, f->key, 1, cns.hash);
+	pm_init(&cpm, clwrite, nil, hx_onopen, hx_onmsg, nil);
+	hx_open(&core);
+
+	for(tries = 0; core.remoteLength == 0 && tries < 500; tries++){
+		if(clpump(nil) < 0)
+			break;
+		sleep(10);
+	}
+	print("remote length %llud\n", core.remoteLength);
+
+	for(i = 0; i < nelem(want); i++){
+		hx_request(&core, i);
+		for(tries = 0; !core.replied && tries < 500; tries++){
+			if(clpump(nil) < 0)
+				break;
+			sleep(10);
+		}
+		if(!core.replied){
+			print("block %d: no reply (%s)\n", i, core.err);
+			continue;
+		}
+		if((uvlong)core.blockLen != want[i])
+			print("block %d: len %d want %llud\n", i,
+				core.blockLen, want[i]);
+		else if(core.block[0] != 'a' + i
+		|| core.block[want[i]-1] != 'a' + i)
+			print("block %d: content mismatch\n", i);
+		else
+			print("block %d: ok (%d bytes)\n", i, core.blockLen);
+	}
+	close(cfd);
+	postnote(PNPROC, pid, "die");
+	exits(nil);
+}

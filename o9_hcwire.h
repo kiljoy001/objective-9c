@@ -103,4 +103,7 @@ void	hx_free(HXCore*);
 int	hx_onopen(void *ctx, PMChan*, u8 *hs, int hslen);
 int	hx_onmsg(void *ctx, PMChan*, int type, u8 *buf, int len);
 
+struct HCFeed;
+int	hx_serve(int fd, struct HCFeed *feed, char *err, int errlen);
+
 #endif

@@ -403,7 +403,7 @@ o9_wire.$O:	o9_wire.c o9_nstream.h o9_noise.h o9_secretstream.h o9.h monocypher.
 o9_protomux.$O:	o9_protomux.c o9_protomux.h tweetnacl_p9.h
 	$CC o9_protomux.c
 
-o9_hcwire.$O:	o9_hcwire.c o9_hcwire.h o9_protomux.h tweetnacl_p9.h monocypher.h
+o9_hcwire.$O:	o9_hcwire.c o9_hcwire.h o9_protomux.h o9_nstream.h o9_hypercore.h tweetnacl_p9.h monocypher.h
 	$CC -DMONO_PLAN9 o9_hcwire.c
 
 o9_hyperbee.$O:	o9_hyperbee.c o9_hyperbee.h o9_hcwire.h tweetnacl_p9.h monocypher.h
