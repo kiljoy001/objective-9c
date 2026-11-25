@@ -85,11 +85,23 @@ struct SpawnJ {
 static char*
 helperpath(void)
 {
+	static char home[128], arch[160];
 	char *p;
 
 	p = getenv("o9hxdrive");
 	if(p != nil && *p != 0)
 		return p;
+	if(access("/bin/o9hxdrive", AEXEC) == 0)
+		return "/bin/o9hxdrive";
+	p = getenv("home");
+	if(p != nil && *p != 0){
+		snprint(home, sizeof home, "%s/bin/o9hxdrive", p);
+		if(access(home, AEXEC) == 0)
+			return home;
+		snprint(arch, sizeof arch, "%s/bin/%s/o9hxdrive", p, getenv("objtype") ? getenv("objtype") : "amd64");
+		if(access(arch, AEXEC) == 0)
+			return arch;
+	}
 	return "/bin/o9hxdrive";
 }
 

@@ -220,6 +220,14 @@ main(int argc, char **argv)
 	char err[256];
 	ulong n;
 
+	/* Diagnostics go to stderr; keep them out of the way unless asked. */
+	if(getenv("o9hxdebug") == nil){
+		int fd = open("/dev/null", OWRITE);
+		if(fd >= 0){
+			dup(fd, 2);
+			close(fd);
+		}
+	}
 	if(argc != 2)
 		exits("usage: o9hxdrive drivekey-hex");
 	if(hex2bin(argv[1], key, 32) < 0)

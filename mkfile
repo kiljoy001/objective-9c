@@ -497,7 +497,7 @@ libo9.a:	$RUNTIME_OBJ $LIBTAB_OBJ
 	ar r libo9.a $RUNTIME_OBJ $LIBTAB_OBJ
 
 # === install ===
-install:V: o9c libo9.a
+install:V: o9c libo9.a o9hxdrive
 	if(! cp o9c/o9c /$objtype/bin/o9c) echo 'warning: could not install /'$objtype'/bin/o9c; using /bin/o9c' >[1=2]
 	if(! cp o9c/o9c /bin/o9c){
 		echo 'warning: could not install /bin/o9c; using '$home'/bin/'$objtype'/o9c' >[1=2]
@@ -507,6 +507,12 @@ install:V: o9c libo9.a
 		chmod +x $home/bin/$objtype/o9c
 	}
 	if(test -e /bin/o9c) chmod +x /bin/o9c
+	if(! cp o9hxdrive /bin/o9hxdrive){
+		echo 'warning: could not install /bin/o9hxdrive; using '$home'/bin/o9hxdrive' >[1=2]
+		if(! test -d $home/bin) mkdir $home/bin
+		cp o9hxdrive $home/bin/o9hxdrive
+		chmod +x $home/bin/o9hxdrive
+	}
 	if(! cp o9build /rc/bin/o9build){
 		echo 'warning: could not install /rc/bin/o9build; using '$home'/bin/rc/o9build' >[1=2]
 		if(! test -d $home/bin) mkdir $home/bin
