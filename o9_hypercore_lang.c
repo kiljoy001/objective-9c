@@ -969,6 +969,9 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 			werrstr("publish: no blockCount for %s", pbuf);
 			goto out;
 		}
+		if(debugpublish)
+			fprint(2, "publish: entry %s start %llud count %llud\n",
+				pbuf, start, count);
 		if(readblocks(src, start, count, &data, &blen) < 0){
 			werrstr("publish: read %s: %r", pbuf);
 			goto out;
@@ -986,6 +989,9 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 			}
 		}
 		free(data);
+		if(debugpublish)
+			fprint(2, "publish: %s -> %llud bytes at %llud\n",
+				pbuf, blen, boff);
 
 		ents = realloc(ents, (nent + 1) * sizeof *ents);
 		if(ents == nil)
@@ -1018,6 +1024,8 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 	if(debugpublish)
 		fprint(2, "publish: %d entries, manifest %d bytes\n",
 			(int)nent, (int)strlen(m));
+	if(debugpublish)
+		fprint(2, "publish: sorting %d entries\n", (int)nent);
 	qsort(ents, nent, sizeof *ents, pubcmp);
 
 	for(b = 0; b < (int)nent; b++){
