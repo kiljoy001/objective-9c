@@ -537,6 +537,8 @@ o9_hx_close(vlong h)
 enum { MaxSwarm = 2 };
 
 static void *swarms[MaxSwarm];
+static char swarmkey[MaxSwarm][65];
+static int swarmref[MaxSwarm];
 static char swarmerr[256];
 
 vlong
@@ -553,12 +555,25 @@ o9_hx_swarm(O9String *keyhex)
 		snprint(swarmerr, sizeof swarmerr, "swarm: drive key is not 32 bytes of hex");
 		return -1;
 	}
+	/*
+	 * One helper per drive: reopening the same key shares the connection
+	 * instead of paying for another DHT walk and punch.
+	 */
+	for(i = 0; i < MaxSwarm; i++){
+		if(swarms[i] != nil && strcmp(swarmkey[i], o9_string_data(keyhex)) == 0){
+			swarmref[i]++;
+			return i;
+		}
+	}
 	fd = spawn_swarm(key, swarmerr, sizeof swarmerr);
 	if(fd < 0)
 		return -1;
 	for(i = 0; i < MaxSwarm; i++){
 		if(swarms[i] == nil){
 			swarms[i] = (void*)(vlong)fd;
+			snprint(swarmkey[i], sizeof swarmkey[i], "%s",
+				o9_string_data(keyhex));
+			swarmref[i] = 1;
 			return i;
 		}
 	}
@@ -656,8 +671,58 @@ o9_hx_swarmclose(vlong h)
 	if(h < 0 || h >= MaxSwarm)
 		return -1;
 	if(swarms[h] != nil){
+		if(--swarmref[h] > 0)
+			return 0;
 		swarm_pipe_close((int)(vlong)swarms[h]);
 		swarms[h] = nil;
+		swarmkey[h][0] = 0;
+		swarmref[h] = 0;
 	}
 	return 0;
+}
+
+O9String*
+o9_hx_stat(vlong h, O9String *path)
+{
+	HXHyper *s;
+	HXStat st;
+	char buf[128];
+
+	s = gethyper(h);
+	if(s == nil || path == nil)
+		return nil;
+	if(hdv_stat(&s->drive, o9_string_data(path), &st) < 0)
+		return nil;
+	snprint(buf, sizeof buf, "%llud %d %llud", st.size, st.isdir, st.mtime);
+	return o9_string_new(buf, strlen(buf));
+}
+
+O9String*
+o9_hx_range(vlong h, O9String *path, vlong off, vlong len)
+{
+	HXHyper *s;
+	uchar *buf;
+	int got;
+
+	s = gethyper(h);
+	if(s == nil || path == nil)
+		return nil;
+	if(off < 0)
+		off = 0;
+	if(len <= 0)
+		return o9_string_new("", 0);
+	buf = malloc(len + 1);
+	if(buf == nil)
+		return nil;
+	got = 0;
+	if(hdv_readrange(&s->drive, o9_string_data(path), (uvlong)off, (int)len,
+			 buf, &got) < 0){
+		free(buf);
+		return nil;
+	}
+	{
+		O9String *r = hexstring(buf, got);
+		free(buf);
+		return r;
+	}
 }

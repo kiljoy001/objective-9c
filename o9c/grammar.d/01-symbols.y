@@ -182,6 +182,8 @@ static Builtin builtins[] = {
     {"hxlist",    "o9_hx_list",           2, "string", {"int64", "string"}},
     {"hxerr",     "o9_hx_err",            1, "string", {"int64", nil}},
     {"hxclose",   "o9_hx_close",          1, "int64",  {"int64", nil}},
+    {"hxstat",    "o9_hx_stat",           2, "string", {"int64", "string"}},
+    {"hxrange",   "o9_hx_range",          4, "string", {"int64", "string", "int64", "int64"}},
     /* drives through the swarm (DHT, holepunch, UDX) */
     {"hxswarm",   "o9_hx_swarm",          1, "int64",  {"string", nil}},
     {"hxswarmread","o9_hx_swarmread",     2, "string", {"int64", "string"}},

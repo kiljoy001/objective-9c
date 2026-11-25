@@ -8,6 +8,9 @@ main {
         print("open failed: ", hxswarmerr(h), "\n");
     } else {
         print("open ok\n");
+        int64 h2 = hxswarm("3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd");
+        print("dedupe: ", h2 == h, "\n");
+        hxswarmclose(h2);
         string body = hxswarmread(h, "/hello.txt");
         print("hello: ", body, "\n");
         string idx = hxswarmread(h, "/index.html");

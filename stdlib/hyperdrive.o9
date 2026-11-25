@@ -295,6 +295,14 @@ class Remote {
         return hxlist(handle, path);
     }
 
+    method string stat(string path) {
+        return hxstat(handle, path);
+    }
+
+    method string range(string path, int64 off, int64 len) {
+        return hxrange(handle, path, off, len);
+    }
+
     method string err() {
         return hxerr(handle);
     }
