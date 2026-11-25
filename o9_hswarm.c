@@ -1590,6 +1590,16 @@ swarm_read(void *v, char *path, u8 **data, int *len)
 }
 
 void
+swarm_tick(void *v)
+{
+	Conn *c;
+
+	c = v;
+	if(c != nil)
+		udx_tick(&c->u);
+}
+
+void
 swarm_stats(void *v, char *buf, int len)
 {
 	Conn *c;

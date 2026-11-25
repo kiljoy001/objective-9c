@@ -98,6 +98,7 @@ void	udx_inject(Udx*, u8 *data, int len);
 int	udx_write(Udx*, u8 *data, int len);
 int	udx_read(Udx*, u8 *buf, int cap, int timeoutms);
 void	udx_probe(Udx*);
+void	udx_tick(Udx*);
 void	udx_end(Udx*);
 void	udx_close(Udx*);
 

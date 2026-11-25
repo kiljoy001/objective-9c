@@ -438,6 +438,33 @@ udx_attach_io(Udx *u, UdxXfer send, UdxXfer recv, void *ctx,
 	u->startms = nowms();
 }
 
+/*
+ * Drain queued packets through the protocol without handing data to the
+ * reader: acks, heartbeats and window updates are handled, and any payload
+ * stays in rbuf for the next udx_read.  Idle callers use this so a peer
+ * that pings gets answered instead of timing us out.
+ */
+void
+udx_tick(Udx *u)
+{
+	UdxRaw p;
+
+	if(u == nil || u->closed)
+		return;
+	for(;;){
+		lock(&u->lk);
+		if(u->rawt == u->rawh){
+			unlock(&u->lk);
+			break;
+		}
+		p = u->raw[u->rawt];
+		u->rawt = (u->rawt + 1) % nelem(u->raw);
+		unlock(&u->lk);
+		if(p.len > 0)
+			process(u, p.data, p.len);
+	}
+}
+
 void
 udx_inject(Udx *u, u8 *data, int len)
 {

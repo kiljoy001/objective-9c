@@ -197,6 +197,42 @@ hex2bin(char *s, u8 *b, int n)
 
 static void *conns[MaxDrives];
 
+/*
+ * Idle ticking: while the program is not asking for anything the peer may
+ * still be pinging, and those pings need acknowledgements.  The serve loop
+ * waits on the request pipe with a one second alarm and drains every
+ * drive's queued packets when it expires.
+ */
+static int
+servenote(void *v, char *msg)
+{
+	USED(v);
+	if(msg != nil && strcmp(msg, "alarm") == 0)
+		return 1;
+	return 0;
+}
+
+static int
+readop(int fd, uchar *op)
+{
+	int n;
+
+	alarm(1000);
+	n = read(fd, op, 1);
+	alarm(0);
+	return n;
+}
+
+static void
+tickdrives(void)
+{
+	int i;
+
+	for(i = 0; i < MaxDrives; i++)
+		if(conns[i] != nil)
+			swarm_tick(conns[i]);
+}
+
 /* Read a 4-byte length and that many bytes; nil on failure. */
 static char*
 getstr(int fd, ulong *lenp)
@@ -268,7 +304,15 @@ serve(int rfd, int wfd)
 	int n, i, got;
 
 	for(;;){
-		if(hxreadn(rfd, &op, 1) < 0)
+		n = readop(rfd, &op);
+		if(n < 0){
+			if(interrupted()){
+				tickdrives();
+				continue;
+			}
+			break;
+		}
+		if(n == 0)
 			break;
 		if(op == OpQuit)
 			break;
@@ -400,6 +444,7 @@ main(int argc, char **argv)
 	USED(conn);
 	USED(err);
 	USED(n);
+	atnotify(servenote, 1);
 	if(argc > 2)
 		exits("usage: o9hxdrive [drivekey-hex]");
 	if(argc == 1 && put32(1, 0) < 0)
