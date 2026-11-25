@@ -993,19 +993,28 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 			fprint(2, "publish: %s -> %llud bytes at %llud\n",
 				pbuf, blen, boff);
 
+		if(debugpublish)
+			fprint(2, "publish: allocating entry %d\n", (int)nent);
 		ents = realloc(ents, (nent + 1) * sizeof *ents);
 		if(ents == nil)
 			sysfatal("publish: %r");
-		ents[nent].key = smprint("files%c%s", 0, pbuf);
+		ents[nent].klen = 6 + plen;
+		ents[nent].key = mallocz(ents[nent].klen + 1, 1);
 		if(ents[nent].key == nil)
 			sysfatal("publish: %r");
-		ents[nent].klen = strlen(ents[nent].key) + 1;
+		memmove(ents[nent].key, "files", 5);
+		ents[nent].key[5] = 0;
+		memmove(ents[nent].key + 6, pbuf, plen);
+		if(debugpublish)
+			fprint(2, "publish: key %d bytes\n", ents[nent].klen);
 		v = smprint("{\"blockOffset\":%llud,\"blockLength\":%llud,\"byteLength\":%llud}",
 			boff, (blen + 65535) / 65536, blen);
 		if(v == nil)
 			sysfatal("publish: %r");
 		ents[nent].val = v;
 		ents[nent].vlen = strlen(v);
+		if(debugpublish)
+			fprint(2, "publish: value %d bytes\n", ents[nent].vlen);
 		nent++;
 
 		p = rend;
