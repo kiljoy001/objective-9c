@@ -83,17 +83,20 @@ So `hxswarm` starts `o9hxdrive` — a standalone program, no libthread — with
 - replies: a 4-byte length (or `0xffffffff` for failure) and the data;
 - the first reply is the connect status: 0, or an error length and text.
 
-The helper is located through `$o9hxdrive`, default `/bin/o9hxdrive`.
+The helper is located through `$o9hxdrive` first, then `/bin/o9hxdrive`,
+`$home/bin/o9hxdrive` and `$home/bin/$objtype/o9hxdrive`, so a user install
+works without root.
 
 ## Build and run
 
 ```rc
-mk o9c libo9.a
-mk o9hxdrive
-cp o9hxdrive /bin/o9hxdrive        # or set $o9hxdrive
+mk o9c libo9.a o9hxdrive
+mk install          # copies o9c, libo9.a and o9hxdrive (or $home/bin)
 ```
 
 The helper links the wire modules only; it does not link the O9 runtime.
+Its connect tracing is silent by default; set `O9HXDEBUG=1` to see the
+DHT/punch stages (`punchsample`, `punched from …`, retries).
 
 ## Verified on dev9p
 
