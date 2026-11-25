@@ -141,8 +141,10 @@ seed_spawn(char *feeddir, char *addr, char *outaddr, int outlen, int *pid)
 
 	if(feeddir == nil || addr == nil || outaddr == nil)
 		return -1;
-	if(pipe(p) < 0)
+	if(pipe(p) < 0){
+		fprint(2, "seed: pipe: %r\n");
 		return -1;
+	}
 	j = mallocz(sizeof *j, 1);
 	if(j == nil){
 		close(p[0]);
@@ -154,6 +156,7 @@ seed_spawn(char *feeddir, char *addr, char *outaddr, int outlen, int *pid)
 	snprint(j->parent, sizeof j->parent, "%d", getpid());
 	j->fd = p[1];
 	if(procrfork(execjob, j, 32*1024, RFFDG|RFNOTEG) < 0){
+		fprint(2, "seed: procrfork: %r\n");
 		close(p[0]);
 		close(p[1]);
 		return -1;
@@ -162,6 +165,7 @@ seed_spawn(char *feeddir, char *addr, char *outaddr, int outlen, int *pid)
 	/* j is shared with the child, which execs at once: leak it. */
 	fd = p[0];
 	if(get32(fd, &st) < 0){
+		fprint(2, "seed: no answer from o9hxseed\n");
 		close(fd);
 		return -1;
 	}

@@ -100,6 +100,7 @@ main(int argc, char **argv)
 	if(argc != 4)
 		exits("usage: o9hxseed feeddir addr parentpid");
 	if(hc_open(&f, argv[1]) < 0){
+		fprint(2, "o9hxseed: open %s: %r\n", argv[1]);
 		int n = strlen("cannot open the feed");
 		put32(1, 0xffffffffUL);
 		put32(1, n);
@@ -108,6 +109,7 @@ main(int argc, char **argv)
 	}
 	ctl = announce(argv[2], dir);
 	if(ctl < 0){
+		fprint(2, "o9hxseed: announce %s: %r\n", argv[2]);
 		int n = snprint(err, sizeof err, "announce %s: %r", argv[2]);
 		put32(1, 0xffffffffUL);
 		put32(1, n);
@@ -115,6 +117,7 @@ main(int argc, char **argv)
 		exits("announce");
 	}
 	if(localaddr(dir, addr, sizeof addr) < 0){
+		fprint(2, "o9hxseed: local: %r\n");
 		int n = snprint(err, sizeof err, "no local address: %r");
 		put32(1, 0xffffffffUL);
 		put32(1, n);
