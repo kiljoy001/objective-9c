@@ -317,6 +317,11 @@ class Remote {
  * Swarm is a drive reached by key through the DHT and holepunching --
  * no peer address needed.  Same object surface as Remote.
  */
+
+/*
+ * Swarm is a drive reached by key through the DHT and holepunching --
+ * no peer address needed.
+ */
 class Swarm {
     prop int64 handle;
 
@@ -337,11 +342,12 @@ class Swarm {
         return hxswarmread(handle, path);
     }
 
+    // Names directly under path, one per line.
     method string list(string path) {
         return hxswarmlist(handle, path);
     }
 
-    // "size isdir mtime" for one path.
+    // "size isdir mtime".
     method string stat(string path) {
         return hxswarmstat(handle, path);
     }
@@ -358,5 +364,135 @@ class Swarm {
     method void close() {
         hxswarmclose(handle);
         handle = -1;
+    }
+}
+
+/*
+ * LocalDrive is the local, .tab-manifest drive with the same surface as
+ * Swarm and Remote, so application code does not care whether the bytes
+ * came over the wire or from this machine's feed.
+ */
+class LocalDrive {
+    prop string dir;
+    prop string manifest;
+    prop string errmsg;
+
+    method LocalDrive() {
+        dir = "";
+        manifest = "";
+        errmsg = "";
+    }
+
+    method bool open(string d, string m) {
+        dir = d;
+        manifest = m;
+        if(hcdrivecount(dir, manifest) < 0) {
+            errmsg = "cannot read the drive manifest";
+            return false;
+        }
+        return true;
+    }
+
+    method string read(string path) {
+        return hcdriveread(dir, manifest, path);
+    }
+
+    method int64 count() {
+        return hcdrivecount(dir, manifest);
+    }
+
+    internal method int64 entry(string path) {
+        int64 i;
+        int64 n;
+
+        n = hcdrivecount(dir, manifest);
+        for(i = 0; i < n; i = i + 1) {
+            String p = new String(hcdriveentry(dir, manifest, i, "path"));
+            bool same = p.equals(path);
+            if(same) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    method int64 size(string path) {
+        int64 i;
+
+        i = entry(path);
+        if(i < 0) {
+            return -1;
+        }
+        return hcdriveentryint(dir, manifest, i, "size");
+    }
+
+    method int64 mtime(string path) {
+        int64 i;
+
+        i = entry(path);
+        if(i < 0) {
+            return -1;
+        }
+        return hcdriveentryint(dir, manifest, i, "mtime");
+    }
+
+    // A path with no entry of its own is a directory if entries live under it.
+    method bool isdir(string path) {
+        int64 i;
+        int64 n;
+        string pref;
+
+        if(entry(path) >= 0) {
+            return false;
+        }
+        pref = cat(path, "/");
+        n = hcdrivecount(dir, manifest);
+        for(i = 0; i < n; i = i + 1) {
+            String p = new String(hcdriveentry(dir, manifest, i, "path"));
+            bool under = p.startsWith(pref);
+            if(under) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Names directly under path, one per line; directories end in "/".
+    method string list(string path) {
+        String out = new String("\n");
+        String prefix = new String(cat(path, "/"));
+        int64 i;
+        int64 n;
+
+        n = hcdrivecount(dir, manifest);
+        for(i = 0; i < n; i = i + 1) {
+            String p = new String(hcdriveentry(dir, manifest, i, "path"));
+            bool under = p.startsWith(prefix.value);
+            if(under) {
+                string rest = p.slice(len(prefix.value), len(p.value) - len(prefix.value));
+                String r = new String(rest);
+                int64 slash = r.indexOf("/");
+                string child;
+                if(slash < 0) {
+                    child = rest;
+                } else {
+                    child = cat(r.slice(0, slash), "/");
+                }
+                int64 seen = out.indexOf(cat("\n", child));
+                if(seen < 0) {
+                    out = new String(cat(out.value, cat(child, "\n")));
+                }
+            }
+        }
+        return out.slice(1, len(out.value) - 1);
+    }
+
+    method string err() {
+        return errmsg;
+    }
+
+    method void close() {
+        dir = "";
+        manifest = "";
     }
 }
