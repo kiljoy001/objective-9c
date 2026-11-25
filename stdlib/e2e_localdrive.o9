@@ -1,35 +1,29 @@
 // LocalDrive must give the same surface as Swarm/Remote over a .tab drive.
-import "file.o9";
+import "format.o9";
 import "hyperdrive.o9";
 
 main {
-    string dir = "/tmp/o9-localdrive";
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string dir = cat("/tmp/o9-ld-", t.await());
     string man = cat(dir, "/drive.tab");
-    File f;
 
-    f = new File(dir); f.mkdir();
-    f = new File(cat(dir, "/key")); f.remove();
-    f = new File(cat(dir, "/secret")); f.remove();
-    f = new File(cat(dir, "/data")); f.remove();
-    f = new File(cat(dir, "/blocks")); f.remove();
-    f = new File(cat(dir, "/tree")); f.remove();
-    f = new File(cat(dir, "/head")); f.remove();
-    f = new File(man); f.remove();
+    int64 r = hcnewseed(dir, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    print("new: ", r, "\n");
+    if(r == 0) {
+        print("add1: ", hcdriveadd(dir, man, "/hello.txt", "hello local\n") >= 0, "\n");
+        print("add2: ", hcdriveadd(dir, man, "/sub/other.txt", "other\n") >= 0, "\n");
 
-    print("new: ", hcnewseed(dir, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"), "\n");
-    print("add1: ", hcdriveadd(dir, man, "/hello.txt", "hello local\n") >= 0, "\n");
-    print("add2: ", hcdriveadd(dir, man, "/sub/other.txt", "other\n") >= 0, "\n");
-
-    LocalDrive d = new LocalDrive();
-    print("open: ", d.open(dir, man), "\n");
-    print("count: ", d.count(), "\n");
-    print("read: ", d.read("/hello.txt"));
-    print("size: ", d.size("/hello.txt"), "\n");
-    print("mtime: ", d.mtime("/hello.txt"), "\n");
-    print("isdir file: ", d.isdir("/hello.txt"), "\n");
-    print("isdir sub: ", d.isdir("/sub"), "\n");
-    print("isdir missing: ", d.isdir("/nope"), "\n");
-    print("list: ", d.list("/"), "\n");
-    print("list sub: ", d.list("/sub"), "\n");
-    d.close();
+        LocalDrive d = new LocalDrive();
+        print("open: ", d.open(dir, man), "\n");
+        print("count: ", d.count(), "\n");
+        print("read: ", d.read("/hello.txt"));
+        print("size: ", d.size("/hello.txt"), "\n");
+        print("mtime: ", d.mtime("/hello.txt"), "\n");
+        print("isdir file: ", d.isdir("/hello.txt"), "\n");
+        print("isdir sub: ", d.isdir("/sub"), "\n");
+        print("isdir missing: ", d.isdir("/nope"), "\n");
+        print("list: ", d.list("/"), "\n");
+        print("list sub: ", d.list("/sub"), "\n");
+        d.close();
+    }
 }
