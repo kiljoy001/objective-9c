@@ -43,7 +43,7 @@ Builtins (`o9c/grammar.d/01-symbols.y`, implemented in `o9_wire.c`,
 - straight to a peer: `hxdial(addr,drivekey)`, `hxread`, `hxlist`, `hxerr`,
   `hxclose`
 - through the swarm: `hxswarm(key)`, `hxswarmread`, `hxswarmlist`,
-  `hxswarmerr`, `hxswarmclose`
+  `hxswarmstat`, `hxswarmrange`, `hxswarmerr`, `hxswarmclose`
 
 Object surface: `stdlib/noise.o9` (`NoiseStream`), and `stdlib/hyperdrive.o9`
 with `Remote` (peer address) and `Swarm` (key only).
@@ -78,8 +78,9 @@ stack allows (`DHT` alone is 512 nodes, ~24 KB).
 So `hxswarm` starts `o9hxdrive` — a standalone program, no libthread — with
 `procrfork` and `exec`, and keeps a pipe:
 
-- requests: one byte opcode (`r` read, `l` list, `q` quit), a 4-byte
-  big-endian path length, then the path;
+- requests: one byte opcode (`r` read, `l` list, `s` stat, `g` range,
+  `q` quit), a 4-byte big-endian path length, then the path; `g` adds an
+  8-byte offset and a 4-byte length;
 - replies: a 4-byte length (or `0xffffffff` for failure) and the data;
 - the first reply is the connect status: 0, or an error length and text.
 
@@ -106,6 +107,8 @@ s.open("3df20c99…b235adcd");
 s.read("/hello.txt")   # 68656c6c6f2066726f6d20737761726d  = "hello from swarm"
 s.read("/index.html")  # 38 hex chars = 19 bytes
 s.list("/")            # hello.txt, index.html, big.bin
+s.stat("/hello.txt")   # "16 0 0"  (size isdir mtime)
+s.range("/hello.txt", 0, 5)  # 68656c6c6f = "hello"
 ```
 
 The punch/relay trace for a successful open:
