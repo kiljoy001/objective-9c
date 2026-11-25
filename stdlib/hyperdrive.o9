@@ -470,39 +470,63 @@ class LocalDrive {
 
     // Names directly under path, one per line; directories end in "/".
     method string list(string path) {
-        String out = new String("\n");
-        String pre = new String(path);
+        string out;
+        String pre;
         String prefix;
         int64 i;
         int64 n;
-        bool trail = pre.endsWith("/");
+        bool trail;
+        string child;
 
+        pre = new String(path);
+        trail = pre.endsWith("/");
         if(trail) {
             prefix = new String(path);
         } else {
             prefix = new String(cat(path, "/"));
         }
+        out = "";
         n = hcdrivecount(dir, manifest);
         for(i = 0; i < n; i = i + 1) {
             String p = new String(hcdriveentry(dir, manifest, i, "path"));
             bool under = p.startsWith(prefix.value);
             if(under) {
-                string rest = p.slice(len(prefix.value), len(p.value) - len(prefix.value));
-                String r = new String(rest);
-                int64 slash = r.indexOf("/");
-                string child;
-                if(slash < 0) {
-                    child = rest;
-                } else {
-                    child = cat(r.slice(0, slash), "/");
+                child = component(prefix.value, p.value);
+                bool dup = false;
+                int64 j;
+                for(j = 0; j < i; j = j + 1) {
+                    String q = new String(hcdriveentry(dir, manifest, j, "path"));
+                    bool u2 = q.startsWith(prefix.value);
+                    if(u2) {
+                        string c2 = component(prefix.value, q.value);
+                        String cc = new String(c2);
+                        if(cc.equals(child)) {
+                            dup = true;
+                        }
+                    }
                 }
-                int64 seen = out.indexOf(cat("\n", child));
-                if(seen < 0) {
-                    out = new String(cat(out.value, cat(child, "\n")));
+                if(!dup) {
+                    if(len(out) > 0) {
+                        out = cat(out, "\\n");
+                    }
+                    out = cat(out, child);
                 }
             }
         }
-        return out.slice(1, len(out.value) - 1);
+        return out;
+    }
+
+    // The first path component of full below base, with "/" if it is a directory.
+    internal method string component(string base, string full) {
+        String b = new String(base);
+        String f = new String(full);
+        string rest = f.slice(len(b.value), len(f.value) - len(b.value));
+        String r = new String(rest);
+        int64 slash = r.indexOf("/");
+        if(slash < 0) {
+            return rest;
+        }
+        return cat(r.slice(0, slash), "/");
     }
 
     method string err() {

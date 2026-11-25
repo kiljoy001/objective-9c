@@ -25,10 +25,8 @@ main {
         print("p0: [", d.path(0), "]\n");
         print("p1: [", d.path(1), "]\n");
         print("slice p1 5: [", slice(d.path(1), 5, len(d.path(1)) - 5), "]\n");
-        string ls = d.list("/");
-        string ls2 = d.list("/sub");
-        print("list: [", ls, "]\n");
-        print("list sub: [", ls2, "]\n");
+        print("list: [", d.list("/"), "]\n");
+        print("list sub: [", d.list("/sub"), "]\n");
         d.close();
     }
 }
