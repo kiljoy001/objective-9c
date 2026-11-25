@@ -22,6 +22,23 @@ enum { MaxFrame = 1 << 20 };
 
 static NStream cns;
 static PM cpm;
+static HXCore *gcore;
+
+static void
+clopen(void *v, PMChan *c, u8 *hs, int hl)
+{
+	USED(v);
+	if(hx_onopen(gcore, c, hs, hl) < 0)
+		fprint(2, "open: %s
+", gcore->err);
+}
+
+static void
+clmsg(void *v, PMChan *c, int type, u8 *buf, int len)
+{
+	USED(v);
+	hx_onmsg(gcore, c, type, buf, len);
+}
 static int cfd;
 static u8 *cframe, *cplain;
 
@@ -139,7 +156,7 @@ main(void)
 		fprint(2, "open: %r\n");
 		exits("open");
 	}
-	print("feed key %H length %llud roots %d\n", f->key, 32, f->length, f->nroots);
+	print("feed length %llud roots %d\n", f->length, f->nroots);
 
 	cframe = mallocz(MaxFrame, 1);
 	cplain = mallocz(MaxFrame, 1);
@@ -181,7 +198,8 @@ main(void)
 
 	memset(&core, 0, sizeof core);
 	hx_setup(&core, &cpm, f->key, 1, cns.hash);
-	pm_init(&cpm, clwrite, nil, hx_onopen, hx_onmsg, nil);
+	gcore = &core;
+	pm_init(&cpm, clwrite, nil, clopen, clmsg, nil);
 	hx_open(&core);
 
 	for(tries = 0; core.remoteLength == 0 && tries < 500; tries++){
