@@ -707,9 +707,12 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 		snprint(err, errlen, "swarm: %r");
 		return -1;
 	}
+	fprint(2, "connectpeer: dht_init\n");
 	dht_init(d);
+	fprint(2, "connectpeer: lookup_topic\n");
 	np = dht_lookup_topic(d, topic, peers, nelem(peers), nodes, nelem(nodes),
 		err, errlen);
+	fprint(2, "connectpeer: np=%d\n", np);
 	if(np < 0){
 		free(d);
 		return -1;
