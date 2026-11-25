@@ -79,7 +79,11 @@ break if driven in-process:
 The wire code arms `alarm(2)` around every DHT and punch read and installs
 `atnotify` handlers; inside the runtime's threaded process that inherits
 libthread's note machinery across a bare `rfork(RFPROC)`, an expired alarm
-jumps into dead thread state.  Its frames are also larger than a fixed thread
+jumps into dead thread state.  Alarms are also a *process* note, not a
+thread or proc one, so in the helper — where the UDX readers are separate
+procs — a timeout armed for the connect code can land on a reader.  Every
+long-lived proc (UDX reader, helper pipe loop) ignores `alarm` and retries
+an interrupted read or write instead of treating it as a close.  Its frames are also larger than a fixed thread
 stack allows (`DHT` alone is 512 nodes, ~24 KB).
 
 So the runtime starts `o9hxdrive` once — a standalone program, no libthread —
