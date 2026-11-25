@@ -1311,8 +1311,11 @@ srvblock(HXSrv *s, uvlong req, uvlong fork, uvlong index)
 		free(body);
 		return;
 	}
-	n = 0;
-	srvproof(s, index, nodes, nelem(nodes));	/* best effort */
+	n = srvproof(s, index, nodes, nelem(nodes));
+	if(srvdbg())
+		fprint(2, "serve: proof block %llud -> %d nodes\n", index, n);
+	if(n < 0)
+		n = 0;
 	p = body;
 	end = body + SMaxFrame - 64;
 	if((uvlong)(end - p) > 64 + len){

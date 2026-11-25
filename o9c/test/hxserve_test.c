@@ -160,6 +160,9 @@ main(void)
 		exits("open");
 	}
 	print("feed length %llud roots %d\n", f->length, f->nroots);
+	for(i = 0; i < f->nroots; i++)
+		print("root %d index %llud size %llud\n", i,
+			f->roots[i].index, f->roots[i].size);
 
 	cframe = mallocz(MaxFrame, 1);
 	cplain = mallocz(MaxFrame, 1);
