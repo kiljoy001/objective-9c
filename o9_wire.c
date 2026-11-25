@@ -534,9 +534,9 @@ o9_hx_close(vlong h)
  * Drives reached through the swarm (DHT + holepunch + UDX).
  */
 
-enum { MaxSwarm = 2 };
+enum { MaxSwarm = 8 };
 
-static void *swarms[MaxSwarm];
+static int swarms[MaxSwarm];	/* helper drive slot plus one; 0 is free */
 static char swarmkey[MaxSwarm][65];
 static int swarmref[MaxSwarm];
 static char swarmerr[256];
@@ -545,7 +545,7 @@ vlong
 o9_hx_swarm(O9String *keyhex)
 {
 	uchar key[32];
-	int fd, i;
+	int fd, slot, i;
 
 	if(keyhex == nil){
 		snprint(swarmerr, sizeof swarmerr, "swarm: no drive key");
@@ -560,26 +560,30 @@ o9_hx_swarm(O9String *keyhex)
 	 * instead of paying for another DHT walk and punch.
 	 */
 	for(i = 0; i < MaxSwarm; i++){
-		if(swarms[i] != nil && strcmp(swarmkey[i], o9_string_data(keyhex)) == 0){
+		if(swarms[i] != 0 && strcmp(swarmkey[i], o9_string_data(keyhex)) == 0){
 			swarmref[i]++;
 			return i;
 		}
 	}
-	fd = spawn_swarm(key, swarmerr, sizeof swarmerr);
-	if(fd < 0)
+	for(i = 0; i < MaxSwarm; i++)
+		if(swarms[i] == 0)
+			break;
+	if(i == MaxSwarm){
+		snprint(swarmerr, sizeof swarmerr, "swarm: too many open drives");
 		return -1;
-	for(i = 0; i < MaxSwarm; i++){
-		if(swarms[i] == nil){
-			swarms[i] = (void*)(vlong)fd;
-			snprint(swarmkey[i], sizeof swarmkey[i], "%s",
-				o9_string_data(keyhex));
-			swarmref[i] = 1;
-			return i;
-		}
 	}
-	swarm_pipe_close(fd);
-	snprint(swarmerr, sizeof swarmerr, "swarm: too many open drives");
-	return -1;
+	fd = swarm_helper();
+	if(fd < 0){
+		snprint(swarmerr, sizeof swarmerr, "swarm: cannot start o9hxdrive");
+		return -1;
+	}
+	slot = swarm_pipe_open(fd, o9_string_data(keyhex), swarmerr, sizeof swarmerr);
+	if(slot < 0)
+		return -1;
+	swarms[i] = slot + 1;
+	snprint(swarmkey[i], sizeof swarmkey[i], "%s", o9_string_data(keyhex));
+	swarmref[i] = 1;
+	return i;
 }
 
 O9String*
@@ -589,11 +593,12 @@ o9_hx_swarmread(vlong h, O9String *path)
 	int len;
 	O9String *r;
 
-	if(h < 0 || h >= MaxSwarm || swarms[h] == nil || path == nil)
+	if(h < 0 || h >= MaxSwarm || swarms[h] == 0 || path == nil)
 		return nil;
 	data = nil;
 	len = 0;
-	if(swarm_pipe_read((int)(vlong)swarms[h], o9_string_data(path), &data, &len) < 0)
+	if(swarm_pipe_read(swarm_helper_fd(), swarms[h] - 1,
+			   o9_string_data(path), &data, &len) < 0)
 		return nil;
 	if(data == nil)
 		return o9_string_new("", 0);
@@ -607,10 +612,10 @@ o9_hx_swarmstat(vlong h, O9String *path)
 {
 	char buf[128];
 
-	if(h < 0 || h >= MaxSwarm || swarms[h] == nil || path == nil)
+	if(h < 0 || h >= MaxSwarm || swarms[h] == 0 || path == nil)
 		return nil;
-	if(swarm_pipe_stat((int)(vlong)swarms[h], o9_string_data(path),
-			   buf, sizeof buf) < 0)
+	if(swarm_pipe_stat(swarm_helper_fd(), swarms[h] - 1,
+			   o9_string_data(path), buf, sizeof buf) < 0)
 		return nil;
 	return o9_string_new(buf, strlen(buf));
 }
@@ -622,7 +627,7 @@ o9_hx_swarmrange(vlong h, O9String *path, vlong off, vlong len)
 	int got;
 	O9String *r;
 
-	if(h < 0 || h >= MaxSwarm || swarms[h] == nil || path == nil)
+	if(h < 0 || h >= MaxSwarm || swarms[h] == 0 || path == nil)
 		return nil;
 	if(off < 0)
 		off = 0;
@@ -630,8 +635,9 @@ o9_hx_swarmrange(vlong h, O9String *path, vlong off, vlong len)
 		return o9_string_new("", 0);
 	data = nil;
 	got = 0;
-	if(swarm_pipe_range((int)(vlong)swarms[h], o9_string_data(path),
-			    (uvlong)off, (int)len, &data, &got) < 0)
+	if(swarm_pipe_range(swarm_helper_fd(), swarms[h] - 1,
+			    o9_string_data(path), (uvlong)off, (int)len,
+			    &data, &got) < 0)
 		return nil;
 	if(data == nil)
 		return o9_string_new("", 0);
@@ -647,11 +653,12 @@ o9_hx_swarmlist(vlong h, O9String *path)
 	int len;
 	O9String *r;
 
-	if(h < 0 || h >= MaxSwarm || swarms[h] == nil || path == nil)
+	if(h < 0 || h >= MaxSwarm || swarms[h] == 0 || path == nil)
 		return nil;
 	names = nil;
 	len = 0;
-	if(swarm_pipe_list((int)(vlong)swarms[h], o9_string_data(path), &names, &len) < 0)
+	if(swarm_pipe_list(swarm_helper_fd(), swarms[h] - 1,
+			   o9_string_data(path), &names, &len) < 0)
 		return nil;
 	r = o9_string_new(names, len);
 	free(names);
@@ -670,11 +677,11 @@ o9_hx_swarmclose(vlong h)
 {
 	if(h < 0 || h >= MaxSwarm)
 		return -1;
-	if(swarms[h] != nil){
+	if(swarms[h] != 0){
 		if(--swarmref[h] > 0)
 			return 0;
-		swarm_pipe_close((int)(vlong)swarms[h]);
-		swarms[h] = nil;
+		swarm_pipe_close(swarm_helper_fd(), swarms[h] - 1);
+		swarms[h] = 0;
 		swarmkey[h][0] = 0;
 		swarmref[h] = 0;
 	}

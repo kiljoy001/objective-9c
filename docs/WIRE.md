@@ -49,9 +49,11 @@ Object surface: `stdlib/noise.o9` (`NoiseStream`), and `stdlib/hyperdrive.o9`
 with `Remote` (peer address) and `Swarm` (key only).  Both expose
 `read`, `list`, `stat`, `range`, `err` and `close`.
 
-`hxswarm` keeps one helper per drive: opening the same key again bumps a
-refcount and returns the same handle, so the DHT walk and punch are paid
-once per drive rather than once per open.
+`hxswarm` keeps one helper process for the whole program and one drive slot
+in it per key: opening the same key again bumps a refcount and returns the
+same handle, so the DHT walk and punch are paid once per drive rather than
+once per open, and a second drive reuses the same helper instead of starting
+another one.
 
 ```o9
 Swarm s = new Swarm();
@@ -80,14 +82,20 @@ libthread's note machinery across a bare `rfork(RFPROC)`, an expired alarm
 jumps into dead thread state.  Its frames are also larger than a fixed thread
 stack allows (`DHT` alone is 512 nodes, ~24 KB).
 
-So `hxswarm` starts `o9hxdrive` — a standalone program, no libthread — with
-`procrfork` and `exec`, and keeps a pipe:
+So the runtime starts `o9hxdrive` once — a standalone program, no libthread —
+with `procrfork` and `exec`, and keeps a pipe:
 
-- requests: one byte opcode (`r` read, `l` list, `s` stat, `g` range,
-  `q` quit), a 4-byte big-endian path length, then the path; `g` adds an
-  8-byte offset and a 4-byte length;
+- requests start with an opcode: `o` opens a drive (a 4-byte length and the
+  key hex) and is answered with the drive slot, or `0xffffffff` and an error
+  length and text; `c` closes a slot; `r` read, `l` list, `s` stat and `g`
+  range follow the opcode with a slot byte, a 4-byte big-endian path length
+  and the path (`g` adds an 8-byte offset and a 4-byte length); `q` quits;
 - replies: a 4-byte length (or `0xffffffff` for failure) and the data;
-- the first reply is the connect status: 0, or an error length and text.
+- the connect status is the reply to `o`, so a failed DHT walk or punch is
+  reported per drive and leaves the helper usable for other drives;
+- a QLock in the runtime serialises requests on the pipe, so two O9 threads
+  can read different drives (or the same one) without interleaving frames;
+- up to eight drives share a helper; the eleventh open fails with an error.
 
 The helper is located through `$o9hxdrive` first, then `/bin/o9hxdrive`,
 `$home/bin/o9hxdrive` and `$home/bin/$objtype/o9hxdrive`, so a user install

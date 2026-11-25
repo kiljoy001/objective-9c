@@ -13,20 +13,25 @@
  * fine inside the threaded runtime.  hxswarm starts it with the drive key
  * and keeps a pipe to it.
  *
- * The pipe carries: one byte opcode, a 4-byte big-endian length, then the
- * path.  Replies are a 4-byte length and the data, with 0xffffffff for
- * failure.  The first reply is the connect status (0 ok, otherwise error
- * length).
+ * One helper serves every drive a program opens.  Requests start with an
+ * opcode byte; 'o' opens a drive (a 4-byte length and the key hex) and
+ * gets back a drive slot, everything else starts with the opcode and the
+ * slot byte, then a 4-byte big-endian path length and the path.  Replies
+ * are a 4-byte length and the data, with 0xffffffff for failure.  Opening
+ * replies with the slot, or 0xffffffff and an error length and text.
  */
 
 enum {
+	OpOpen = 'o',
 	OpRead = 'r',
 	OpList = 'l',
 	OpStat = 's',
 	OpRange = 'g',
+	OpClose = 'c',
 	OpQuit = 'q',
 	MaxPath = 4096,
 	MaxReply = 1 << 20,
+	MaxDrives = 8,
 };
 
 void
@@ -172,21 +177,105 @@ hex2bin(char *s, u8 *b, int n)
 	return 0;
 }
 
-static void
-serve(int fd, void *conn)
+static void *conns[MaxDrives];
+
+/* Read a 4-byte length and that many bytes; nil on failure. */
+static char*
+getstr(int fd, ulong *lenp)
 {
-	uchar op;
 	ulong len;
-	char *path, err[256];
+	char *p;
+
+	if(get32(fd, &len) < 0 || len > MaxPath)
+		return nil;
+	p = malloc(len + 1);
+	if(p == nil)
+		return nil;
+	if(len > 0 && hxreadn(fd, p, len) < 0){
+		free(p);
+		return nil;
+	}
+	p[len] = 0;
+	if(lenp != nil)
+		*lenp = len;
+	return p;
+}
+
+static int
+openslot(int fd, char *keyhex)
+{
+	uchar key[32];
+	char err[256];
+	void *conn;
+	int i;
+
+	if(hex2bin(keyhex, key, 32) < 0){
+		put32(fd, 0xffffffffUL);
+		put32(fd, 13);
+		hxwriten(fd, "bad drive key", 13);
+		return -1;
+	}
+	conn = swarm_connect(key, err, sizeof err);
+	if(conn == nil){
+		int n = strlen(err);
+		put32(fd, 0xffffffffUL);
+		put32(fd, n);
+		hxwriten(fd, err, n);
+		return -1;
+	}
+	for(i = 0; i < MaxDrives; i++){
+		if(conns[i] == nil){
+			conns[i] = conn;
+			put32(fd, i);
+			return i;
+		}
+	}
+	swarm_close(conn);
+	put32(fd, 0xffffffffUL);
+	put32(fd, 31);
+	hxwriten(fd, "helper is full: too many drives", 31);
+	return -1;
+}
+
+static void
+serve(int fd)
+{
+	uchar op, slot;
+	ulong len;
+	char *path;
 	NameBuf nb;
+	void *conn;
 	uchar *data;
-	int n;
+	int n, i;
 
 	for(;;){
 		if(hxreadn(fd, &op, 1) < 0)
 			break;
 		if(op == OpQuit)
 			break;
+		if(op == OpOpen){
+			path = getstr(fd, nil);
+			if(path == nil)
+				break;
+			openslot(fd, path);
+			free(path);
+			continue;
+		}
+		if(hxreadn(fd, &slot, 1) < 0)
+			break;
+		if(slot >= MaxDrives || conns[slot] == nil){
+			put32(fd, 0xffffffffUL);
+			continue;
+		}
+		conn = conns[slot];
+		if(op == OpClose){
+			for(i = 0; i < MaxDrives; i++)
+				if(conns[i] == conn)
+					conns[i] = nil;
+			swarm_close(conn);
+			put32(fd, 0);
+			continue;
+		}
 		if(get32(fd, &len) < 0 || len > MaxPath)
 			break;
 		path = malloc(len + 1);
@@ -259,7 +348,9 @@ serve(int fd, void *conn)
 		}
 		free(path);
 	}
-	USED(err);
+	for(i = 0; i < MaxDrives; i++)
+		if(conns[i] != nil)
+			swarm_close(conns[i]);
 }
 
 void
@@ -278,23 +369,31 @@ main(int argc, char **argv)
 			close(fd);
 		}
 	}
-	if(argc != 2)
-		exits("usage: o9hxdrive drivekey-hex");
-	if(hex2bin(argv[1], key, 32) < 0)
-		exits("bad drive key");
-
-	conn = swarm_connect(key, err, sizeof err);
-	if(conn == nil){
-		n = strlen(err);
-		if(put32(0, n) == 0)
-			hxwriten(0, err, n);
-		exits("connect");
-	}
-	if(put32(0, 0) < 0){
-		swarm_close(conn);
+	USED(key);
+	USED(conn);
+	USED(err);
+	USED(n);
+	if(argc > 2)
+		exits("usage: o9hxdrive [drivekey-hex]");
+	if(argc == 1 && put32(0, 0) < 0)
 		exits("write");
+	if(argc == 2){
+		/* For hand testing: connect now, then answer on slot 0. */
+		if(hex2bin(argv[1], key, 32) < 0)
+			exits("bad drive key");
+		conn = swarm_connect(key, err, sizeof err);
+		if(conn == nil){
+			n = strlen(err);
+			if(put32(0, n) == 0)
+				hxwriten(0, err, n);
+			exits("connect");
+		}
+		conns[0] = conn;
+		if(put32(0, 0) < 0){
+			swarm_close(conn);
+			exits("write");
+		}
 	}
-	serve(0, conn);
-	swarm_close(conn);
+	serve(0);
 	exits(nil);
 }
