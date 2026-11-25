@@ -479,6 +479,7 @@ tryholepunch(Conn *c, u8 target[32], DHTAddr *relay, HPInfo *hp,
 		snprint(err, errlen, "holepunch: %r");
 		return -1;
 	}
+	fprint(2, "tryholepunch: enter fw %d remotefw %d\n", fw, remotefw);
 	hp_secret(secret, c->no.h);
 	randombytes(local, sizeof local);
 	haveserver = 0;
@@ -815,6 +816,7 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 			c->peerudx = udx;
 			c->no = no;
 			serveraddr = haspeer ? peeraddr : peers[i].relay[j];
+			fprint(2, "cp: haspunch %d hp.n %d\n", c->haspunch, hp.n);
 			if(c->haspunch && hp.n > 0
 			&& tryholepunch(c, target, &peers[i].relay[j], &hp,
 				&serveraddr, addrs, naddr, nodes, 4,
