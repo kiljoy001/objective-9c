@@ -431,7 +431,6 @@ extern O9String* o9_hx_swarmread(vlong h, O9String *path);
 extern O9String* o9_hx_swarmlist(vlong h, O9String *path);
 extern O9String* o9_hx_swarmstat(vlong h, O9String *path);
 extern O9String* o9_hx_swarmrange(vlong h, O9String *path, vlong off, vlong len);
-extern O9String* o9_hx_swarmrange(vlong h, O9String *path, vlong off, vlong len);
 extern O9String* o9_hx_swarmerr(vlong h);
 extern vlong o9_hx_swarmclose(vlong h);
 extern O9String* o9_edkeygen(void);
