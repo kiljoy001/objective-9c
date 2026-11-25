@@ -748,25 +748,31 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 				continue;
 			}
 			fprint(2, "cp: request ok\n");
+			fprint(2, "cp: reply %d bytes\n", r.vlen);
 			if(r.value == nil){
 				dht_freereply(&r);
 				continue;
 			}
+			fprint(2, "cp: dechandshake\n");
 			if(dechandshake(r.value, r.vlen, &mode, &noise, &nlen,
 				&peeraddr, &haspeer) < 0 || mode != 4){
 				dht_freereply(&r);
 				continue;
 			}
+			fprint(2, "cp: mode %d nlen %d\n", mode, nlen);
 			if(noise_ik_read(&no, noise, nlen, rp, &plen) < 0){
 				dht_freereply(&r);
 				continue;
 			}
+			fprint(2, "cp: ik_read ok plen %d\n", plen);
 			memset(&hp, 0, sizeof hp);
 			if(decpayload(rp, plen, &ver, &e, &fw, &udx, &hasudx,
 				addrs, &naddr, &hp) < 0 || ver != 1 || e != 0){
 				dht_freereply(&r);
 				continue;
 			}
+			fprint(2, "cp: payload ver %d err %d fw %d udx %lud naddr %d\n",
+				ver, e, fw, udx, naddr);
 			c->peerudx = udx;
 			c->no = no;
 			serveraddr = haspeer ? peeraddr : peers[i].relay[j];
