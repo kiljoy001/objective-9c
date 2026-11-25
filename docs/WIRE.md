@@ -1,0 +1,130 @@
+# The holepunch wire protocol in the O9 stdlib
+
+This is the real Hypercore/Hyperdrive protocol — Noise, protomux, the
+hypercore sync messages, Hyperbee metadata — reachable from `.o9` code with
+no webfs mount and no 9front service.
+
+## Layers
+
+Vendored from `hyper9`, prefixed where the names would collide with the
+local feed code (`hx_`/`HX`, `hdv_`/`HXDrive`, `hcx_`):
+
+| file | what | lines |
+|---|---|---|
+| `o9_noise.c` | Noise XX handshake | 536 |
+| `o9_secretstream.c` | XChaCha20 secretstream framing | 154 |
+| `o9_nstream.c` | handshake + stream ids + encrypted frames | 139 |
+| `o9_protomux.c` | channel multiplexing | 491 |
+| `o9_hcwire.c` | hypercore sync, manifest, Merkle proofs | 1075 |
+| `o9_hyperbee.c` | metadata tree | 432 |
+| `o9_hdrive.c` | drive: entry + blob feeds, lookup, ranges | 338 |
+| `o9_hclient.c` | TCP peer client (dial, attach, read/readdir) | 273 |
+| `o9_udx9.c` | reliable UDP | 512 |
+| `o9_punch.c` | holepunch framing | 271 |
+| `o9_holepunch.c` | PEER_HANDSHAKE payloads | 308 |
+| `o9_dht.c` | Kademlia | 619 |
+| `o9_hswarm.c` | the connect path from `hyperfs` | ~380 |
+
+Arithmetic and ciphers stay with the vendored monocypher and the
+libsodium-compatible Ed25519 in `tweetnacl_p9.c`; everything above them is
+protocol.
+
+## From `.o9`
+
+Builtins (`o9c/grammar.d/01-symbols.y`, implemented in `o9_wire.c`,
+`o9_crypto.c`, `o9_swarmproc.c`):
+
+- keys and signatures: `edkeygen`, `edpub`, `edsign`, `edverify`,
+  `edexchange`, moncypher's `keygen`/`pubkey`/`sign`/`verify`
+- raw primitives: `hashx(msg,n)`, `hmac(key,msg)`, `chacha(key,nonce,ctr,msg)`,
+  `poly1305(key,msg)`
+- Noise stream: `nzinit`, `nzephemeral`, `nzhandshake`, `nzreadhs`, `nzid`,
+  `nzreadid`, `nzsend`, `nzrecv`, `nzhash`, `nztxid`, `nzrxid`, `nzfree`
+- straight to a peer: `hxdial(addr,drivekey)`, `hxread`, `hxlist`, `hxerr`,
+  `hxclose`
+- through the swarm: `hxswarm(key)`, `hxswarmread`, `hxswarmlist`,
+  `hxswarmerr`, `hxswarmclose`
+
+Object surface: `stdlib/noise.o9` (`NoiseStream`), and `stdlib/hyperdrive.o9`
+with `Remote` (peer address) and `Swarm` (key only).
+
+```o9
+Swarm s = new Swarm();
+if(s.open("3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd")) {
+    print(s.read("/hello.txt"));     // hex bytes
+    print(s.list("/"));              // one name per line
+}
+```
+
+## Why the swarm runs in a helper process
+
+`thread(2)` is explicit about three things that the DHT/holepunch layers
+break if driven in-process:
+
+> Threaded programs should use `threadnotify` in place of `atnotify`.
+
+> It is safe to use `rfork` … with the flags `RFNAMEG`, `RFFDG`, `RFCFDG`,
+> `RFNOTEG`, `RFENVG`, `RFCENVG`. (To create new processes, use `proccreate`
+> and `procrfork`.)
+
+> Thread stacks are allocated in shared memory …
+
+The wire code arms `alarm(2)` around every DHT and punch read and installs
+`atnotify` handlers; inside the runtime's threaded process that inherits
+libthread's note machinery across a bare `rfork(RFPROC)`, an expired alarm
+jumps into dead thread state.  Its frames are also larger than a fixed thread
+stack allows (`DHT` alone is 512 nodes, ~24 KB).
+
+So `hxswarm` starts `o9hxdrive` — a standalone program, no libthread — with
+`procrfork` and `exec`, and keeps a pipe:
+
+- requests: one byte opcode (`r` read, `l` list, `q` quit), a 4-byte
+  big-endian path length, then the path;
+- replies: a 4-byte length (or `0xffffffff` for failure) and the data;
+- the first reply is the connect status: 0, or an error length and text.
+
+The helper is located through `$o9hxdrive`, default `/bin/o9hxdrive`.
+
+## Build and run
+
+```rc
+mk o9c libo9.a
+mk o9hxdrive
+cp o9hxdrive /bin/o9hxdrive        # or set $o9hxdrive
+```
+
+The helper links the wire modules only; it does not link the O9 runtime.
+
+## Verified on dev9p
+
+```o9
+Swarm s = new Swarm();
+s.open("3df20c99…b235adcd");
+s.read("/hello.txt")   # 68656c6c6f2066726f6d20737761726d  = "hello from swarm"
+s.read("/index.html")  # 38 hex chars = 19 bytes
+s.list("/")            # hello.txt, index.html, big.bin
+```
+
+The punch/relay trace for a successful open:
+
+```
+tryholepunch: punched
+swarm: punched from 38.45.65.15:42390 havepre 0
+swarm: connected, pm_init
+swarm: opendrive
+```
+
+Punching is probabilistic — the NAT mapping that fails from one source port
+can work from the next — so the connect retries up to four times with a new
+local id and a fresh `udp!*!0` socket.  `hyperfs` on the same peer returns the
+same drive (`hello from swarm`, `big.bin` 200000, `index.html` 19).
+
+## Limits
+
+- read-only: no writes, seeding, or patch signatures yet
+- one peer per drive, no peer pool
+- `hxdial` needs an address; `hxswarm` discovers by key
+- the helper is a separate binary; `mk o9hxdrive` must run before `hxswarm`
+  can be used
+- the drive sync waits on the peer's manifest; a slow or absent peer shows
+  up as `swarm: giving up: no reachable peer`
