@@ -106,15 +106,22 @@ clpump(void *v)
 }
 
 static void
-server(int ctl, HCFeed *f)
+server(int lfd, HCFeed *f)
 {
-	char dir[64], err[160];
-	int fd;
+	char dir[64], path[128], err[160];
+	int cfd, fd;
 
-	fd = accept(ctl, dir);
-	if(fd < 0)
+	cfd = accept(lfd, dir);
+	if(cfd < 0)
 		exits("accept");
-	close(ctl);
+	close(lfd);
+	snprint(path, sizeof path, "%s/data", dir);
+	fd = open(path, ORDWR);
+	if(fd < 0){
+		fprint(2, "open %s: %r\n", path);
+		exits("open");
+	}
+	close(cfd);
 	if(hx_serve(fd, f, err, sizeof err) < 0)
 		fprint(2, "serve: %s\n", err);
 	close(fd);
@@ -130,8 +137,8 @@ main(void)
 	u8 *blk;
 	uvlong got;
 	uvlong want[3] = {5, 4000, 32768};
-	int i, ctl, pid, n, ol, tries;
-	char dir[64];
+	int i, ctl, lfd, pid, n, ol, tries;
+	char dir[64], ndir[64];
 	char *root = "/tmp/hxserve-test";
 
 	fmtinstall('H', encodefmt);
@@ -162,18 +169,24 @@ main(void)
 	if(cframe == nil || cplain == nil)
 		exits("mem");
 
-	ctl = listen("tcp!127.0.0.1!" Port, dir);
+	ctl = announce("tcp!127.0.0.1!" Port, dir);
 	if(ctl < 0){
+		fprint(2, "announce: %r\n");
+		exits("announce");
+	}
+	lfd = listen(dir, ndir);
+	if(lfd < 0){
 		fprint(2, "listen: %r\n");
 		exits("listen");
 	}
+	close(ctl);
 	switch(pid = rfork(RFPROC|RFNOTEG)){
 	case -1:
 		exits("rfork");
 	case 0:
-		server(ctl, f);
+		server(lfd, f);
 	}
-	close(ctl);
+	close(lfd);
 	sleep(100);
 
 	/* client half */
