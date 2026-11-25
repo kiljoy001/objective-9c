@@ -3,6 +3,8 @@
 #include <libc.h>
 #include "o9_udx9.h"
 
+enum { HeartbeatMs = 5000 };
+
 /*
  * Alarms are per process, not per proc, so the DHT and holepunch reads in
  * the main proc can deliver their alarm note to this reader.  Without a
@@ -37,10 +39,14 @@ reader(void *v)
 	u = v;
 	atnotify(readernote, 1);
 	for(;;){
+		alarm(HeartbeatMs);
 		p.len = u->xrecv != nil ? u->xrecv(u->xctx, p.data, sizeof p.data)
 			: read(u->fd, p.data, sizeof p.data);
-		if(p.len < 0 && interrupted())
+		alarm(0);
+		if(p.len < 0 && interrupted()){
+			udx_probe(u);
 			continue;
+		}
 		lock(&u->lk);
 		next = (u->rawh + 1) % nelem(u->raw);
 		if(next != u->rawt){
@@ -199,6 +205,25 @@ sendack(Udx *u)
 	header(buf, np > 0 ? UdxSack : 0, u->remoteid,
 		u->rwnd > (uint)u->rlen ? u->rwnd - u->rlen : 0, u->seq, u->ack);
 	xwrite(u, buf, n);
+}
+
+/*
+ * Keepalive.  libudx sends a heartbeat probe when a stream has been idle
+ * (udx_keepalive_timeout); a peer that only ever hears from us when we
+ * read a file will otherwise decide the stream is dead.  The reader arms
+ * its own alarm -- alarms reach the proc that set them -- and the expiry
+ * is the idle tick.
+ */
+void
+udx_probe(Udx *u)
+{
+	u8 buf[UdxHeader];
+
+	if(u == nil || u->closed || (u->xsend == nil && u->fd < 0))
+		return;
+	header(buf, UdxHeartbeat, u->remoteid,
+		u->rwnd > (uint)u->rlen ? u->rwnd - u->rlen : 0, u->seq, u->ack);
+	xwrite(u, buf, sizeof buf);
 }
 
 static void
