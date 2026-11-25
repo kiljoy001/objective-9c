@@ -50,7 +50,7 @@ randombytes(u8 *p, u64 n)
 }
 
 static int
-writen(int fd, void *buf, int n)
+hxwriten(int fd, void *buf, int n)
 {
 	int got, m;
 
@@ -65,7 +65,7 @@ writen(int fd, void *buf, int n)
 }
 
 static int
-readn(int fd, void *buf, int n)
+hxreadn(int fd, void *buf, int n)
 {
 	int got, m;
 
@@ -88,7 +88,7 @@ put32(int fd, ulong v)
 	b[1] = v >> 16;
 	b[2] = v >> 8;
 	b[3] = v;
-	return writen(fd, b, 4);
+	return hxwriten(fd, b, 4);
 }
 
 static int
@@ -96,7 +96,7 @@ get32(int fd, ulong *v)
 {
 	uchar b[4];
 
-	if(readn(fd, b, 4) < 0)
+	if(hxreadn(fd, b, 4) < 0)
 		return -1;
 	*v = (ulong)b[0] << 24 | (ulong)b[1] << 16 | (ulong)b[2] << 8 | b[3];
 	return 0;
@@ -162,7 +162,7 @@ serve(int fd, void *conn)
 	int n;
 
 	for(;;){
-		if(readn(fd, &op, 1) < 0)
+		if(hxreadn(fd, &op, 1) < 0)
 			break;
 		if(op == OpQuit)
 			break;
@@ -171,7 +171,7 @@ serve(int fd, void *conn)
 		path = malloc(len + 1);
 		if(path == nil)
 			break;
-		if(readn(fd, path, len) < 0){
+		if(hxreadn(fd, path, len) < 0){
 			free(path);
 			break;
 		}
@@ -185,7 +185,7 @@ serve(int fd, void *conn)
 				if(n > MaxReply)
 					n = MaxReply;
 				put32(fd, n);
-				writen(fd, data, n);
+				hxwriten(fd, data, n);
 				free(data);
 			}
 		} else if(op == OpList){
@@ -197,7 +197,7 @@ serve(int fd, void *conn)
 				put32(fd, 0xffffffffUL);
 			} else {
 				put32(fd, nb.n);
-				writen(fd, nb.p, nb.n);
+				hxwriten(fd, nb.p, nb.n);
 				free(nb.p);
 			}
 		} else {
@@ -225,7 +225,7 @@ main(int argc, char **argv)
 	if(conn == nil){
 		n = strlen(err);
 		if(put32(0, n) == 0)
-			writen(0, err, n);
+			hxwriten(0, err, n);
 		exits("connect");
 	}
 	if(put32(0, 0) < 0){
