@@ -39,13 +39,17 @@ mkheader(u8 *h, DHTAddr *to, DHTAddr *local)
 	h[3*IPaddrlen + 3] = local->port;
 }
 
-static void
+/*
+ * atnotify, not the old notify(): the o9 runtime is a libthread program
+ * and mixing the two note mechanisms corrupts the note stack.
+ */
+static int
 alarmnote(void *v, char *msg)
 {
 	USED(v);
-	if(strcmp(msg, "alarm") == 0)
-		noted(NCONT);
-	noted(NDFLT);
+	if(msg != nil && strcmp(msg, "alarm") == 0)
+		return 1;	/* handled: read returns Eintr */
+	return 0;
 }
 
 static int
@@ -123,7 +127,7 @@ punch_open(char *addr, char *err, int errlen)
 	close(p->ctl);
 	p->ctl = -1;
 	p->haspeer = 0;
-	notify(alarmnote);
+	atnotify(alarmnote, 1);
 	return p;
 }
 
