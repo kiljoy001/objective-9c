@@ -889,9 +889,14 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 	m = readtext(mpath);
 	free(mpath);
 	if(m == nil){
+		if(debugpublish)
+			fprint(2, "publish: cannot read the manifest: %r\n");
 		hc_close(src);
 		return -1;
 	}
+	if(debugpublish)
+		fprint(2, "publish: manifest %d bytes: [%.*s]\n",
+			(int)strlen(m), (int)(strlen(m) < 120 ? strlen(m) : 120), m);
 
 	if(mkseed(seed, bseed) < 0 || hc_create_seed(&blob, feeddir(blobdir), seed) < 0){
 		free(m);
@@ -1049,6 +1054,8 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 	ok = 1;
 
 out:
+	if(!ok && debugpublish)
+		fprint(2, "publish failed: %r\n");
 	if(m != nil)
 		free(m);
 	entfree(ents, nent);
