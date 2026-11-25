@@ -190,6 +190,7 @@ main(void)
 	ns_init(&cns, 1, seed, nil);
 	if(ns_write_handshake(&cns, buf, &ol) < 0 || srvwriten(cfd, buf, ol) < 0)
 		exits("hs1");
+	fprint(2, "client h1 wrote %d\n", ol);
 	if((n = getframe(cfd, buf, sizeof buf)) < 0){
 		fprint(2, "hs2 frame: %r\n");
 		exits("hs2");

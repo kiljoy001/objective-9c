@@ -1421,7 +1421,7 @@ hx_serve(int fd, struct HCFeed *feed, char *err, int errlen)
 		goto fail;
 	}
 	if(ns_read_handshake(&s->ns, buf, n) < 0){
-		if(srvdbg()) fprint(2, "serve: h1 noise: %r\n");
+		if(srvdbg()) fprint(2, "serve: h1 noise: %r (n=%d)\n", n);
 		goto fail;
 	}
 	if(ns_write_handshake(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0){
