@@ -1,6 +1,8 @@
 #include <u.h>
 #include <libc.h>
+#ifndef MONO_PLAN9
 #define MONO_PLAN9
+#endif
 #include "monocypher.h"
 #include "tweetnacl_p9.h"
 #include "o9_noise.h"
