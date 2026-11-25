@@ -1031,8 +1031,7 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 		goto out;
 	}
 	if(debugpublish)
-		fprint(2, "publish: %d entries, manifest %d bytes\n",
-			(int)nent, (int)strlen(m));
+		fprint(2, "publish: %d entries\n", (int)nent);
 	if(debugpublish)
 		fprint(2, "publish: sorting %d entries\n", (int)nent);
 	qsort(ents, nent, sizeof *ents, pubcmp);
