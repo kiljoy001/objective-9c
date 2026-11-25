@@ -317,11 +317,6 @@ class Remote {
  * Swarm is a drive reached by key through the DHT and holepunching --
  * no peer address needed.  Same object surface as Remote.
  */
-
-/*
- * Swarm is a drive reached by key through the DHT and holepunching --
- * no peer address needed.
- */
 class Swarm {
     prop int64 handle;
 

@@ -2052,3 +2052,35 @@ Classes:
 - `DatArchive`: Hyperdrive archive combining metadata and content feeds.
 - `DatProtocol`: Parses and validates `dat://` URLs and key formats.
 
+## Hyperdrive (wire)
+
+`hyperdrive.o9` reaches a real Hyperdrive over the network: DHT lookup,
+holepunching, UDX, Noise, protomux, Hypercore and Hyperbee, all in o9c.
+Nothing is mounted and no external service is involved.  The details are in
+[../docs/WIRE.md](../docs/WIRE.md); raw builtins are `hx*` (peer address) and
+`hxswarm*` (key only), with `nz*` for the Noise handshake.
+
+```o9
+import "hyperdrive.o9";
+
+main {
+    Swarm s = new Swarm();
+    if(s.open("3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd")) {
+        print(s.read("/hello.txt"));                 // whole file, hex
+        print(s.range("/hello.txt", 0, 5));          // "68656c6c6f"
+        print(s.stat("/hello.txt"));                 // "16 0 0"
+        print(s.list("/"));                          // one name per line
+        s.close();
+    }
+}
+```
+
+Classes:
+- `Remote`: A drive at a known peer address, dialled directly over TCP (no DHT or holepunch); `open(addr, keyhex)`, `read`, `list`, `stat`, `range`, `err`, `close`.
+- `Swarm`: A drive reached by key alone through the DHT; same surface, `open(keyhex)`.
+- `LocalDrive`: The local `.tab`-manifest drive with the same surface, plus `size`, `mtime`, `isdir`, `count` and `path`, so callers do not care whether bytes came over the wire or from this machine's feed.
+- `NoiseStream` (`noise.o9`): The Noise handshake and cipher stream as an object (`handshake`, `readHandshake`, `send`, `recv`).
+
+`hxswarm` keeps one helper process for the program and one drive slot per
+open key; opening the same key again bumps a refcount, and a failed open
+leaves the other drives alone.
