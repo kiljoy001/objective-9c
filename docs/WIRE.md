@@ -99,7 +99,12 @@ with `procrfork` and `exec`, and keeps a pipe:
   reported per drive and leaves the helper usable for other drives;
 - a QLock in the runtime serialises requests on the pipe, so two O9 threads
   can read different drives (or the same one) without interleaving frames;
-- up to eight drives share a helper; the eleventh open fails with an error.
+- up to eight drives share a helper; the ninth open fails with an error;
+- the helper answers one request at a time, so a connect (DHT walk plus
+  punch) on one drive delays reads on the others sharing that helper.  A
+  single-threaded program is blocked on the open anyway; a program that
+  needs a drive read while another connects should open the drives in
+  separate processes.
 
 The helper is located through `$o9hxdrive` first, then `/bin/o9hxdrive`,
 `$home/bin/o9hxdrive` and `$home/bin/$objtype/o9hxdrive`, so a user install
