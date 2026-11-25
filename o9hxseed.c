@@ -80,11 +80,14 @@ snote(void *v, char *msg)
 }
 
 static void
-servecon(int fd, HCFeed *f)
+servecon(int fd, HCFeed *meta, HCFeed *blob)
 {
 	char err[160];
 
-	if(hx_serve(fd, f, err, sizeof err) < 0)
+	if(blob != nil){
+		if(hx_serve_drive(fd, meta, blob, err, sizeof err) < 0)
+			fprint(2, "seed: %s\n", err);
+	}else if(hx_serve(fd, meta, err, sizeof err) < 0)
 		fprint(2, "seed: %s\n", err);
 	close(fd);
 	exits(nil);
@@ -93,12 +96,13 @@ servecon(int fd, HCFeed *f)
 void
 main(int argc, char **argv)
 {
-	HCFeed *f;
+	HCFeed *f, *blob;
 	char dir[64], ndir[64], addr[128], err[160];
 	int ctl, lfd, fd, pid;
 
-	if(argc != 4)
-		exits("usage: o9hxseed feeddir addr parentpid");
+	if(argc != 4 && argc != 5)
+		exits("usage: o9hxseed feeddir addr parentpid [blobdir]");
+	blob = nil;
 	if(hc_open(&f, argv[1]) < 0){
 		fprint(2, "o9hxseed: open %s: %r\n", argv[1]);
 		int n = strlen("cannot open the feed");
@@ -106,6 +110,10 @@ main(int argc, char **argv)
 		put32(1, n);
 		srvwriten(1, (u8*)"cannot open the feed", n);
 		exits("feed");
+	}
+	if(argc == 5 && hc_open(&blob, argv[4]) < 0){
+		fprint(2, "o9hxseed: open blob %s: %r\n", argv[4]);
+		blob = nil;
 	}
 	ctl = announce(argv[2], dir);
 	if(ctl < 0){
@@ -147,7 +155,7 @@ main(int argc, char **argv)
 			close(fd);
 			break;
 		case 0:
-			servecon(fd, f);
+			servecon(fd, f, blob);
 		default:
 			close(fd);	/* our copy; the child has its own */
 			break;

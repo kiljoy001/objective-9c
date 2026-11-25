@@ -77,6 +77,7 @@ get32(int fd, ulong *v)
 typedef struct SpawnJ SpawnJ;
 struct SpawnJ {
 	char	feeddir[512];
+	char	blobdir[512];
 	char	addr[128];
 	char	parent[32];
 	int	fd;
@@ -124,7 +125,10 @@ execjob(void *v)
 		close(fd);
 	}
 	h = helperpath();
-	execl(h, "o9hxseed", j->feeddir, j->addr, j->parent, nil);
+	if(j->blobdir[0] != 0)
+		execl(h, "o9hxseed", j->feeddir, j->addr, j->parent, j->blobdir, nil);
+	else
+		execl(h, "o9hxseed", j->feeddir, j->addr, j->parent, nil);
 	n = snprint(msg, sizeof msg, "seed: cannot exec %s: %r", h);
 	put32(1, n);
 	hxwriten(1, msg, n);
@@ -132,7 +136,7 @@ execjob(void *v)
 }
 
 int
-seed_spawn(char *feeddir, char *addr, char *outaddr, int outlen, int *pid)
+seed_spawn(char *feeddir, char *blobdir, char *addr, char *outaddr, int outlen, int *pid)
 {
 	int p[2], fd;
 	ulong st, n, hpid;
@@ -152,6 +156,8 @@ seed_spawn(char *feeddir, char *addr, char *outaddr, int outlen, int *pid)
 		return -1;
 	}
 	snprint(j->feeddir, sizeof j->feeddir, "%s", feeddir);
+	if(blobdir != nil)
+		snprint(j->blobdir, sizeof j->blobdir, "%s", blobdir);
 	snprint(j->addr, sizeof j->addr, "%s", addr);
 	snprint(j->parent, sizeof j->parent, "%d", getpid());
 	j->fd = p[1];

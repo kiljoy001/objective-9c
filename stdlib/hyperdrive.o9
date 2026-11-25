@@ -565,6 +565,16 @@ class Seed {
         return true;
     }
 
+    // Serve a published drive: its metadata feed and its blob feed.
+    method bool serveDrive(string metadir, string blobdir, string bindaddr) {
+        handle = hxseeddrive(metadir, blobdir, bindaddr);
+        if(handle < 0) {
+            return false;
+        }
+        addr = hxseedaddr(handle);
+        return true;
+    }
+
     method string address() {
         return addr;
     }

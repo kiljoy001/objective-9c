@@ -1081,28 +1081,47 @@ hx_free(HXCore *h)
 
 
 /* ======================================================================
- * The serving side: one TCP connection, one drive feed.
+ * The serving side: one connection, one or more feeds.
  *
- * A writer's side of the sync protocol.  It answers an upgrade request
- * with the feed's roots and head signature, and a block request with the
- * block plus its sibling path, which is exactly what the client's
- * verify_full() reconstructs.
+ * A writer's side of the sync protocol.  Each channel is matched to a feed
+ * by its discovery key, so a drive can serve its metadata and blob feeds
+ * over the same connection.  It answers an upgrade request with the feed's
+ * roots and head signature, and a block request with the block plus its
+ * sibling path, which is exactly what the client's verify_full()
+ * reconstructs.
  */
 
-enum { SMaxFrame = 1 << 20 };
+enum { SMaxFrame = 1 << 20, SMaxLinks = 4 };
+
+typedef struct SLink SLink;
+struct SLink {
+	HXCore	core;
+	HCFeed	*feed;
+};
 
 typedef struct HXSrv HXSrv;
 struct HXSrv {
 	int	fd;
 	NStream	ns;
 	PM	pm;
-	HXCore	core;
-	HCFeed	*feed;
+	SLink	link[SMaxLinks];
+	int	nlink;
 	u8	*frame;
 	u8	*plain;
 	int	bad;
 	char	err[160];
 };
+
+static int
+srvdbg(void)
+{
+	char *d;
+
+	d = getenv("o9hxdebug");
+	if(d == nil)
+		d = getenv("O9HXDEBUG");
+	return d != nil && *d != 0 && strcmp(d, "0") != 0;
+}
 
 static int
 srvwriten(int fd, u8 *buf, int n)
@@ -1117,17 +1136,6 @@ srvwriten(int fd, u8 *buf, int n)
 		got += m;
 	}
 	return 0;
-}
-
-static int
-srvdbg(void)
-{
-	char *d;
-
-	d = getenv("o9hxdebug");
-	if(d == nil)
-		d = getenv("O9HXDEBUG");
-	return d != nil && *d != 0 && strcmp(d, "0") != 0;
 }
 
 static void
@@ -1163,11 +1171,11 @@ srvframe2(int fd, u8 *buf, int max)
 	if(readn(fd, hdr, 3) != 3)
 		return -1;
 	n = hdr[0] | hdr[1] << 8 | hdr[2] << 16;
-	if(n <= 0 || n > max)
+	if(n <= 0 || n > max - 3)
 		return -1;
-	if(readn(fd, buf, n) != n)
+	if(readn(fd, buf + 3, n) != n)
 		return -1;
-	return n;
+	return n + 3;
 }
 
 static int
@@ -1176,11 +1184,7 @@ srvframe(HXSrv *s)
 	return srvframe2(s->fd, s->frame, SMaxFrame);
 }
 
-/*
- * A handshake or id frame keeps its 3-byte length prefix: ns_read_*()
- * check it against the buffer they are given, unlike the data frames that
- * ss_pull() takes.
- */
+/* handshake and id frames keep the length prefix for ns_read_* */
 static int
 srvhsframe(int fd, u8 *buf, int max, NStream *ns, int id)
 {
@@ -1199,19 +1203,21 @@ srvhsframe(int fd, u8 *buf, int max, NStream *ns, int id)
 }
 
 static void
-srvsync(HXSrv *s)
+srvsync(PMChan *chan, HCFeed *f)
 {
 	u8 body[64];
 	int o;
 
+	if(chan == nil)
+		return;
 	o = 0;
 	o += putuint(body + o, 1 | 2);	/* canUpgrade | uploading */
-	o += putuint(body + o, s->feed->fork);
-	o += putuint(body + o, s->feed->length);
+	o += putuint(body + o, f->fork);
+	o += putuint(body + o, f->length);
 	o += putuint(body + o, 0);
 	if(srvdbg())
-		fprint(2, "serve: sync len %llud fork %llud\n", s->feed->length, s->feed->fork);
-	pm_send(s->core.chan, 0, body, o);
+		fprint(2, "serve: sync len %llud fork %llud\n", f->length, f->fork);
+	pm_send(chan, 0, body, o);
 }
 
 static HCNode*
@@ -1227,15 +1233,13 @@ srvnode(HCFeed *f, uvlong index)
 
 /* bottom-up sibling path from block index to the root that covers it */
 static int
-srvproof(HXSrv *s, uvlong index, HCNode *nodes, int max)
+srvproof(HCFeed *f, uvlong index, HCNode *nodes, int max)
 {
-	HCFeed *f;
 	HCNode cur, sib, par, *st;
 	u8 *data;
 	uvlong len, idx, bi;
 	int n, i;
 
-	f = s->feed;
 	if(index >= f->length)
 		return -1;
 	if(hc_get(f, index, &data, &len) < 0)
@@ -1298,25 +1302,23 @@ srvnodearray(u8 **pp, u8 *end, HCNode *nodes, int n)
 }
 
 static void
-srvblock(HXSrv *s, uvlong req, uvlong fork, uvlong index)
+srvblock(PMChan *chan, HCFeed *f, uvlong req, uvlong fork, uvlong index)
 {
-	HCFeed *f;
 	HCNode nodes[128];
 	u8 *data, *body, *p, *end;
 	uvlong len;
 	int n, o;
 
-	f = s->feed;
 	body = mallocz(SMaxFrame, 1);
 	if(body == nil)
 		sysfatal("hypercore serve: %r");
 	if(index >= f->length || hc_get(f, index, &data, &len) < 0){
 		o = putuint(body, req);
-		pm_send(s->core.chan, 4, body, o);	/* noData */
+		pm_send(chan, 4, body, o);	/* noData */
 		free(body);
 		return;
 	}
-	n = srvproof(s, index, nodes, nelem(nodes));
+	n = srvproof(f, index, nodes, nelem(nodes));
 	if(srvdbg())
 		fprint(2, "serve: proof block %llud -> %d nodes\n", index, n);
 	if(n < 0)
@@ -1332,20 +1334,19 @@ srvblock(HXSrv *s, uvlong req, uvlong fork, uvlong index)
 		memmove(p, data, len);
 		p += len;
 		srvnodearray(&p, end, nodes, n);
-		pm_send(s->core.chan, 3, body, p - body);
+		pm_send(chan, 3, body, p - body);
 	}
 	free(data);
 	free(body);
 }
 
 static void
-srvupgrade(HXSrv *s, uvlong req, uvlong fork, uvlong start, uvlong length)
+srvupgrade(PMChan *chan, HCFeed *f, uvlong req, uvlong fork,
+	uvlong start, uvlong length)
 {
-	HCFeed *f;
 	u8 *body, *p, *end;
 	int siglen;
 
-	f = s->feed;
 	if(start != 0 || length != f->length || f->nroots == 0)
 		return;
 	body = mallocz(64 + 128*(f->nroots+1) + 64, 1);
@@ -1364,21 +1365,40 @@ srvupgrade(HXSrv *s, uvlong req, uvlong fork, uvlong start, uvlong length)
 	p += putuint(p, siglen);
 	memmove(p, f->signature, siglen);
 	p += siglen;
-	pm_send(s->core.chan, 3, body, p - body);
+	pm_send(chan, 3, body, p - body);
 	free(body);
+}
+
+static SLink*
+srvlink(HXSrv *s, PMChan *c)
+{
+	int i;
+
+	if(c->idlen != 32)
+		return nil;
+	for(i = 0; i < s->nlink; i++)
+		if(memcmp(s->link[i].feed->discovery, c->id, 32) == 0)
+			return &s->link[i];
+	return nil;
 }
 
 static void
 srvmsg(void *v, PMChan *c, int type, u8 *buf, int len)
 {
 	HXSrv *s;
+	SLink *l;
 	Rd r;
 	uvlong flags, req, fork, index, start, length, maxmissing;
 
 	s = v;
-	USED(c);
 	if(srvdbg())
 		fprint(2, "serve: msg type %d len %d\n", type, len);
+	l = c->userdata;
+	if(l == nil) {
+		if(srvdbg())
+			fprint(2, "serve: msg on an unbound channel\n");
+		return;
+	}
 	r.p = buf;
 	r.n = len;
 	switch(type){
@@ -1386,7 +1406,7 @@ srvmsg(void *v, PMChan *c, int type, u8 *buf, int len)
 		if(rdu(&r, &flags) < 0 || rdu(&r, &fork) < 0
 		|| rdu(&r, &length) < 0 || rdu(&r, &flags) < 0)
 			return;
-		srvsync(s);
+		srvsync(c, l->feed);
 		return;
 	case 1:	/* request */
 		if(rdu(&r, &flags) < 0 || rdu(&r, &req) < 0 || rdu(&r, &fork) < 0)
@@ -1395,11 +1415,11 @@ srvmsg(void *v, PMChan *c, int type, u8 *buf, int len)
 			if(rdu(&r, &index) < 0)
 				return;
 			rdu(&r, &maxmissing);
-			srvblock(s, req, fork, index);
+			srvblock(c, l->feed, req, fork, index);
 		} else if(flags & HXUpgrade){
 			if(rdu(&r, &start) < 0 || rdu(&r, &length) < 0)
 				return;
-			srvupgrade(s, req, fork, start, length);
+			srvupgrade(c, l->feed, req, fork, start, length);
 		}
 		return;
 	}
@@ -1409,33 +1429,44 @@ static void
 srvopen(void *v, PMChan *c, u8 *hs, int hslen)
 {
 	HXSrv *s;
+	SLink *l;
 
 	s = v;
 	if(srvdbg())
-		fprint(2, "serve: open hslen %d\n", hslen);
-	if(hx_onopen(&s->core, c, hs, hslen) < 0){
+		fprint(2, "serve: open hslen %d idlen %d\n", hslen, c->idlen);
+	if((l = srvlink(s, c)) == nil){
 		if(srvdbg())
-			fprint(2, "serve: open rejected: %s\n", s->core.err);
+			fprint(2, "serve: open for an unknown feed\n");
+		return;
+	}
+	if(hx_onopen(&l->core, c, hs, hslen) < 0){
+		if(srvdbg())
+			fprint(2, "serve: open rejected: %s\n", l->core.err);
 		s->bad = 1;
 		return;
 	}
-	srvsync(s);
+	c->userdata = l;
+	srvsync(l->core.chan, l->feed);
 }
 
-int
-hx_serve(int fd, struct HCFeed *feed, char *err, int errlen)
+static int
+srvrun(int fd, HCFeed **feeds, int nfeeds, char *err, int errlen)
 {
 	HXSrv *s;
 	u8 seed[32], buf[1024];
-	int n, ol, m, tag;
+	int n, ol, m, tag, i;
 
+	if(nfeeds <= 0 || nfeeds > SMaxLinks){
+		snprint(err, errlen, "serve: bad feed count");
+		return -1;
+	}
 	s = mallocz(sizeof *s, 1);
 	if(s == nil){
 		snprint(err, errlen, "serve: %r");
 		return -1;
 	}
 	s->fd = fd;
-	s->feed = feed;
+	s->nlink = nfeeds;
 	s->frame = mallocz(SMaxFrame + 16, 1);
 	s->plain = mallocz(SMaxFrame + 16, 1);
 	if(s->frame == nil || s->plain == nil){
@@ -1447,34 +1478,38 @@ hx_serve(int fd, struct HCFeed *feed, char *err, int errlen)
 	ns_init(&s->ns, 0, seed, nil);
 
 	if(srvhsframe(fd, buf, sizeof buf, &s->ns, 0) < 0){
-		if(srvdbg()) fprint(2, "serve: h1: %r\n");
+		snprint(err, errlen, "serve: handshake 1: %r");
 		goto fail;
 	}
 	if(ns_write_handshake(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0){
-		if(srvdbg()) fprint(2, "serve: h2 write: %r\n");
+		snprint(err, errlen, "serve: handshake 2: %r");
 		goto fail;
 	}
 	if(srvhsframe(fd, buf, sizeof buf, &s->ns, 0) < 0){
-		if(srvdbg()) fprint(2, "serve: h3: %r\n");
+		snprint(err, errlen, "serve: handshake 3: %r");
 		goto fail;
 	}
 	if(ns_write_id(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0){
-		if(srvdbg()) fprint(2, "serve: id write: %r\n");
+		snprint(err, errlen, "serve: id write: %r");
 		goto fail;
 	}
 	if(srvhsframe(fd, buf, sizeof buf, &s->ns, 1) < 0){
-		if(srvdbg()) fprint(2, "serve: id: %r\n");
+		snprint(err, errlen, "serve: id read: %r");
 		goto fail;
 	}
 
-	hx_setup(&s->core, &s->pm, feed->key, 0, s->ns.hash);
+	for(i = 0; i < nfeeds; i++){
+		s->link[i].feed = feeds[i];
+		hx_setup(&s->link[i].core, &s->pm, feeds[i]->key, 0, s->ns.hash);
+	}
 	pm_init(&s->pm, srvwrite, s, srvopen, srvmsg, nil);
-	hx_open(&s->core);
+	for(i = 0; i < nfeeds; i++)
+		hx_open(&s->link[i].core);
 
 	for(;;){
 		if((n = srvframe(s)) < 0)
 			break;
-		m = ss_pull(&s->ns.rx, s->plain, s->frame, n, &tag);
+		m = ss_pull(&s->ns.rx, s->plain, s->frame + 3, n - 3, &tag);
 		if(m < 0)
 			break;
 		if(m == 0)
@@ -1488,13 +1523,28 @@ hx_serve(int fd, struct HCFeed *feed, char *err, int errlen)
 	return 0;
 
 fail:
-	snprint(err, errlen, "serve: handshake: %r");
 	free(s->frame);
 	free(s->plain);
 	free(s);
 	return -1;
 }
 
+int
+hx_serve(int fd, struct HCFeed *feed, char *err, int errlen)
+{
+	return srvrun(fd, &feed, 1, err, errlen);
+}
+
+int
+hx_serve_drive(int fd, struct HCFeed *meta, struct HCFeed *blob,
+	char *err, int errlen)
+{
+	HCFeed *f[2];
+
+	f[0] = meta;
+	f[1] = blob;
+	return srvrun(fd, f, 2, err, errlen);
+}
 
 /* ======================================================================
  * A raw feed client over TCP, the counterpart of hx_serve.

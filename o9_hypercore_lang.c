@@ -732,3 +732,318 @@ o9_hc_drive_manifest(O9String *feeddirs, O9String *manifest)
 		return nil;
 	return o9_string_take(m);
 }
+
+/* ---- Publishing a .tab drive as a v9 Hyperdrive ----------------------
+ *
+ * The meta feed is a Hyperbee: block 0 is the drive header (protobuf
+ * field 2 -> field 1 = the content feed key), every other block is one
+ * key/value node ("files\0/path" -> JSON), and the last block carries the
+ * YoloIndex that lists every entry block by sequence.  The blob feed is
+ * the file bytes in 64 KiB blocks, which is what blockOffset/blockLength
+ * count.
+ */
+
+void randombytes(uchar*, uvlong);
+
+typedef struct PubEntry PubEntry;
+struct PubEntry {
+	char	*key;
+	int	klen;
+	char	*val;
+	int	vlen;
+};
+
+static int
+pbvar(uchar *p, uvlong v)
+{
+	int o;
+
+	o = 0;
+	do {
+		uchar c;
+
+		c = v & 0x7f;
+		v >>= 7;
+		if(v != 0)
+			c |= 0x80;
+		p[o++] = c;
+	} while(v != 0);
+	return o;
+}
+
+static int
+pbfield(uchar *p, int field, uchar *data, int len)
+{
+	int o;
+
+	o = 0;
+	p[o++] = (field << 3) | 2;
+	o += pbvar(p + o, len);
+	memmove(p + o, data, len);
+	return o + len;
+}
+
+static int
+pubcmp(const void *va, const void *vb)
+{
+	PubEntry *a, *b;
+	int n, r;
+
+	a = (PubEntry*)va;
+	b = (PubEntry*)vb;
+	n = a->klen < b->klen ? a->klen : b->klen;
+	r = memcmp(a->key, b->key, n);
+	if(r != 0)
+		return r;
+	return a->klen - b->klen;
+}
+
+static int
+readblocks(HCFeed *f, uvlong start, uvlong count, uchar **out, uvlong *len)
+{
+	uchar *buf, *d, *nb;
+	uvlong i, total;
+	int n;
+
+	buf = nil;
+	total = 0;
+	for(i = 0; i < count; i++){
+		uvlong bl;
+
+		if(hc_get(f, start + i, &d, &bl) < 0){
+			free(buf);
+			return -1;
+		}
+		n = bl;
+		nb = realloc(buf, total + n);
+		if(nb == nil){
+			free(d);
+			free(buf);
+			return -1;
+		}
+		buf = nb;
+		memmove(buf + total, d, n);
+		total += n;
+		free(d);
+	}
+	*out = buf;
+	*len = total;
+	return 0;
+}
+
+static int
+mkseed(uchar seed[32], O9String *hex)
+{
+	char *h;
+
+	if(hex == nil || o9_string_len(hex) == 0){
+		randombytes(seed, 32);
+		return 0;
+	}
+	h = o9_string_data(hex);
+	if(o9_string_len(hex) != 64 || hexparse(h, seed, 32) < 0)
+		return -1;
+	return 0;
+}
+
+static void
+entfree(PubEntry *ents, int n)
+{
+	int i;
+
+	for(i = 0; i < n; i++){
+		free(ents[i].key);
+		free(ents[i].val);
+	}
+	free(ents);
+}
+
+vlong
+o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
+	O9String *blobdir, O9String *mseed, O9String *bseed)
+{
+	HCFeed *src, *meta, *blob;
+	PubEntry *ents;
+	char *mpath, *m, *p, *e, *v, line[2048];
+	char field[64], pbuf[1024];
+	uchar seed[32], sp[64];
+	uchar *hdr, *data, *body, *lev, *pk, *ix;
+	uvlong idx, start, count, i, boff, blen, nent;
+	int n, hlen, b, o, ll, pl, il, last, ok;
+
+	if(srcdir == nil || srcman == nil || metadir == nil || blobdir == nil)
+		return -1;
+	if(hc_open(&src, feeddir(srcdir)) < 0)
+		return -1;
+	if((mpath = manifestpath(srcdir, srcman)) == nil){
+		hc_close(src);
+		return -1;
+	}
+	m = readtext(mpath);
+	free(mpath);
+	if(m == nil){
+		hc_close(src);
+		return -1;
+	}
+
+	if(mkseed(seed, bseed) < 0 || hc_create_seed(&blob, feeddir(blobdir), seed) < 0){
+		free(m);
+		hc_close(src);
+		return -1;
+	}
+	if(mkseed(seed, mseed) < 0 || hc_create_seed(&meta, feeddir(metadir), seed) < 0){
+		hc_close(blob);
+		free(m);
+		hc_close(src);
+		return -1;
+	}
+	ents = nil;
+	nent = 0;
+	ok = 0;
+
+	/* block 0: header, field 2 { field 1 = content key } */
+	sp[0] = 0x0a;
+	sp[1] = 32;
+	memmove(sp + 2, blob->key, 32);
+	hdr = mallocz(64, 1);
+	if(hdr == nil)
+		sysfatal("publish: %r");
+	hlen = pbfield(hdr, 2, sp, 34);
+	ok = hc_append(meta, hdr, hlen, &idx) == 0;
+	free(hdr);
+	if(!ok){
+		werrstr("publish: header append: %r");
+		goto out;
+	}
+
+	for(p = m; p != nil && *p != 0; p = e){
+		char *path, *nl;
+		int plen;
+
+		e = strchr(p, '\n');
+		if(e == nil)
+			e = p + strlen(p);
+		if(strncmp(p, "path=", 5) != 0){
+			if(*e == 0)
+				break;
+			e++;
+			continue;
+		}
+		/* work on the entry alone so a field lookup cannot wander */
+		path = p + 5;
+		nl = memchr(path, '\n', e - path);
+		plen = nl != nil ? nl - path : e - path;
+		if(plen <= 0 || plen >= (int)sizeof pbuf){
+			werrstr("publish: bad path");
+			goto out;
+		}
+		memmove(pbuf, path, plen);
+		pbuf[plen] = 0;
+		if(e - p >= (int)sizeof line){
+			werrstr("publish: entry too long");
+			goto out;
+		}
+		memmove(line, p, e - p);
+		line[e - p] = 0;
+
+		v = entryfield(line, "startBlock", field, sizeof field);
+		if(v == nil || (start = strtoull(v, nil, 10)) < 0){
+			werrstr("publish: no startBlock for %s", pbuf);
+			goto out;
+		}
+		v = entryfield(line, "blockCount", field, sizeof field);
+		if(v == nil || (count = strtoull(v, nil, 10)) < 0){
+			werrstr("publish: no blockCount for %s", pbuf);
+			goto out;
+		}
+		if(readblocks(src, start, count, &data, &blen) < 0){
+			werrstr("publish: read %s: %r", pbuf);
+			goto out;
+		}
+		boff = blob->length;
+		for(i = 0; i < blen; i += 65536){
+			uvlong chunk = blen - i;
+
+			if(chunk > 65536)
+				chunk = 65536;
+			if(hc_append(blob, data + i, chunk, &idx) < 0){
+				free(data);
+				werrstr("publish: blob append: %r");
+				goto out;
+			}
+		}
+		free(data);
+
+		ents = realloc(ents, (nent + 1) * sizeof *ents);
+		if(ents == nil)
+			sysfatal("publish: %r");
+		ents[nent].key = smprint("files%c%s", 0, pbuf);
+		if(ents[nent].key == nil)
+			sysfatal("publish: %r");
+		ents[nent].klen = strlen(ents[nent].key) + 1;
+		v = smprint("{\"blockOffset\":%llud,\"blockLength\":%llud,\"byteLength\":%llud}",
+			boff, (blen + 65535) / 65536, blen);
+		if(v == nil)
+			sysfatal("publish: %r");
+		ents[nent].val = v;
+		ents[nent].vlen = strlen(v);
+		nent++;
+		if(*e == 0)
+			break;
+		e++;
+	}
+	free(m);
+	m = nil;
+
+	if(nent == 0){
+		werrstr("publish: drive has no files");
+		goto out;
+	}
+	qsort(ents, nent, sizeof *ents, pubcmp);
+
+	for(b = 0; b < (int)nent; b++){
+		last = b == (int)nent - 1;
+		body = mallocz(ents[b].klen + ents[b].vlen + 64 + nent*10, 1);
+		if(body == nil)
+			sysfatal("publish: %r");
+		o = 0;
+		if(last){
+			pk = mallocz(nent*10 + 8, 1);
+			if(pk == nil)
+				sysfatal("publish: %r");
+			pl = 0;
+			for(n = 0; n < (int)nent; n++)
+				pl += pbvar(pk + pl, 1 + n);
+			lev = mallocz(pl + 16, 1);
+			if(lev == nil)
+				sysfatal("publish: %r");
+			ll = pbfield(lev, 1, pk, pl);
+			free(pk);
+			ix = mallocz(ll + 16, 1);
+			if(ix == nil)
+				sysfatal("publish: %r");
+			il = pbfield(ix, 1, lev, ll);
+			free(lev);
+			o += pbfield(body + o, 1, ix, il);
+			free(ix);
+		}
+		o += pbfield(body + o, 2, (uchar*)ents[b].key, ents[b].klen);
+		o += pbfield(body + o, 3, (uchar*)ents[b].val, ents[b].vlen);
+		if(hc_append(meta, body, o, &idx) < 0){
+			free(body);
+			werrstr("publish: meta append: %r");
+			goto out;
+		}
+		free(body);
+	}
+	ok = 1;
+
+out:
+	if(m != nil)
+		free(m);
+	entfree(ents, nent);
+	hc_close(meta);
+	hc_close(blob);
+	hc_close(src);
+	return ok ? 0 : -1;
+}

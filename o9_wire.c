@@ -800,8 +800,38 @@ o9_hx_seedserve(O9String *dir, O9String *addr)
 		return -1;
 	}
 	pid = -1;
-	fd = seed_spawn(o9_string_data(dir), o9_string_data(addr),
+	fd = seed_spawn(o9_string_data(dir), nil, o9_string_data(addr),
 		out, sizeof out, &pid);
+	if(fd < 0){
+		snprint(seederr, sizeof seederr, "%r");
+		return -1;
+	}
+	seeds[i] = fd + 1;
+	seedpids[i] = pid;
+	snprint(seedaddrs[i], sizeof seedaddrs[i], "%s", out);
+	return i;
+}
+
+vlong
+o9_hx_seeddrive(O9String *metadir, O9String *blobdir, O9String *addr)
+{
+	char out[128];
+	int fd, pid, i;
+
+	if(metadir == nil || blobdir == nil || addr == nil){
+		snprint(seederr, sizeof seederr, "seed: missing directories or address");
+		return -1;
+	}
+	for(i = 0; i < MaxSeed; i++)
+		if(seeds[i] == 0)
+			break;
+	if(i == MaxSeed){
+		snprint(seederr, sizeof seederr, "seed: too many servers");
+		return -1;
+	}
+	pid = -1;
+	fd = seed_spawn(o9_string_data(metadir), o9_string_data(blobdir),
+		o9_string_data(addr), out, sizeof out, &pid);
 	if(fd < 0){
 		snprint(seederr, sizeof seederr, "%r");
 		return -1;
