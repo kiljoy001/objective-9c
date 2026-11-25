@@ -523,7 +523,7 @@ tryholepunch(Conn *c, u8 target[32], DHTAddr *relay, HPInfo *hp,
 		if(n < 0) goto fail;
 		n = hp_encrypt(cipher, sizeof cipher, plain, n, secret);
 		if(n < 0) goto fail;
-		n = hp_message_encode(msg, sizeof msg, 0, hp->id, cipher, n, nil);
+		n = hp_message_encode(msg, 2048, 0, hp->id, cipher, n, nil);
 		if(n < 0) goto fail;
 		if(dht_request_punch(&c->punch, relay, 1, 0, target, msg, n, &r,
 			a, sizeof a) < 0){
