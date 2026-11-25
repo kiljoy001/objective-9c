@@ -425,6 +425,7 @@ punchsample(Punch *pn, DHTNode *nodes, int nnodes, DHTAddr *addr, int *fw)
 	int i, j, n, best, hits, maxhits;
 
 	n = 0;
+	fprint(2, "punchsample: %d nodes\n", nnodes);
 	for(i = 0; i < nnodes && n < nelem(s); i++){
 		if(dht_request_punch(pn, &nodes[i].addr, DHTPing, 1, nil, nil, 0,
 			&r, err, sizeof err) < 0)
@@ -432,6 +433,7 @@ punchsample(Punch *pn, DHTNode *nodes, int nnodes, DHTAddr *addr, int *fw)
 		s[n++] = r.to;
 		dht_freereply(&r);
 	}
+	fprint(2, "punchsample: %d answered\n", n);
 	if(n == 0)
 		return -1;
 	best = 0;
@@ -447,6 +449,9 @@ punchsample(Punch *pn, DHTNode *nodes, int nnodes, DHTAddr *addr, int *fw)
 		}
 	}
 	*addr = s[best];
+	fprint(2, "punchsample: best %d.%d.%d.%d:%d hits %d/%d\n",
+		addr->ip[0], addr->ip[1], addr->ip[2], addr->ip[3],
+		addr->port, maxhits, n);
 	if(maxhits == n)
 		*fw = 2;
 	else if(maxhits == 1)
@@ -583,6 +588,7 @@ tryholepunch(Conn *c, u8 target[32], DHTAddr *relay, HPInfo *hp,
 		if(k == ncand)
 			cand[ncand++] = la;
 	}
+	fprint(2, "tryholepunch: ncand %d\n", ncand);
 	if(ncand == 0){
 		snprint(err, errlen, "holepunch: no candidates");
 		goto fail;
@@ -622,6 +628,7 @@ tryholepunch(Conn *c, u8 target[32], DHTAddr *relay, HPInfo *hp,
 		snprint(err, errlen, "random probe timeout");
 		goto fail;
 	}
+	fprint(2, "tryholepunch: probing\n");
 	for(round = 0; round < 50; round++){
 		for(i = 0; i < ncand; i++){
 			u8 probe = 0;
@@ -647,9 +654,11 @@ tryholepunch(Conn *c, u8 target[32], DHTAddr *relay, HPInfo *hp,
 		}
 	}
 	snprint(err, errlen, "holepunch: no reply");
+	fprint(2, "tryholepunch: no reply after 50 rounds\n");
 	goto fail;
 
 punched:
+	fprint(2, "tryholepunch: punched\n");
 	punch_attach_udx(&c->punch, &c->u, c->localid, c->peerudx);
 	if(havepre)
 		udx_inject(&c->u, pre, havepre);
