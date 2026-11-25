@@ -333,6 +333,16 @@ class Swarm {
         return hxswarmlist(handle, path);
     }
 
+    // "size isdir mtime" for one path.
+    method string stat(string path) {
+        return hxswarmstat(handle, path);
+    }
+
+    // Bytes [off, off+len) as hex.
+    method string range(string path, int64 off, int64 len) {
+        return hxswarmrange(handle, path, off, len);
+    }
+
     method string err() {
         return hxswarmerr(handle);
     }

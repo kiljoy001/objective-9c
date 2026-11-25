@@ -1,6 +1,7 @@
 #include <u.h>
 #include <libc.h>
 #include "tweetnacl_p9.h"
+#include "o9_hdrive.h"
 #include "o9_hswarm.h"
 
 /*
@@ -21,6 +22,8 @@
 enum {
 	OpRead = 'r',
 	OpList = 'l',
+	OpStat = 's',
+	OpRange = 'g',
 	OpQuit = 'q',
 	MaxPath = 4096,
 	MaxReply = 1 << 20,
@@ -89,6 +92,20 @@ put32(int fd, ulong v)
 	b[2] = v >> 8;
 	b[3] = v;
 	return hxwriten(fd, b, 4);
+}
+
+static int
+get64(int fd, uvlong *v)
+{
+	uchar b[8];
+	int i;
+
+	if(hxreadn(fd, b, 8) < 0)
+		return -1;
+	*v = 0;
+	for(i = 0; i < 8; i++)
+		*v = (*v << 8) | b[i];
+	return 0;
 }
 
 static int
@@ -203,6 +220,39 @@ serve(int fd, void *conn)
 				put32(fd, nb.n);
 				hxwriten(fd, nb.p, nb.n);
 				free(nb.p);
+			}
+		} else if(op == OpStat){
+			HXStat st;
+			char sbuf[128];
+			int sl;
+
+			if(swarm_stat(conn, path, &st) < 0){
+				put32(fd, 0xffffffffUL);
+			} else {
+				sl = snprint(sbuf, sizeof sbuf, "%llud %d %llud",
+					st.size, st.isdir, st.mtime);
+				put32(fd, sl);
+				hxwriten(fd, sbuf, sl);
+			}
+		} else if(op == OpRange){
+			uvlong off;
+			ulong want;
+			uchar *buf;
+			int got;
+
+			if(get64(fd, &off) < 0 || get32(fd, &want) < 0){
+				put32(fd, 0xffffffffUL);
+			} else if(want > MaxReply){
+				put32(fd, 0xffffffffUL);
+			} else if((buf = malloc(want + 1)) == nil){
+				put32(fd, 0xffffffffUL);
+			} else if(swarm_range(conn, path, off, want, buf, &got) < 0){
+				free(buf);
+				put32(fd, 0xffffffffUL);
+			} else {
+				put32(fd, got);
+				hxwriten(fd, buf, got);
+				free(buf);
 			}
 		} else {
 			put32(fd, 0xffffffffUL);

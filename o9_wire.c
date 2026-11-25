@@ -588,6 +588,44 @@ o9_hx_swarmread(vlong h, O9String *path)
 }
 
 O9String*
+o9_hx_swarmstat(vlong h, O9String *path)
+{
+	char buf[128];
+
+	if(h < 0 || h >= MaxSwarm || swarms[h] == nil || path == nil)
+		return nil;
+	if(swarm_pipe_stat((int)(vlong)swarms[h], o9_string_data(path),
+			   buf, sizeof buf) < 0)
+		return nil;
+	return o9_string_new(buf, strlen(buf));
+}
+
+O9String*
+o9_hx_swarmrange(vlong h, O9String *path, vlong off, vlong len)
+{
+	uchar *data;
+	int got;
+	O9String *r;
+
+	if(h < 0 || h >= MaxSwarm || swarms[h] == nil || path == nil)
+		return nil;
+	if(off < 0)
+		off = 0;
+	if(len <= 0)
+		return o9_string_new("", 0);
+	data = nil;
+	got = 0;
+	if(swarm_pipe_range((int)(vlong)swarms[h], o9_string_data(path),
+			    (uvlong)off, (int)len, &data, &got) < 0)
+		return nil;
+	if(data == nil)
+		return o9_string_new("", 0);
+	r = hexstring(data, got);
+	free(data);
+	return r;
+}
+
+O9String*
 o9_hx_swarmlist(vlong h, O9String *path)
 {
 	char *names;

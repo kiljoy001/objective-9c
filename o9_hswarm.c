@@ -1590,6 +1590,28 @@ swarm_read(void *v, char *path, u8 **data, int *len)
 }
 
 int
+swarm_stat(void *v, char *path, struct HXStat *st)
+{
+	Conn *c;
+
+	c = v;
+	if(c == nil || path == nil || st == nil)
+		return -1;
+	return hdv_stat(&c->drive, path, st);
+}
+
+int
+swarm_range(void *v, char *path, uvlong off, int len, uchar *out, int *got)
+{
+	Conn *c;
+
+	c = v;
+	if(c == nil || path == nil || out == nil)
+		return -1;
+	return hdv_readrange(&c->drive, path, off, len, out, got);
+}
+
+int
 swarm_list(void *v, char *path, void (*cb)(void*,char*,int), void *ctx)
 {
 	Conn *c;

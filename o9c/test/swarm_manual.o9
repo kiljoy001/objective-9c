@@ -14,6 +14,10 @@ main {
         print("index len: ", len(idx), "\n");
         string n1 = hxswarmlist(h, "/");
         print("list / len: ", len(n1), "\n", n1);
+        string st = hxswarmstat(h, "/hello.txt");
+        print("stat: ", st, "\n");
+        string rng = hxswarmrange(h, "/hello.txt", 0, 5);
+        print("range: ", rng, "\n");
         string n2 = hxswarmlist(h, "");
         print("list \"\" len: ", len(n2), "\n", n2);
         hxswarmclose(h);

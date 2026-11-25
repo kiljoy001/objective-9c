@@ -230,6 +230,55 @@ swarm_pipe_list(int fd, char *path, char **out, int *outlen)
 	return 0;
 }
 
+int
+swarm_pipe_stat(int fd, char *path, char *out, int outlen)
+{
+	ulong n, plen;
+	char buf[256];
+
+	plen = strlen(path);
+	if(hxwriten(fd, "s", 1) < 0 || put32(fd, plen) < 0 ||
+	   hxwriten(fd, path, plen) < 0)
+		return -1;
+	if(get32(fd, &n) < 0 || n == 0xffffffffUL)
+		return -1;
+	if(n >= sizeof buf)
+		n = sizeof buf - 1;
+	if(n > 0 && hxreadn(fd, buf, n) < 0)
+		return -1;
+	buf[n] = 0;
+	snprint(out, outlen, "%s", buf);
+	return 0;
+}
+
+int
+swarm_pipe_range(int fd, char *path, uvlong off, int len, uchar **data, int *got)
+{
+	ulong n, plen;
+	uchar *buf, ob[8];
+	int i;
+
+	plen = strlen(path);
+	for(i = 0; i < 8; i++)
+		ob[i] = off >> (8*(7-i));
+	if(hxwriten(fd, "g", 1) < 0 || put32(fd, plen) < 0 ||
+	   hxwriten(fd, path, plen) < 0 || hxwriten(fd, ob, 8) < 0 ||
+	   put32(fd, (ulong)len) < 0)
+		return -1;
+	if(get32(fd, &n) < 0 || n == 0xffffffffUL)
+		return -1;
+	buf = malloc(n + 1);
+	if(buf == nil)
+		return -1;
+	if(n > 0 && hxreadn(fd, buf, n) < 0){
+		free(buf);
+		return -1;
+	}
+	*data = buf;
+	*got = n;
+	return 0;
+}
+
 void
 swarm_pipe_close(int fd)
 {
