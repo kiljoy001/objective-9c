@@ -733,16 +733,21 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 				continue;
 			fprint(2, "cp: ik_write ok %d\n", mlen);
 			hlen = encpayloadhandshake(hv, sizeof hv, msg, mlen);
+			fprint(2, "cp: payloadhs %d\n", hlen);
 			snprint(uaddr, sizeof uaddr, "udp!%d.%d.%d.%d!%d",
 				peers[i].relay[j].ip[0], peers[i].relay[j].ip[1],
 				peers[i].relay[j].ip[2], peers[i].relay[j].ip[3],
 				peers[i].relay[j].port);
+			fprint(2, "cp: request_punch %s\n", uaddr);
 			if(c->haspunch
 			? dht_request_punch(&c->punch, &peers[i].relay[j], 0, 0,
 				target, hv, hlen, &r, err, errlen) < 0
 			: dht_request(uaddr, 0, 0, target, hv, hlen, &r, err,
-				errlen) < 0)
+				errlen) < 0){
+				fprint(2, "cp: request failed\n");
 				continue;
+			}
+			fprint(2, "cp: request ok\n");
 			if(r.value == nil){
 				dht_freereply(&r);
 				continue;
