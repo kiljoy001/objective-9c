@@ -211,9 +211,11 @@ main(void)
 	gcore = &core;
 	pm_init(&cpm, clwrite, nil, clopen, clmsg, nil);
 	hx_open(&core);
+	core.pump = clpump;
+	core.pumpctx = nil;
 	hx_verify_compat(&core);	/* check the served upgrade and proofs */
 
-	for(tries = 0; core.remoteLength == 0 && tries < 500; tries++){
+	for(tries = 0; core.remoteLength == 0 && !core.failed && tries < 500; tries++){
 		if(clpump(nil) < 0)
 			break;
 		sleep(10);
@@ -222,13 +224,14 @@ main(void)
 
 	for(i = 0; i < nelem(want); i++){
 		hx_request(&core, i);
-		for(tries = 0; !core.replied && tries < 500; tries++){
+		for(tries = 0; !core.replied && !core.failed && tries < 500; tries++){
 			if(clpump(nil) < 0)
 				break;
 			sleep(10);
 		}
 		if(!core.replied){
-			print("block %d: no reply (%s)\n", i, core.err);
+			print("block %d: no reply (%s)\n", i,
+				core.err[0] ? core.err : "no error");
 			continue;
 		}
 		if((uvlong)core.blockLen != want[i])
