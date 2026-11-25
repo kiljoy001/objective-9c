@@ -384,9 +384,14 @@ serve(int rfd, int wfd)
 					fprint(2, "o9hxdrive: read failed: %s [%s]\n",
 						swarm_err(conn), st);
 				}
+			} else if(n > MaxReply){
+				/* Refuse to truncate silently; range reads exist. */
+				free(data);
+				put32(wfd, 0xffffffffUL);
+				if(debugon)
+					fprint(2, "o9hxdrive: %s is %d bytes, over the %d reply cap\n",
+						path, n, MaxReply);
 			} else {
-				if(n > MaxReply)
-					n = MaxReply;
 				put32(wfd, n);
 				hxwriten(wfd, data, n);
 				free(data);

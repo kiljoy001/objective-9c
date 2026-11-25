@@ -94,7 +94,9 @@ with `procrfork` and `exec`, and keeps a pipe:
   length and text; `c` closes a slot; `r` read, `l` list, `s` stat and `g`
   range follow the opcode with a slot byte, a 4-byte big-endian path length
   and the path (`g` adds an 8-byte offset and a 4-byte length); `q` quits;
-- replies: a 4-byte length (or `0xffffffff` for failure) and the data;
+- replies: a 4-byte length (or `0xffffffff` for failure) and the data; a
+  whole-file read larger than 1 MiB fails rather than truncating, and
+  `range` is the way to read it in pieces;
 - the connect status is the reply to `o`, so a failed DHT walk or punch is
   reported per drive and leaves the helper usable for other drives;
 - a QLock in the runtime serialises requests on the pipe, so two O9 threads

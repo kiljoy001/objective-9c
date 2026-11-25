@@ -22,6 +22,8 @@ main {
         print("hello: ", body, "\n");
         string idx = hxswarmread(h, "/index.html");
         print("index len: ", len(idx), "\n");
+        string big = hxswarmread(h, "/big.bin");
+        print("big len: ", len(big), "\n");
         string n1 = hxswarmlist(h, "/");
         print("list / len: ", len(n1), "\n", n1);
         string st = hxswarmstat(h, "/hello.txt");
