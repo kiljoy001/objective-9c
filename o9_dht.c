@@ -355,11 +355,28 @@ dht_idfromaddr(u8 out[32], DHTAddr *a)
 	crypto_blake2b(out, 32, b, 6);
 }
 
+/*
+ * query2() uses alarm(4000) as a read timeout.  Without a note handler an
+ * expired alarm kills the process ("alarm"), so a single slow or absent
+ * DHT node took the whole client down -- a topic with no announcers died
+ * instead of reporting zero peers.  Catch the note: read() then returns
+ * Eintr and the caller treats it as a timeout.
+ */
+static int
+alarmnote(void *v, char *msg)
+{
+	USED(v);
+	if(msg != nil && strcmp(msg, "alarm") == 0)
+		return 1;
+	return 0;
+}
+
 void
 dht_init(DHT *d)
 {
 	memset(d, 0, sizeof *d);
 	randombytes(d->id, 32);
+	atnotify(alarmnote, 1);
 }
 
 static int
