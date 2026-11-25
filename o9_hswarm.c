@@ -334,6 +334,9 @@ hcpump(void *v)
 	m = ss_pull(&c->rx, c->plain, c->frame, n, &tag);
 	if(m < 0)
 		return -1;
+	/* An empty secretstream message is the peer's keepalive. */
+	if(m == 0)
+		return 0;
 	return pm_recv(&c->pm, c->plain, m);
 }
 
