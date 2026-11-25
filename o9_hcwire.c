@@ -1489,3 +1489,251 @@ fail:
 	free(s);
 	return -1;
 }
+
+
+/* ======================================================================
+ * A raw feed client over TCP, the counterpart of hx_serve.
+ */
+
+typedef struct HXFed HXFed;
+struct HXFed {
+	int	fd;
+	NStream	ns;
+	PM	pm;
+	HXCore	core;
+	u8	*frame;
+	u8	*plain;
+	uvlong	length;
+	char	err[160];
+};
+
+static int
+fedwrite(HXFed *c, u8 *buf, int len)
+{
+	u8 hdr[3], *out;
+	int n;
+
+	out = mallocz(len + 64, 1);
+	if(out == nil)
+		sysfatal("feed: %r");
+	n = ss_push(&c->ns.tx, out, buf, len, SSMessage);
+	if(n > 0){
+		hdr[0] = n, hdr[1] = n >> 8, hdr[2] = n >> 16;
+		if(srvwriten(c->fd, hdr, 3) < 0 || srvwriten(c->fd, out, n) < 0)
+			n = -1;
+	}
+	free(out);
+	return n < 0 ? -1 : 0;
+}
+
+static void
+fedpmwrite(void *v, u8 *buf, int len)
+{
+	fedwrite(v, buf, len);
+}
+
+static int
+fedframe(HXFed *c, u8 *buf, int max)
+{
+	int n;
+
+	if(readn(c->fd, buf, 3) != 3)
+		return -1;
+	n = buf[0] | buf[1] << 8 | buf[2] << 16;
+	if(n <= 0 || n > max - 3)
+		return -1;
+	if(readn(c->fd, buf + 3, n) != n)
+		return -1;
+	return n + 3;
+}
+
+static int
+fedpump(void *v)
+{
+	HXFed *c;
+	int n, m, tag;
+
+	c = v;
+	if((n = fedframe(c, c->frame, SMaxFrame + 3)) < 0)
+		return -1;
+	m = ss_pull(&c->ns.rx, c->plain, c->frame + 3, n - 3, &tag);
+	if(m < 0)
+		return -1;
+	if(m == 0)
+		return 0;
+	return pm_recv(&c->pm, c->plain, m);
+}
+
+static void
+fedopen(void *v, PMChan *ch, u8 *hs, int hl)
+{
+	HXFed *c;
+
+	c = v;
+	if(hx_onopen(&c->core, ch, hs, hl) < 0)
+		snprint(c->err, sizeof c->err, "%s", c->core.err);
+}
+
+static void
+fedmsg(void *v, PMChan *ch, int type, u8 *buf, int len)
+{
+	HXFed *c;
+
+	c = v;
+	if(hx_onmsg(&c->core, ch, type, buf, len) < 0)
+		snprint(c->err, sizeof c->err, "sync message rejected");
+}
+
+static int
+fedhs(int fd, u8 *buf, int max, NStream *ns, int id)
+{
+	int n;
+
+	if(readn(fd, buf, 3) != 3)
+		return -1;
+	n = buf[0] | buf[1] << 8 | buf[2] << 16;
+	if(n <= 0 || n > max - 3)
+		return -1;
+	if(readn(fd, buf + 3, n) != n)
+		return -1;
+	if(id)
+		return ns_read_id(ns, buf, n + 3);
+	return ns_read_handshake(ns, buf, n + 3);
+}
+
+void*
+hx_feeddial(char *addr, u8 *key, char *err, int errlen)
+{
+	HXFed *c;
+	u8 seed[32], buf[1024];
+	uvlong deadline;
+	int ol, tries;
+
+	c = mallocz(sizeof *c, 1);
+	if(c == nil){
+		snprint(err, errlen, "feed: %r");
+		return nil;
+	}
+	c->frame = mallocz(SMaxFrame + 4, 1);
+	c->plain = mallocz(SMaxFrame + 4, 1);
+	if(c->frame == nil || c->plain == nil){
+		snprint(err, errlen, "feed: %r");
+		goto fail;
+	}
+	c->fd = dial(addr, nil, nil, nil);
+	if(c->fd < 0){
+		snprint(err, errlen, "feed: dial %s: %r", addr);
+		goto fail;
+	}
+	randombytes(seed, sizeof seed);
+	ns_init(&c->ns, 1, seed, nil);
+	if(ns_write_handshake(&c->ns, buf, &ol) < 0 || srvwriten(c->fd, buf, ol) < 0
+	|| fedhs(c->fd, buf, sizeof buf, &c->ns, 0) < 0
+	|| ns_write_handshake(&c->ns, buf, &ol) < 0 || srvwriten(c->fd, buf, ol) < 0
+	|| ns_write_id(&c->ns, buf, &ol) < 0 || srvwriten(c->fd, buf, ol) < 0
+	|| fedhs(c->fd, buf, sizeof buf, &c->ns, 1) < 0){
+		snprint(err, errlen, "feed: handshake: %r");
+		goto fail;
+	}
+	hx_setup(&c->core, &c->pm, key, 1, c->ns.hash);
+	pm_init(&c->pm, fedpmwrite, c, fedopen, fedmsg, nil);
+	hx_open(&c->core);
+	c->core.pump = fedpump;
+	c->core.pumpctx = c;
+	hx_verify_compat(&c->core);
+
+	deadline = nsec() + 60000000000ULL;
+	for(tries = 0; c->core.remoteLength == 0 && !c->core.failed; tries++){
+		if(nsec() > deadline){
+			snprint(err, errlen, "feed: no sync");
+			goto fail;
+		}
+		if(fedpump(c) < 0){
+			snprint(err, errlen, "feed: sync: %s",
+				c->err[0] ? c->err : "connection closed");
+			goto fail;
+		}
+	}
+	if(c->core.failed || c->core.remoteLength == 0){
+		snprint(err, errlen, "feed: sync failed: %s", c->core.err);
+		goto fail;
+	}
+	c->length = c->core.remoteLength;
+	return c;
+
+fail:
+	if(c->fd > 0)
+		close(c->fd);
+	free(c->frame);
+	free(c->plain);
+	free(c);
+	return nil;
+}
+
+static int
+fedreadn(int fd, u8 *b, int n)
+{
+	int got, m;
+
+	got = 0;
+	while(got < n){
+		m = read(fd, b + got, n - got);
+		if(m <= 0)
+			return -1;
+		got += m;
+	}
+	return 0;
+}
+
+int
+hx_feedblock(void *v, uvlong index, u8 **data, int *len)
+{
+	HXFed *c;
+	uvlong deadline;
+
+	c = v;
+	if(c == nil || data == nil || len == nil)
+		return -1;
+	*data = nil;
+	*len = 0;
+	hx_request(&c->core, index);
+	deadline = nsec() + 30000000000ULL;
+	while(!c->core.replied && !c->core.failed){
+		if(nsec() > deadline)
+			return -1;
+		if(fedpump(c) < 0)
+			return -1;
+	}
+	if(!c->core.replied)
+		return -1;
+	*data = mallocz(c->core.blockLen, 1);
+	if(*data == nil && c->core.blockLen > 0)
+		return -1;
+	memmove(*data, c->core.block, c->core.blockLen);
+	*len = c->core.blockLen;
+	return 0;
+}
+
+uvlong
+hx_feedlen(void *v)
+{
+	HXFed *c;
+
+	c = v;
+	return c == nil ? 0 : c->length;
+}
+
+void
+hx_feedclose(void *v)
+{
+	HXFed *c;
+
+	c = v;
+	if(c == nil)
+		return;
+	if(c->fd > 0)
+		close(c->fd);
+	free(c->frame);
+	free(c->plain);
+	free(c);
+}

@@ -538,3 +538,82 @@ class LocalDrive {
         manifest = "";
     }
 }
+
+/*
+ * Seed serves a local hypercore feed on a TCP address.  serve() returns
+ * the bound address, so a client elsewhere can dial it:
+ *
+ *     Seed s = new Seed();
+ *     if(s.serve("/tmp/feed", "tcp!*!0"))
+ *         print(s.address());
+ */
+class Seed {
+    prop int64 handle;
+    prop string addr;
+
+    method Seed() {
+        handle = -1;
+        addr = "";
+    }
+
+    method bool serve(string dir, string bindaddr) {
+        handle = hxseedserve(dir, bindaddr);
+        if(handle < 0) {
+            return false;
+        }
+        addr = hxseedaddr(handle);
+        return true;
+    }
+
+    method string address() {
+        return addr;
+    }
+
+    method string err() {
+        return hxseederr();
+    }
+
+    method void close() {
+        if(handle >= 0) {
+            hxseedclose(handle);
+            handle = -1;
+            addr = "";
+        }
+    }
+}
+
+/*
+ * FeedRemote is a raw hypercore feed at an address: block(i) returns that
+ * block as hex, and length() is the number of blocks at open time.
+ */
+class FeedRemote {
+    prop int64 handle;
+
+    method FeedRemote() {
+        handle = -1;
+    }
+
+    method bool open(string addr, string keyhex) {
+        handle = hxfeed(addr, keyhex);
+        return handle >= 0;
+    }
+
+    method int64 length() {
+        return hxfeedlen(handle);
+    }
+
+    method string block(int64 index) {
+        return hxfeedblock(handle, index);
+    }
+
+    method string err() {
+        return hxfeederr(handle);
+    }
+
+    method void close() {
+        if(handle >= 0) {
+            hxfeedclose(handle);
+            handle = -1;
+        }
+    }
+}

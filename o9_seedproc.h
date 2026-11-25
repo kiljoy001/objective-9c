@@ -1,0 +1,7 @@
+#ifndef O9_SEEDPROC_H
+#define O9_SEEDPROC_H
+
+int	seed_spawn(char *feeddir, char *addr, char *outaddr, int outlen, int *pid);
+void	seed_stop(int fd, int pid);
+
+#endif

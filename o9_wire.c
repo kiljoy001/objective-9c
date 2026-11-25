@@ -12,6 +12,8 @@
 #include "o9_hclient.h"
 #include "o9_hswarm.h"
 #include "o9_swarmproc.h"
+#include "o9_seedproc.h"
+#include "o9_hcwire.h"
 #include "o9.h"
 
 /*
@@ -762,4 +764,154 @@ o9_hx_range(vlong h, O9String *path, vlong off, vlong len)
 		free(buf);
 		return r;
 	}
+}
+
+
+/*
+ * Seeding a local feed, and reading a raw feed back by address.  The seed
+ * is a helper process (announce/listen/fork); the reader is the wire
+ * client and runs here, like the drive client.
+ */
+
+enum { MaxSeed = 4, MaxFeed = 4 };
+
+static int seeds[MaxSeed];
+static int seedpids[MaxSeed];
+static char seedaddrs[MaxSeed][128];
+static void *feeds[MaxFeed];
+static char seederr[256];
+static char feederr[256];
+
+vlong
+o9_hx_seedserve(O9String *dir, O9String *addr)
+{
+	char out[128];
+	int fd, pid, i;
+
+	if(dir == nil || addr == nil){
+		snprint(seederr, sizeof seederr, "seed: missing feed directory or address");
+		return -1;
+	}
+	for(i = 0; i < MaxSeed; i++)
+		if(seeds[i] == 0)
+			break;
+	if(i == MaxSeed){
+		snprint(seederr, sizeof seederr, "seed: too many servers");
+		return -1;
+	}
+	pid = -1;
+	fd = seed_spawn(o9_string_data(dir), o9_string_data(addr),
+		out, sizeof out, &pid);
+	if(fd < 0){
+		snprint(seederr, sizeof seederr, "%r");
+		return -1;
+	}
+	seeds[i] = fd + 1;
+	seedpids[i] = pid;
+	snprint(seedaddrs[i], sizeof seedaddrs[i], "%s", out);
+	return i;
+}
+
+O9String*
+o9_hx_seedaddr(vlong h)
+{
+	if(h < 0 || h >= MaxSeed || seeds[h] == 0)
+		return nil;
+	return o9_string_new(seedaddrs[h], strlen(seedaddrs[h]));
+}
+
+O9String*
+o9_hx_seederr(void)
+{
+	return o9_string_new(seederr, strlen(seederr));
+}
+
+vlong
+o9_hx_seedclose(vlong h)
+{
+	if(h < 0 || h >= MaxSeed)
+		return -1;
+	if(seeds[h] != 0){
+		seed_stop(seeds[h] - 1, seedpids[h]);
+		seeds[h] = 0;
+		seedpids[h] = 0;
+		seedaddrs[h][0] = 0;
+	}
+	return 0;
+}
+
+vlong
+o9_hx_feed(O9String *addr, O9String *keyhex)
+{
+	uchar key[32];
+	void *c;
+	int i;
+
+	if(addr == nil || keyhex == nil){
+		snprint(feederr, sizeof feederr, "feed: missing address or key");
+		return -1;
+	}
+	if(fromhex(o9_string_data(keyhex), key, sizeof key) != 32){
+		snprint(feederr, sizeof feederr, "feed: key is not 32 bytes of hex");
+		return -1;
+	}
+	for(i = 0; i < MaxFeed; i++)
+		if(feeds[i] == nil)
+			break;
+	if(i == MaxFeed){
+		snprint(feederr, sizeof feederr, "feed: too many open feeds");
+		return -1;
+	}
+	c = hx_feeddial(o9_string_data(addr), key, feederr, sizeof feederr);
+	if(c == nil)
+		return -1;
+	feeds[i] = c;
+	return i;
+}
+
+vlong
+o9_hx_feedlen(vlong h)
+{
+	if(h < 0 || h >= MaxFeed || feeds[h] == nil)
+		return -1;
+	return (vlong)hx_feedlen(feeds[h]);
+}
+
+O9String*
+o9_hx_feedblock(vlong h, vlong index)
+{
+	uchar *data;
+	int len;
+	O9String *r;
+
+	if(h < 0 || h >= MaxFeed || feeds[h] == nil || index < 0)
+		return nil;
+	data = nil;
+	len = 0;
+	if(hx_feedblock(feeds[h], (uvlong)index, &data, &len) < 0)
+		return nil;
+	if(data == nil)
+		return o9_string_new("", 0);
+	r = hexstring(data, len);
+	free(data);
+	return r;
+}
+
+O9String*
+o9_hx_feederr(vlong h)
+{
+	USED(h);
+	return o9_string_new(feederr, strlen(feederr));
+}
+
+vlong
+o9_hx_feedclose(vlong h)
+{
+	if(h < 0 || h >= MaxFeed)
+		return -1;
+	if(feeds[h] != nil){
+		hx_feedclose(feeds[h]);
+		feeds[h] = nil;
+	}
+	return 0;
 }

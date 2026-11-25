@@ -106,4 +106,9 @@ int	hx_onmsg(void *ctx, PMChan*, int type, u8 *buf, int len);
 struct HCFeed;
 int	hx_serve(int fd, struct HCFeed *feed, char *err, int errlen);
 
+void*	hx_feeddial(char *addr, u8 *key, char *err, int errlen);
+int	hx_feedblock(void*, uvlong index, u8 **data, int *len);
+uvlong	hx_feedlen(void*);
+void	hx_feedclose(void*);
+
 #endif
