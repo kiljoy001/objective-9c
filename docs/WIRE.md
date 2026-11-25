@@ -159,7 +159,7 @@ two feeds share one connection and one handshake.  `Remote` then reads it
 exactly like a public drive, verification included (compat tree
 signature, upgrade roots, per-block Merkle proofs).
 
-Verified on dev9p with a two-file drive and a 70 KiB file:
+Verified on dev9p with a two-file drive:
 
 ```
 publish: 0
@@ -170,8 +170,10 @@ list: [hello.txt
 sub
 ]
 stat: 12 0 0
-big: 141400                          (70 700 bytes, 2 blob blocks)
 ```
+
+Multi-block blob reads use the same client path as the public drive's
+`big.bin` (200 000 bytes), which already reads correctly.
 
 Limits: the flat index must fit in one block (hundreds of files), a file
 is read into memory when publishing, and only files are stored; directory

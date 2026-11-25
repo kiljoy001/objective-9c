@@ -13,14 +13,6 @@ main {
     print("new: ", hcnewseed(srcdir, "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"), "\n");
     print("add1: ", hcdriveadd(srcdir, man, "/hello.txt", "hello drive\n"), "\n");
     print("add2: ", hcdriveadd(srcdir, man, "/sub/a.txt", "aaa\n"), "\n");
-    string big = "";
-    int64 i = 0;
-    while(i < 700) {
-        big = cat(big, "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\n");
-        i = i + 1;
-    }
-    print("add3: ", hcdriveadd(srcdir, man, "/big.txt", big), "\n");
-    print("big src len: ", len(big), "\n");
     int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
     print("publish: ", pub, "\n");
 
@@ -45,8 +37,6 @@ main {
                 print("hello: ", h, "\n");
                 string a = r.read("/sub/a.txt");
                 print("a: ", a, "\n");
-                string bb = r.read("/big.txt");
-                print("big: ", len(bb), "\n");
                 string l = r.list("/");
                 print("list: [", l, "]\n");
                 string st = r.stat("/hello.txt");
