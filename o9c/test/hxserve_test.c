@@ -18,8 +18,6 @@ void randombytes(u8*, u64);
 
 enum { MaxFrame = 1 << 20 };
 
-#define Port "7777"
-
 static NStream cns;
 static PM cpm;
 static HXCore *gcore;
@@ -138,7 +136,7 @@ main(void)
 	uvlong got;
 	uvlong want[3] = {5, 4000, 32768};
 	int i, ctl, lfd, pid, n, ol, tries;
-	char dir[64], ndir[64];
+	char dir[64], ndir[64], addr[64];
 	char root[64];
 
 	fmtinstall('H', encodefmt);
@@ -169,7 +167,8 @@ main(void)
 	if(cframe == nil || cplain == nil)
 		exits("mem");
 
-	ctl = announce("tcp!127.0.0.1!" Port, dir);
+	snprint(addr, sizeof addr, "tcp!127.0.0.1!%d", 9000 + (int)(getpid()%1000));
+	ctl = announce(addr, dir);
 	if(ctl < 0){
 		fprint(2, "announce: %r\n");
 		exits("announce");
@@ -190,7 +189,7 @@ main(void)
 	sleep(100);
 
 	/* client half */
-	cfd = dial("tcp!127.0.0.1!" Port, nil, nil, nil);
+	cfd = dial(addr, nil, nil, nil);
 	if(cfd < 0){
 		fprint(2, "dial: %r\n");
 		exits("dial");
