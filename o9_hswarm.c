@@ -464,12 +464,21 @@ tryholepunch(Conn *c, u8 target[32], DHTAddr *relay, HPInfo *hp,
 	HPPayload p, rp;
 	DHTReply r;
 	DHTAddr ext, cand[24], rpeer, from;
-	u8 secret[32], local[32], token[32], servertoken[32], pre[2048];
-	u8 plain[512], cipher[1024], msg[2048], out[1024], *payload;
+	u8 secret[32], local[32], token[32], servertoken[32];
+	u8 plain[512], cipher[1024], out[1024], *payload;
+	u8 *pre, *msg;
 	char host[64], a[64];
 	int round, n, m, mode, plen, haspeer, haveserver, ncand, i, fw, havepre;
 	int remotefw;
 
+	pre = mallocz(2048, 1);
+	msg = mallocz(2048, 1);
+	if(pre == nil || msg == nil){
+		free(pre);
+		free(msg);
+		snprint(err, errlen, "holepunch: %r");
+		return -1;
+	}
 	hp_secret(secret, c->no.h);
 	randombytes(local, sizeof local);
 	haveserver = 0;
@@ -651,6 +660,8 @@ punched:
 	return 0;
 
 fail:
+	free(pre);
+	free(msg);
 	return -1;
 }
 
@@ -688,8 +699,8 @@ static int
 connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 {
 	DHT *d;
-	DHTNode nodes[16];
-	DHTPeer peers[32];
+	DHTNode *nodes;
+	DHTPeer *peers;
 	Noise no;
 	HPInfo hp;
 	DHTReply r;
@@ -702,6 +713,18 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 	uvlong udx = 0;
 
 	fmtinstall('H', encodefmt);
+	/*
+	 * The runtime runs this on a fixed-size thread stack, so the node and
+	 * peer arrays live on the heap too.
+	 */
+	nodes = mallocz(16 * sizeof *nodes, 1);
+	peers = mallocz(32 * sizeof *peers, 1);
+	if(nodes == nil || peers == nil){
+		snprint(err, errlen, "swarm: %r");
+		free(nodes);
+		free(peers);
+		return -1;
+	}
 	dht_namespace(ns, "hyperswarm/dht", 0);
 	randombytes(seed, 32);
 	/*
@@ -720,6 +743,8 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 	fprint(2, "connectpeer: np=%d\n", np);
 	if(np < 0){
 		free(d);
+		free(nodes);
+		free(peers);
 		return -1;
 	}
 
