@@ -196,6 +196,18 @@ hex2bin(char *s, u8 *b, int n)
 }
 
 static void *conns[MaxDrives];
+static int debugon;
+
+static void
+setdebug(void)
+{
+	char *d;
+
+	d = getenv("o9hxdebug");
+	if(d == nil)
+		d = getenv("O9HXDEBUG");
+	debugon = d != nil && *d != 0 && strcmp(d, "0") != 0;
+}
 
 /*
  * Idle ticking: while the program is not asking for anything the peer may
@@ -310,10 +322,15 @@ serve(int rfd, int wfd)
 				tickdrives();
 				continue;
 			}
+			if(debugon)
+				fprint(2, "o9hxdrive: request read: %r\n");
 			break;
 		}
-		if(n == 0)
+		if(n == 0){
+			if(debugon)
+				fprint(2, "o9hxdrive: request pipe eof\n");
 			break;
+		}
 		if(op == OpQuit)
 			break;
 		if(op == OpOpen){
@@ -353,14 +370,14 @@ serve(int rfd, int wfd)
 			free(path);
 			continue;
 		}
-		if(getenv("o9hxdebug") != nil || getenv("O9HXDEBUG") != nil)
+		if(debugon)
 			fprint(2, "o9hxdrive: op %c slot %d %s\n", op, slot, path);
 		if(op == OpRead){
 			data = nil;
 			n = 0;
 			if(swarm_read(conn, path, &data, &n) < 0 || data == nil){
 				put32(wfd, 0xffffffffUL);
-				if(getenv("o9hxdebug") != nil || getenv("O9HXDEBUG") != nil){
+				if(debugon){
 					char st[128];
 
 					swarm_stats(conn, st, sizeof st);
@@ -418,9 +435,13 @@ serve(int rfd, int wfd)
 		}
 		free(path);
 	}
+	if(debugon)
+		fprint(2, "o9hxdrive: closing drives\n");
 	for(i = 0; i < MaxDrives; i++)
 		if(conns[i] != nil)
 			swarm_close(conns[i]);
+	if(debugon)
+		fprint(2, "o9hxdrive: done\n");
 }
 
 void
@@ -433,7 +454,8 @@ main(int argc, char **argv)
 
 	/* Diagnostics go to stderr; keep them out of the way unless asked.
 	 * rc convention is lower case, but accept the upper-case spelling too. */
-	if(getenv("o9hxdebug") == nil && getenv("O9HXDEBUG") == nil){
+	setdebug();
+	if(!debugon){
 		int fd = open("/dev/null", OWRITE);
 		if(fd >= 0){
 			dup(fd, 2);

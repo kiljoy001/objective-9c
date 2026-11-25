@@ -42,8 +42,14 @@ static int dbg = -1;
 static int
 debug(void)
 {
-	if(dbg < 0)
-		dbg = getenv("o9hxdebug") != nil || getenv("O9HXDEBUG") != nil;
+	if(dbg < 0){
+		char *d;
+
+		d = getenv("o9hxdebug");
+		if(d == nil)
+			d = getenv("O9HXDEBUG");
+		dbg = d != nil && *d != 0 && strcmp(d, "0") != 0;
+	}
 	return dbg;
 }
 
