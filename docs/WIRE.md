@@ -101,7 +101,10 @@ The seed follows the same shape: `seed_start` fills a job struct with the
 feed paths and the requested address, spawns the proc, and waits for it to
 report what it bound (or why it could not) through that struct; `close()`
 sets a stop flag the listen/punch loops check on their one- or two-second
-tick, and waits for the proc to leave.  An accepted TCP connection gets its
+tick, and waits for the proc to leave.  A live UDX session sees the flag
+too: its frame read reports "nothing yet" after two seconds instead of
+failing, so `srvproto` returns to its loop and stops — closing a serving
+class does not wait for the peer to speak.  An accepted TCP connection gets its
 own proc with a `dup` of the socket, because these procs share the fd
 table.
 
