@@ -503,7 +503,6 @@ These came out of writing the hyperdrive classes (`stdlib/hyperdrive.o9`):
 - there is no `atoi`; parse inside `c { }` with `strtoll`, the way `webfs.o9`
   does.
 
-```
 Nested function example:
 
 ```o9
