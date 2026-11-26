@@ -545,77 +545,180 @@ o9_hx_close(vlong h)
 
 enum { MaxSwarmRange = 1 << 20, SwarmTickMs = 500, SwarmInit = 8 };
 
-static QLock swarmlk;
+/*
+ * The table lock guards the slot table; each drive also has its own lock,
+ * held while a call is driving that drive's Udx.  A read on one drive no
+ * longer blocks a read on another, and the idle ticker never stalls a call
+ * on a drive it is not ticking.
+ *
+ * A slot is marked in use for the duration of a call, so close() cannot
+ * free a Conn another caller is inside; the last leaver performs the real
+ * close outside the lock.  Connects serialise on swarmopen, which keeps the
+ * by-key dedupe stable without holding the table for a DHT walk.
+ */
+static QLock swarmlk;		/* the slot table */
+static QLock swarmopen;		/* one connect at a time */
 static void **swarms;		/* Conn *, nil is free */
+static QLock **swarmio;		/* per-slot I/O lock (never moved) */
+static int *swarmuse;		/* in flight, table lock */
+static int *swarmclosing;	/* close asked, users remain */
 static char (*swarmkey)[65];
 static int *swarmref;
 static int nswarm, cswarm;
 static char swarmerr[256];
 static int swarmticker;
 
+/* Caller holds swarmlk: the slot's I/O lock, allocated on first use. */
+static QLock*
+swarmiolock(int i)
+{
+	if(swarmio[i] == nil)
+		swarmio[i] = mallocz(sizeof(QLock), 1);
+	return swarmio[i];
+}
+
 /* Caller holds swarmlk: grow so nswarm+1 fits. */
 static int
 swarmroom(void)
 {
 	void **s;
+	QLock **io;
 	char (*k)[65];
-	int *r;
+	int *r, *u, *cl;
 	int i, n;
 
 	if(nswarm < cswarm)
 		return 0;
 	n = cswarm != 0 ? cswarm * 2 : SwarmInit;
 	s = mallocz(n * sizeof *s, 1);
+	io = mallocz(n * sizeof *io, 1);
 	k = mallocz(n * sizeof *k, 1);
 	r = mallocz(n * sizeof *r, 1);
-	if(s == nil || k == nil || r == nil){
+	u = mallocz(n * sizeof *u, 1);
+	cl = mallocz(n * sizeof *cl, 1);
+	if(s == nil || io == nil || k == nil || r == nil || u == nil || cl == nil){
 		free(s);
+		free(io);
 		free(k);
 		free(r);
+		free(u);
+		free(cl);
 		return -1;
 	}
 	for(i = 0; i < nswarm; i++){
 		s[i] = swarms[i];
+		io[i] = swarmio[i];
 		memmove(k[i], swarmkey[i], sizeof k[i]);
 		r[i] = swarmref[i];
+		u[i] = swarmuse[i];
+		cl[i] = swarmclosing[i];
 	}
 	free(swarms);
+	free(swarmio);
 	free(swarmkey);
 	free(swarmref);
+	free(swarmuse);
+	free(swarmclosing);
 	swarms = s;
+	swarmio = io;
 	swarmkey = k;
 	swarmref = r;
+	swarmuse = u;
+	swarmclosing = cl;
 	cswarm = n;
 	return 0;
+}
+
+/* Mark a slot in use; pair with swarmleave(). */
+static int
+swarmenter(vlong h, void **cp)
+{
+	if(h < 0)
+		return -1;
+	qlock(&swarmlk);
+	if(h >= nswarm || swarms[h] == nil){
+		qunlock(&swarmlk);
+		return -1;
+	}
+	swarmuse[h]++;
+	*cp = swarms[h];
+	qunlock(&swarmlk);
+	return (int)h;
+}
+
+static void
+swarmleave(int h)
+{
+	void *c;
+
+	c = nil;
+	qlock(&swarmlk);
+	if(h >= 0 && h < nswarm && --swarmuse[h] == 0 && swarmclosing[h]){
+		c = swarms[h];
+		swarms[h] = nil;
+		swarmclosing[h] = 0;
+		swarmref[h] = 0;
+		swarmkey[h][0] = 0;
+	}
+	qunlock(&swarmlk);
+	if(c != nil)
+		swarm_close(c);
+}
+
+static void
+swarmtickone(int h, void *c)
+{
+	QLock *l;
+
+	qlock(&swarmlk);
+	l = swarmiolock(h);
+	qunlock(&swarmlk);
+	if(l == nil)
+		return;
+	qlock(l);
+	swarm_tick(c);
+	qunlock(l);
 }
 
 /* Called between a connect's blocking waits, on the connecting proc. */
 static void
 swarmyielddrives(void *v)
 {
-	int i;
+	int i, n;
+	void *c;
 
 	USED(v);
-	for(i = 0; i < nswarm; i++)
-		if(swarms[i] != nil)
-			swarm_tick(swarms[i]);
+	qlock(&swarmlk);
+	n = nswarm;
+	qunlock(&swarmlk);
+	for(i = 0; i < n; i++){
+		if(swarmenter(i, &c) < 0)
+			continue;
+		swarmtickone(i, c);
+		swarmleave(i);
+	}
 }
 
 static void
 swarmtickerproc(void *v)
 {
-	int i, live;
+	int i, n, live;
+	void *c;
 
 	USED(v);
 	for(;;){
-		qlock(&swarmlk);
 		live = 0;
-		for(i = 0; i < nswarm; i++){
-			if(swarms[i] == nil)
+		qlock(&swarmlk);
+		n = nswarm;
+		qunlock(&swarmlk);
+		for(i = 0; i < n; i++){
+			if(swarmenter(i, &c) < 0)
 				continue;
 			live = 1;
-			swarm_tick(swarms[i]);
+			swarmtickone(i, c);
+			swarmleave(i);
 		}
+		qlock(&swarmlk);
 		swarmticker = live;
 		qunlock(&swarmlk);
 		if(!live)
@@ -633,12 +736,6 @@ swarmstartticker(void)
 	swarmticker = 1;
 	if(hx_spawn(swarmtickerproc, nil, 16384, nil) < 0)
 		swarmticker = 0;
-}
-
-static int
-swarmvalid(vlong h)
-{
-	return h >= 0 && h < nswarm;
 }
 
 /*
@@ -667,12 +764,16 @@ swarmopenat(O9String *keyhex, vlong first, int dedupe)
 		snprint(canon + 2*i, 3, "%02x", key[i]);
 	canon[64] = 0;
 
+	qlock(&swarmopen);
 	qlock(&swarmlk);
 	if(dedupe)
+		/* A slot being closed is not a share: it is about to go. */
 		for(i = 0; i < nswarm; i++)
-			if(swarms[i] != nil && strcmp(swarmkey[i], canon) == 0){
+			if(swarms[i] != nil && !swarmclosing[i]
+			&& strcmp(swarmkey[i], canon) == 0){
 				swarmref[i]++;
 				qunlock(&swarmlk);
+				qunlock(&swarmopen);
 				return i;
 			}
 	for(i = 0; i < nswarm; i++)
@@ -681,11 +782,14 @@ swarmopenat(O9String *keyhex, vlong first, int dedupe)
 	if(i == nswarm){
 		if(swarmroom() < 0){
 			qunlock(&swarmlk);
+			qunlock(&swarmopen);
 			snprint(swarmerr, sizeof swarmerr, "swarm: out of memory");
 			return -1;
 		}
 		nswarm = i + 1;
 	}
+	qunlock(&swarmlk);
+
 	err[0] = 0;
 	swarm_setyield(swarmyielddrives, nil);
 	if(first != 0)
@@ -696,14 +800,19 @@ swarmopenat(O9String *keyhex, vlong first, int dedupe)
 	if(conn == nil){
 		snprint(swarmerr, sizeof swarmerr, "%s",
 			err[0] != 0 ? err : "no reachable peer");
-		qunlock(&swarmlk);
+		qunlock(&swarmopen);
 		return -1;
 	}
+
+	qlock(&swarmlk);
 	swarms[i] = conn;
 	snprint(swarmkey[i], sizeof swarmkey[i], "%s", canon);
 	swarmref[i] = 1;
+	swarmuse[i] = 0;
+	swarmclosing[i] = 0;
 	swarmstartticker();
 	qunlock(&swarmlk);
+	qunlock(&swarmopen);
 	return i;
 }
 
@@ -723,24 +832,31 @@ o9_hx_swarmat(O9String *keyhex, vlong first)
 O9String*
 o9_hx_swarmread(vlong h, O9String *path)
 {
+	void *c;
+	QLock *l;
 	uchar *data;
-	int len;
+	int len, slot;
 	O9String *r;
 
-	if(!swarmvalid(h) || path == nil)
+	if(path == nil || (slot = swarmenter(h, &c)) < 0)
 		return nil;
 	qlock(&swarmlk);
-	if(swarms[h] == nil){
-		qunlock(&swarmlk);
+	l = swarmiolock(slot);
+	qunlock(&swarmlk);
+	if(l == nil){
+		swarmleave(slot);
 		return nil;
 	}
 	data = nil;
 	len = 0;
-	if(swarm_read(swarms[h], o9_string_data(path), &data, &len) < 0){
-		qunlock(&swarmlk);
+	qlock(l);
+	if(swarm_read(c, o9_string_data(path), &data, &len) < 0){
+		qunlock(l);
+		swarmleave(slot);
 		return nil;
 	}
-	qunlock(&swarmlk);
+	qunlock(l);
+	swarmleave(slot);
 	if(data == nil)
 		return o9_string_new("", 0);
 	r = hexstring(data, len);
@@ -752,23 +868,37 @@ O9String*
 o9_hx_swarmlist(vlong h, O9String *path)
 {
 	NameBuf b;
+	QLock *l;
 	O9String *r;
+	void *c;
+	int slot;
 
-	if(!swarmvalid(h) || path == nil)
+	if(path == nil || (slot = swarmenter(h, &c)) < 0)
 		return nil;
 	memset(&b, 0, sizeof b);
 	b.cap = 256;
 	b.p = malloc(b.cap);
-	if(b.p == nil)
+	if(b.p == nil){
+		swarmleave(slot);
 		return nil;
+	}
 	qlock(&swarmlk);
-	if(swarms[h] == nil
-	|| swarm_list(swarms[h], o9_string_data(path), collect, &b) < 0){
-		qunlock(&swarmlk);
+	l = swarmiolock(slot);
+	qunlock(&swarmlk);
+	if(l == nil){
+		free(b.p);
+		swarmleave(slot);
+		return nil;
+	}
+	qlock(l);
+	if(swarm_list(c, o9_string_data(path), collect, &b) < 0){
+		qunlock(l);
+		swarmleave(slot);
 		free(b.p);
 		return nil;
 	}
-	qunlock(&swarmlk);
+	qunlock(l);
+	swarmleave(slot);
 	r = o9_string_new(b.p, b.n);
 	free(b.p);
 	return r;
@@ -778,16 +908,28 @@ O9String*
 o9_hx_swarmstat(vlong h, O9String *path)
 {
 	HXStat st;
+	QLock *l;
 	char buf[128];
+	void *c;
+	int slot;
 
-	if(!swarmvalid(h) || path == nil)
+	if(path == nil || (slot = swarmenter(h, &c)) < 0)
 		return nil;
 	qlock(&swarmlk);
-	if(swarms[h] == nil || swarm_stat(swarms[h], o9_string_data(path), &st) < 0){
-		qunlock(&swarmlk);
+	l = swarmiolock(slot);
+	qunlock(&swarmlk);
+	if(l == nil){
+		swarmleave(slot);
 		return nil;
 	}
-	qunlock(&swarmlk);
+	qlock(l);
+	if(swarm_stat(c, o9_string_data(path), &st) < 0){
+		qunlock(l);
+		swarmleave(slot);
+		return nil;
+	}
+	qunlock(l);
+	swarmleave(slot);
 	snprint(buf, sizeof buf, "%llud %d %llud", st.size, st.isdir, st.mtime);
 	return o9_string_new(buf, strlen(buf));
 }
@@ -796,30 +938,44 @@ O9String*
 o9_hx_swarmrange(vlong h, O9String *path, vlong off, vlong len)
 {
 	uchar *buf;
-	int got;
+	int got, n, slot;
+	QLock *l;
 	O9String *r;
+	void *c;
 
-	if(!swarmvalid(h) || path == nil)
+	if(path == nil || (slot = swarmenter(h, &c)) < 0)
 		return nil;
 	if(off < 0)
 		off = 0;
-	if(len <= 0)
+	if(len <= 0){
+		swarmleave(slot);
 		return o9_string_new("", 0);
+	}
 	if(len > MaxSwarmRange)
 		len = MaxSwarmRange;
 	buf = malloc(len);
-	if(buf == nil)
+	if(buf == nil){
+		swarmleave(slot);
 		return nil;
+	}
 	got = 0;
 	qlock(&swarmlk);
-	if(swarms[h] == nil
-	|| swarm_range(swarms[h], o9_string_data(path), (uvlong)off,
-		       (int)len, buf, &got) < 0){
-		qunlock(&swarmlk);
+	l = swarmiolock(slot);
+	qunlock(&swarmlk);
+	if(l == nil){
+		free(buf);
+		swarmleave(slot);
+		return nil;
+	}
+	qlock(l);
+	n = swarm_range(c, o9_string_data(path), (uvlong)off, (int)len, buf,
+		&got);
+	qunlock(l);
+	swarmleave(slot);
+	if(n < 0){
 		free(buf);
 		return nil;
 	}
-	qunlock(&swarmlk);
 	r = hexstring(buf, got);
 	free(buf);
 	return r;
@@ -829,33 +985,56 @@ O9String*
 o9_hx_swarmerr(vlong h)
 {
 	char buf[256];
+	QLock *l;
+	void *c;
+	int slot;
 
-	qlock(&swarmlk);
-	if(swarmvalid(h) && swarms[h] != nil)
-		snprint(buf, sizeof buf, "%s", swarm_err(swarms[h]));
-	else
+	if((slot = swarmenter(h, &c)) < 0){
+		qlock(&swarmlk);
 		snprint(buf, sizeof buf, "%s", swarmerr);
+		qunlock(&swarmlk);
+		return o9_string_new(buf, strlen(buf));
+	}
+	qlock(&swarmlk);
+	l = swarmiolock(slot);
 	qunlock(&swarmlk);
+	if(l == nil){
+		swarmleave(slot);
+		return o9_string_new(swarmerr, strlen(swarmerr));
+	}
+	qlock(l);
+	snprint(buf, sizeof buf, "%s", swarm_err(c));
+	qunlock(l);
+	swarmleave(slot);
 	return o9_string_new(buf, strlen(buf));
 }
 
 vlong
 o9_hx_swarmclose(vlong h)
 {
-	if(h < 0 || h >= nswarm)
+	void *c;
+
+	if(h < 0)
 		return -1;
+	c = nil;
 	qlock(&swarmlk);
-	if(swarms[h] != nil){
+	if(h < nswarm && swarms[h] != nil){
 		if(--swarmref[h] > 0){
 			qunlock(&swarmlk);
 			return 0;
 		}
-		swarm_close(swarms[h]);
-		swarms[h] = nil;
-		swarmkey[h][0] = 0;
-		swarmref[h] = 0;
+		swarmclosing[h] = 1;
+		if(swarmuse[h] == 0){
+			c = swarms[h];
+			swarms[h] = nil;
+			swarmclosing[h] = 0;
+			swarmref[h] = 0;
+			swarmkey[h][0] = 0;
+		}
 	}
 	qunlock(&swarmlk);
+	if(c != nil)
+		swarm_close(c);
 	return 0;
 }
 
