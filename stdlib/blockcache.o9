@@ -119,7 +119,7 @@ class PagedDrive {
     }
 
     // One block, from the store or the next peer, then cached.
-    internal method string block(string path, int64 index) {
+    internal method string getblock(string path, int64 index) {
         string b = store.get(path, index);
         string got;
 
@@ -157,7 +157,7 @@ class PagedDrive {
         acc = "";
         i = first;
         while(i <= last) {
-            b = block(path, i);
+            b = getblock(path, i);
             if(b == nil) {
                 return nil;
             }

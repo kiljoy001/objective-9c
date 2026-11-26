@@ -60,6 +60,7 @@ main {
         print("off same: ", cmp(oall, bighex), "\n");
         orng = off.range("/big.txt", 100000, 32);
         print("off range: ", orng, "\n");
-        print("off range same: ", cmp(orng, new String(bighex).slice(200000, 64)), "\n");
+        String expect = new String(bighex);
+        print("off range same: ", cmp(orng, expect.slice(200000, 64)), "\n");
     }
 }
