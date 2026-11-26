@@ -27,6 +27,18 @@ import "bytes.o9";
 import "string.o9";
 import "view.o9";
 
+// A raw C block is only allowed in a function body, and module functions
+// are entered with spawn, so the stat size comes back through a task.
+function parseIntRaw(string s) int64 {
+    int64 out = 0;
+    c {
+        char *p = o9_string_data(s);
+        if(p != nil)
+            out = strtoll(p, nil, 10);
+    }
+    return out;
+}
+
 class Drive {
     prop string feedDir;
     prop string manifest;
@@ -310,13 +322,12 @@ class Remote {
     method string readAll(string path) {
         String st = new String(stat(path));
         string sizeField = st.field(" ", 0);
+        Task<int64> t = spawn parseIntRaw(sizeField);
         int64 size;
         int64 off;
         String out;
 
-        c {
-            size = strtoll(o9_string_data(sizeField), nil, 10);
-        }
+        size = t.await();
         out = new String("");
         off = 0;
         while(off < size) {
@@ -401,13 +412,12 @@ class Swarm {
     method string readAll(string path) {
         String st = new String(stat(path));
         string sizeField = st.field(" ", 0);
+        Task<int64> t = spawn parseIntRaw(sizeField);
         int64 size;
         int64 off;
         String out;
 
-        c {
-            size = strtoll(o9_string_data(sizeField), nil, 10);
-        }
+        size = t.await();
         out = new String("");
         off = 0;
         while(off < size) {
