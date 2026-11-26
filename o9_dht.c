@@ -684,13 +684,29 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 		snprint(uaddr, sizeof uaddr, "%s", nodeaddr);
 	else
 		snprint(uaddr, sizeof uaddr, "udp!%s", nodeaddr);
-	/* FIND_PEER (hyperdht's command 2, not internal): token and id */
-	if(dht_request(uaddr, 2, 0, topic, nil, 0, &r, err, errlen) < 0)
-		return -1;
-	if(!r.hasid || !r.hastoken){
-		dht_freereply(&r);
-		snprint(err, errlen, "announce: no id or token");
-		return -1;
+	/* FIND_PEER (hyperdht's command 2, not internal): token and id.
+	 * One-shot UDP queries fail often enough to be worth retrying. */
+	{
+		int attempt, ok;
+
+		ok = 0;
+		memset(&r, 0, sizeof r);
+		for(attempt = 0; attempt < 4 && !ok; attempt++){
+			if(dht_request(uaddr, 2, 0, topic, nil, 0, &r, err,
+				errlen) < 0)
+				continue;
+			if(r.hasid && r.hastoken)
+				ok = 1;
+			else {
+				dht_freereply(&r);
+				memset(&r, 0, sizeof r);
+			}
+		}
+		if(!ok){
+			snprint(err, errlen, "announce: no id or token: %s",
+				r.hasid ? "" : "no id");
+			return -1;
+		}
 	}
 
 	o = 0;
