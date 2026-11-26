@@ -63,55 +63,40 @@ if(s.open("3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd")) {
 }
 ```
 
-## Why the swarm runs in a helper process
+## Process model
 
-`thread(2)` is explicit about three things that the DHT/holepunch layers
-break if driven in-process:
+The drive client runs inside the program; there is no helper binary on the
+read path.  The wire stack needs two things from its host, and they differ
+between a plain process and the threaded runtime, so libo9 asks instead of
+assuming (`o9_hxenv.h`):
 
-> Threaded programs should use `threadnotify` in place of `atnotify`.
+- a proc that shares memory: `rfork(RFPROC|RFMEM|RFNOTEG)` in a plain
+  program, `proccreate` inside the runtime;
+- a note handler: `atnotify` in a plain program, `threadnotify` in the
+  runtime.  This one is not optional.  libthread installs `_threadnote` as
+  the notify handler, and an alarm whose proc has no registered handler
+  reaches the end of `delayednotes` and calls `threadexitsall`: one
+  expired DHT timeout would end the program.
 
-> It is safe to use `rfork` … with the flags `RFNAMEG`, `RFFDG`, `RFCFDG`,
-> `RFNOTEG`, `RFENVG`, `RFCENVG`. (To create new processes, use `proccreate`
-> and `procrfork`.)
+`o9_registry_start` installs the runtime implementations through
+`hx_setenv`, before any proc exists.  A plain program (a 9P file server
+linking libo9) leaves the defaults.
 
-> Thread stacks are allocated in shared memory …
+The UDX transport reads its socket in such a proc and queues datagrams;
+the alarm waits in the DHT and punch code run in the calling proc, which
+re-registers the alarm handler each time so a drive read from another O9
+thread points the note at the right proc.  `udx_close` does **not** post a
+note at the reader — inside the runtime an unhandled note is fatal to the
+whole program — it sets `closed`; the reader wakes on a 200 ms tick, sees
+it and stops, and close waits for `rdead` before the owner frees the
+struct.
 
-The wire code arms `alarm(2)` around every DHT and punch read and installs
-`atnotify` handlers; inside the runtime's threaded process that inherits
-libthread's note machinery across a bare `rfork(RFPROC)`, an expired alarm
-jumps into dead thread state.  Alarms are also a *process* note, not a
-thread or proc one, so in the helper — where the UDX readers are separate
-procs — a timeout armed for the connect code can land on a reader.  Every
-long-lived proc (UDX reader, helper pipe loop) ignores `alarm` and retries
-an interrupted read or write instead of treating it as a close.  Its frames are also larger than a fixed thread
-stack allows (`DHT` alone is 512 nodes, ~24 KB).
-
-So the runtime starts `o9hxdrive` once — a standalone program, no libthread —
-with `procrfork` and `exec`, and keeps a pipe:
-
-- requests start with an opcode: `o` opens a drive (a 4-byte length and the
-  key hex) and is answered with the drive slot, or `0xffffffff` and an error
-  length and text; `c` closes a slot; `r` read, `l` list, `s` stat and `g`
-  range follow the opcode with a slot byte, a 4-byte big-endian path length
-  and the path (`g` adds an 8-byte offset and a 4-byte length); `q` quits;
-- replies: a 4-byte length (or `0xffffffff` for failure) and the data; a
-  whole-file read larger than 1 MiB fails rather than truncating, and
-  `range` is the way to read it in pieces;
-- the connect status is the reply to `o`, so a failed DHT walk or punch is
-  reported per drive and leaves the helper usable for other drives;
-- a QLock in the runtime serialises requests on the pipe, so two O9 threads
-  can read different drives (or the same one) without interleaving frames;
-- up to eight drives share a helper; the ninth open fails with an error;
-- the helper answers one request at a time, so a connect (DHT walk plus
-  punch) on one drive delays reads on the others sharing that helper.  A
-  single-threaded program is blocked on the open anyway; a program that
-  needs a drive read while another connects should open the drives in
-  separate processes.
-
-Two pipes, not one: a Plan 9 `#|` channel is hung up only when every
-reference closes, and a helper holding a dup of the program's end would
-never see EOF — every helper outlived its program.  Requests go one way and
-replies the other, so the request pipe hangs up when the program exits.
+One QLock serialises the program's swarm calls against an idle ticker
+proc, so a single Udx is never driven by two procs at once.  The ticker
+exists because the peer's keepalive is a zero-length data frame that needs
+an ack while the program is not touching the drive; a connect also ticks
+the drives already open between its blockings waits (`swarm_setyield`).
+Up to eight drives per program; the ninth open fails.
 
 ## Idle connections
 
@@ -309,14 +294,13 @@ works without root.
 ## Build and run
 
 ```rc
-mk o9c libo9.a o9hxdrive
-mk install          # copies o9c, libo9.a and o9hxdrive (or $home/bin)
+mk o9c libo9.a o9hxseed
+mk install          # copies o9c, libo9.a and o9hxseed (or $home/bin)
 ```
 
-The helper links the wire modules only; it does not link the O9 runtime.
-Its connect tracing is silent by default; set `o9hxdebug=1` (or
-`O9HXDEBUG=1`) to see the
-DHT/punch stages (`punchsample`, `punched from …`, retries).
+Connect tracing is silent by default; set `o9hxdebug=1` (or
+`O9HXDEBUG=1`) to see the DHT/punch stages (`punchsample`, `punched from …`,
+retries).  The seed writes its own trace to `/tmp/o9hx-seed.log`.
 
 ## Verified on dev9p
 
@@ -349,8 +333,9 @@ same drive (`hello from swarm`, `big.bin` 200000, `index.html` 19).
 - read-only: no writes, seeding, or patch signatures yet
 - one peer per drive, no peer pool
 - `hxdial` needs an address; `hxswarm` discovers by key
-- the helper is a separate binary; `mk o9hxdrive` must run before `hxswarm`
-  can be used
+- seeding still starts the `o9hxseed` program (announce/listen and a proc
+  per TCP connection are easier to keep out of the interpreter); the drive
+  client itself is in-process
 - the drive sync waits on the peer's manifest; a slow or absent peer shows
   up as `swarm: giving up: no reachable peer`
 - seeding by key means the same program publishes, announces and reads
