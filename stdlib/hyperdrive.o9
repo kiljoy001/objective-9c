@@ -325,10 +325,10 @@ class Remote {
         Task<int64> t = spawn parseIntRaw(sizeField);
         int64 size;
         int64 off;
-        String out;
+        string out;
 
         size = t.await();
-        out = new String("");
+        out = "";
         off = 0;
         while(off < size) {
             string part = range(path, off, 262144);
@@ -338,10 +338,10 @@ class Remote {
             if(len(part) == 0) {
                 break;
             }
-            out.append(part);
+            out = cat(out, part);
             off = off + len(part) / 2;
         }
-        return out.value;
+        return out;
     }
 
     // The file as text (hex decoded), or nil.
@@ -415,10 +415,10 @@ class Swarm {
         Task<int64> t = spawn parseIntRaw(sizeField);
         int64 size;
         int64 off;
-        String out;
+        string out;
 
         size = t.await();
-        out = new String("");
+        out = "";
         off = 0;
         while(off < size) {
             string part = range(path, off, 262144);
@@ -428,10 +428,10 @@ class Swarm {
             if(len(part) == 0) {
                 break;
             }
-            out.append(part);
+            out = cat(out, part);
             off = off + len(part) / 2;
         }
-        return out.value;
+        return out;
     }
 
     // The file as text (hex decoded), or nil.
