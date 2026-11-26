@@ -326,20 +326,23 @@ class Remote {
         int64 size;
         int64 off;
         string out;
+        bool more;
 
         size = t.await();
         out = "";
         off = 0;
-        while(off < size) {
+        more = true;
+        while(off < size && more) {
             string part = range(path, off, 262144);
             if(part == nil) {
                 return nil;
             }
             if(len(part) == 0) {
-                break;
+                more = false;
+            } else {
+                out = cat(out, part);
+                off = off + len(part) / 2;
             }
-            out = cat(out, part);
-            off = off + len(part) / 2;
         }
         return out;
     }
@@ -416,20 +419,23 @@ class Swarm {
         int64 size;
         int64 off;
         string out;
+        bool more;
 
         size = t.await();
         out = "";
         off = 0;
-        while(off < size) {
+        more = true;
+        while(off < size && more) {
             string part = range(path, off, 262144);
             if(part == nil) {
                 return nil;
             }
             if(len(part) == 0) {
-                break;
+                more = false;
+            } else {
+                out = cat(out, part);
+                off = off + len(part) / 2;
             }
-            out = cat(out, part);
-            off = off + len(part) / 2;
         }
         return out;
     }
