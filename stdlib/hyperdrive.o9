@@ -29,7 +29,7 @@ import "view.o9";
 
 // The stdlib's integer parse idiom (see webfs.o9, draw.o9): strtoll in an
 // inline c block, because O9 has no string-to-int builtin.
-function HyperParseIntRaw(string s) int64 {
+function parseIntRaw(string s) int64 {
     int64 out = 0;
     c {
         char *p = o9_string_data(s);
@@ -325,7 +325,7 @@ class Remote {
         int64 off;
         String out;
 
-        size = HyperParseIntRaw(st.field(" ", 0));
+        size = parseIntRaw(st.field(" ", 0));
         out = new String("");
         off = 0;
         while(off < size) {
@@ -413,7 +413,7 @@ class Swarm {
         int64 off;
         String out;
 
-        size = HyperParseIntRaw(st.field(" ", 0));
+        size = parseIntRaw(st.field(" ", 0));
         out = new String("");
         off = 0;
         while(off < size) {
