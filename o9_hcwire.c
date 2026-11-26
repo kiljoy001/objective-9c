@@ -1207,7 +1207,12 @@ srvframe2(HXSrv *s, u8 *buf, int max)
 static int
 srvframe(HXSrv *s)
 {
-	return srvframe2(s, s->frame, SMaxFrame);
+	int n;
+
+	n = srvframe2(s, s->frame, SMaxFrame);
+	if(n < 0 && srvdbg())
+		fprint(2, "serve: frame read failed: %r\n");
+	return n;
 }
 
 /* handshake and id frames keep the length prefix for ns_read_* */

@@ -334,6 +334,8 @@ pmwrite(void *v, u8 *buf, int len)
 		free(out);
 		return;
 	}
+	if(getenv("o9hxdebug") != nil)
+		fprint(2, "pmwrite %d -> %d\n", len, n);
 	put24(out, n);
 	udx_write(&c->u, out, n + 3);
 	free(out);
