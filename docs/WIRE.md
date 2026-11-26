@@ -236,11 +236,71 @@ Verified with a loopback test (`o9c/test/hxserve_test.c`): a local feed
 with blocks of 5, 4000 and 32768 bytes is served on TCP and read back by
 the client half of the wire code -- `block 0/1/2: ok`.
 
-Not wired yet: DHT announce and punch listening (this server is reached by
-TCP address), Hyperbee/drive metadata (this serves a raw feed), and
-client-side proof verification for a plain feed (the test runs with
-verification off, so the served sibling paths and signature are not yet
-checked by the client).
+## Seeding a drive by key on the DHT
+
+`Seed.serveDriveNet(metadir, blobdir)` announces the drive on the public
+DHT and serves it to any peer that finds it by key:
+
+- find the `topic` (the discovery key of the meta feed) through the
+  routing table, then `FIND_PEER` to each node closest to it; the token in
+  the reply goes **in the request header** between `to` and `command`, and
+  the signed message is `NS_ANNOUNCE || BLAKE2b(target || id || token ||
+  peer || refresh)`.  Without the token header the request is dropped
+  before the signature is even checked;
+- advertise the addresses the kernel picks for the DHT (the `local` address
+  of a bootstrap dial), plus loopback.  `/net/ipselftab` also lists the
+  broadcast, network and multicast entries; advertising those made clients
+  handshake to `192.168.2.255`;
+- answer `PEER_HANDSHAKE` (command 2) as a Noise IK responder and reply with
+  a `noisePayload` carrying our `udx` id, secretstream version and
+  addresses.  The reply goes to the datagram's **source**, not the request
+  header's `to` field, which is where the query was addressed;
+- the client holepunches and opens a UDX stream; attach it and run the
+  secretstream responder, then `hx_serve_udx` matches each protomux channel
+  to a feed by discovery key, so a drive's meta and blob feeds share one
+  connection.
+
+Verified on dev9p (two machines, seed announced, client opened by key):
+
+```
+new: 0
+add: 0
+publish: 0
+key: 4895e55233e228dafeb8cc17eb1065b31a776c31498f9e724e4e8b8687c32b87
+serve: 1
+open: 1
+hello: 68656c6c6f206e65740a          ("hello net\n")
+list: [hello.txt]
+stat: 10 0 0
+```
+
+The same run over TCP (`Seed.serveDrive` + `Remote`) reads the drive with
+two files and a subdirectory:
+
+```
+addr: tcp!127.0.0.1!34995
+open: 1
+hello: 68656c6c6f2064726976650a      ("hello drive\n")
+a: 6161610a                          ("aaa\n")
+list: [hello.txt sub]
+stat: 12 0 0
+```
+
+### Traps that cost time
+
+- hyper's `compact-encoding` `uint` is one byte up to `0xfc`, then
+  `0xfd`/`0xfe`/`0xff` plus little-endian bytes — not LEB128.  A LEB128
+  udx id made the client read only its first byte and address every packet
+  to an id nobody had attached.
+- `rfork(RFPROC|RFMEM)` shares the data segment but every proc gets its own
+  **stack segment**.  A `Udx` on `serveudx`'s stack meant the reader proc
+  queued received datagrams into its private copy of `u->raw` while the
+  main proc drained a different, always-empty queue: only the packet
+  injected by hand was ever processed.  Anything a reader proc touches must
+  be heap.
+- a UDP socket reports an earlier send's ICMP unreachable on the next read.
+  The reader treated any error as end-of-link and set `rdead`, so one stale
+  destination killed a live connection whose peer was still retransmitting.
 
 The helper is located through `$o9hxdrive` first, then `/bin/o9hxdrive`,
 `$home/bin/o9hxdrive` and `$home/bin/$objtype/o9hxdrive`, so a user install
@@ -293,3 +353,6 @@ same drive (`hello from swarm`, `big.bin` 200000, `index.html` 19).
   can be used
 - the drive sync waits on the peer's manifest; a slow or absent peer shows
   up as `swarm: giving up: no reachable peer`
+- seeding by key means the same program publishes, announces and reads
+  back; a seed left running after its program exits is still possible when
+  it is inside a long serve loop, so `close()` is the reliable stop
