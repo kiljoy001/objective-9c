@@ -672,9 +672,11 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 	u8 ns[32], peer[600], msg[1024], hash[32], signable[64];
 	u8 sm[128], val[700];
 	char uaddr[192];
+	DHTAddr to;
 	DHTReply r;
+	Punch *p;
 	uvlong smlen;
-	int o, n, i;
+	int o, n, i, fd, attempt, ok;
 
 	if(nrelays < 0 || nrelays > 32){
 		snprint(err, errlen, "announce: bad relay count");
@@ -684,29 +686,34 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 		snprint(uaddr, sizeof uaddr, "%s", nodeaddr);
 	else
 		snprint(uaddr, sizeof uaddr, "udp!%s", nodeaddr);
-	/* FIND_PEER (hyperdht's command 2, not internal): token and id.
-	 * One-shot UDP queries fail often enough to be worth retrying. */
-	{
-		int attempt, ok;
-
-		ok = 0;
-		memset(&r, 0, sizeof r);
-		for(attempt = 0; attempt < 4 && !ok; attempt++){
-			if(dht_request(uaddr, 2, 0, topic, nil, 0, &r, err,
-				errlen) < 0)
-				continue;
-			if(r.hasid && r.hastoken)
-				ok = 1;
-			else {
-				dht_freereply(&r);
-				memset(&r, 0, sizeof r);
-			}
+	/*
+	 * The token is bound to the source socket, and a query2() dial
+	 * would use a fresh one, so both queries go through the same punch
+	 * socket.
+	 */
+	if(connectudp(uaddr, &to, &fd, err, errlen) < 0)
+		return -1;
+	close(fd);
+	p = punch_open("udp!*!0", err, errlen);
+	if(p == nil)
+		return -1;
+	ok = 0;
+	memset(&r, 0, sizeof r);
+	for(attempt = 0; attempt < 3 && !ok; attempt++){
+		if(dht_request_punch(p, &to, 2, 0, topic, nil, 0, &r, err,
+			errlen) < 0)
+			continue;
+		if(r.hasid && r.hastoken)
+			ok = 1;
+		else {
+			dht_freereply(&r);
+			memset(&r, 0, sizeof r);
 		}
-		if(!ok){
-			snprint(err, errlen, "announce: no id or token: %s",
-				r.hasid ? "" : "no id");
-			return -1;
-		}
+	}
+	if(!ok){
+		punch_free(p);
+		snprint(err, errlen, "announce: no id or token");
+		return -1;
 	}
 
 	o = 0;
@@ -736,6 +743,7 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 	memmove(signable + 32, hash, 32);
 	if(crypto_sign(sm, &smlen, signable, 64, sk) != 0){
 		dht_freereply(&r);
+		punch_free(p);
 		snprint(err, errlen, "announce: signature failed");
 		return -1;
 	}
@@ -748,8 +756,11 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 	memmove(val + o, sm, 64);
 	o += 64;
 
-	if(dht_request(uaddr, 4, 0, topic, val, o, &r, err, errlen) < 0)
+	if(dht_request_punch(p, &to, 4, 0, topic, val, o, &r, err, errlen) < 0){
+		punch_free(p);
 		return -1;
+	}
+	punch_free(p);
 	if(r.error != 0){
 		snprint(err, errlen, "announce rejected: %llud", r.error);
 		dht_freereply(&r);
