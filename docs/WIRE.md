@@ -304,6 +304,11 @@ mk
 mk install          # o9c, o9.h, libo9.a and the stdlib
 ```
 
+When the object list in the mkfile shrinks (a module removed), `ar` refuses
+to update an existing `libo9.a` — it reports a duplicate symbol from the old
+member and leaves the archive alone, so the link silently uses stale code.
+Remove it first: `rm -f libo9.a; mk libo9.a`.
+
 Connect tracing is silent by default; set `o9hxdebug=1` (or
 `O9HXDEBUG=1`) to see the DHT/punch stages (`punchsample`, `punched from …`,
 retries).  The seed writes its own trace to `/tmp/o9hx-seed.log`.
