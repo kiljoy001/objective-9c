@@ -378,13 +378,33 @@ offline misses: 0
 `CachedSwarm.range(path, off, len)` answers from the cached body (fetching
 it whole once on a miss), so sub-range reads work offline too.
 
+`stdlib/blockcache.o9` adds `BlockStore` and `PagedDrive(key, dir, peers,
+65536)`.  A drive stores a file in 64 KiB blocks, so a block read is one
+`range` call and the pool's cursor sends each block to the next peer —
+block-level distribution over the existing API.  Blocks are cached per
+(key, path, index), so a random read of a large file costs one block, and a
+`PagedDrive` built with `peers = 0` serves whatever is cached with no
+network:
+
+```
+peers: 2
+head: 30313233343536373839616263646566...      ("0123456789abcdef" x4)
+all: 700000        same: 0
+off peers: 0
+off all: 700000    off same: 0
+off range same: 0
+```
+
 ## Limits
 
 - read-only: no writes or patch signatures yet
 - one peer answers a given read: `PeerPool` holds several connections and
   fails over, but a read is not split across peers (no block scheduler)
-- no block/bitfield store, no request pipelining, no live replication of
-  appends, no encrypted drives or capability keys, no version checkout
+- block reads are distributed but sequential: the client serialises calls,
+  so a file is fetched block by block across peers, never in parallel
+- no hypercore-level block/bitfield store (the cache is per drive path);
+  no request pipelining, no live replication of appends, no encrypted
+  drives or capability keys, no version checkout
 - `hxdial` needs an address; `hxswarm` discovers by key
 - the drive sync waits on the peer's manifest; a slow or absent peer shows
   up as `swarm: giving up: no reachable peer`
