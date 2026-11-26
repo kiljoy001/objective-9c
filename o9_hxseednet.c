@@ -69,43 +69,70 @@ be32(int fd, ulong v)
 	return 0;
 }
 
+/* compact-encoding's uint: <=0xfc one byte, else 0xfd/0xfe/0xff + LE */
 static int
 putvar(u8 *p, uvlong v)
 {
-	int o;
+	int i;
 
-	o = 0;
-	do {
-		u8 c = v & 0x7f;
-		v >>= 7;
-		if(v != 0)
-			c |= 0x80;
-		p[o++] = c;
-	} while(v != 0);
-	return o;
+	if(v <= 0xfc){
+		p[0] = v;
+		return 1;
+	}
+	if(v <= 0xffff){
+		p[0] = 0xfd;
+		p[1] = v;
+		p[2] = v >> 8;
+		return 3;
+	}
+	if(v <= 0xffffffffULL){
+		p[0] = 0xfe;
+		for(i = 0; i < 4; i++)
+			p[1+i] = v >> (8*i);
+		return 5;
+	}
+	p[0] = 0xff;
+	for(i = 0; i < 8; i++)
+		p[1+i] = v >> (8*i);
+	return 9;
 }
 
 static int
 getvar(u8 *p, int n, uvlong *v)
 {
-	uvlong x;
-	int i, c;
+	int i;
 
-	x = 0;
-	for(i = 0; i < 10; i++){
-		if(i >= n)
+	if(n < 1)
+		return -1;
+	if(p[0] <= 0xfc){
+		*v = p[0];
+		return 1;
+	}
+	if(p[0] == 0xfd){
+		if(n < 3)
 			return -1;
-		c = p[i];
-		x |= (uvlong)(c & 0x7f) << (7*i);
-		if((c & 0x80) == 0){
-			*v = x;
-			return i + 1;
-		}
+		*v = p[1] | p[2] << 8;
+		return 3;
+	}
+	if(p[0] == 0xfe){
+		if(n < 5)
+			return -1;
+		*v = 0;
+		for(i = 0; i < 4; i++)
+			*v |= (uvlong)p[1+i] << (8*i);
+		return 5;
+	}
+	if(p[0] == 0xff){
+		if(n < 9)
+			return -1;
+		*v = 0;
+		for(i = 0; i < 8; i++)
+			*v |= (uvlong)p[1+i] << (8*i);
+		return 9;
 	}
 	return -1;
 }
 
-/* raw UDP for the punch socket: the UDX header carries the address */
 static int
 netlocal(Net *n)
 {
