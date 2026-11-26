@@ -4,6 +4,6 @@
 struct HCFeed;
 
 int	seednet_serve(struct HCFeed **feeds, int nfeeds, int *stop,
-		char *err, int errlen);
+		int *ready, char *err, int errlen);
 
 #endif

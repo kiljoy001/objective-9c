@@ -51,24 +51,6 @@ put32(u8 *p, uint v)
 	return 4;
 }
 
-static int
-be32(int fd, ulong v)
-{
-	u8 b[4];
-	int got, m;
-
-	b[0] = v >> 24;
-	b[1] = v >> 16;
-	b[2] = v >> 8;
-	b[3] = v;
-	for(got = 0; got < 4; got += m){
-		m = write(fd, b + got, 4 - got);
-		if(m <= 0)
-			return -1;
-	}
-	return 0;
-}
-
 /* compact-encoding's uint: <=0xfc one byte, else 0xfd/0xfe/0xff + LE */
 static int
 putvar(u8 *p, uvlong v)
@@ -591,7 +573,8 @@ handleq(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
  * handshakes, and switch to UDX when the client reaches us.
  */
 int
-seednet_serve(HCFeed **feeds, int nfeeds, int *stop, char *err, int errlen)
+seednet_serve(HCFeed **feeds, int nfeeds, int *stop, int *ready,
+	char *err, int errlen)
 {
 	Net n;
 	DHT *d;
@@ -646,11 +629,9 @@ seednet_serve(HCFeed **feeds, int nfeeds, int *stop, char *err, int errlen)
 		return -1;
 	}
 	fprint(2, "seed: announced\n");
-	/* the parent can start the client now that the topic is live */
-	if(be32(1, 0) < 0 || be32(1, 0) < 0 || be32(1, getpid()) < 0){
-		snprint(err, errlen, "seed: reply failed");
-		return -1;
-	}
+	/* The topic is live: the caller may start looking for it now. */
+	if(ready != nil)
+		*ready = 1;
 
 	for(;;){
 		DHTAddr from;

@@ -167,8 +167,7 @@ seedproc(void *v)
 		if(blob != nil)
 			feeds[nf++] = blob;
 		snprint(j->addr, sizeof j->addr, "dht");
-		j->ready = 1;
-		if(seednet_serve(feeds, nf, &j->done, j->status,
+		if(seednet_serve(feeds, nf, &j->done, &j->ready, j->status,
 		    sizeof j->status) < 0 && j->status[0] == 0)
 			snprint(j->status, sizeof j->status, "seed: dht serve failed");
 	}else
