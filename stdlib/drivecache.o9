@@ -22,7 +22,7 @@ class DriveCache {
     }
 
     internal method string keydir() {
-        return cat(root, "/", key);
+        return cat(cat(root, "/"), key);
     }
 
     // One file per (kind, path).  The kind keeps a file named "/x" apart
@@ -30,7 +30,7 @@ class DriveCache {
     internal method string fileFor(string kind, string path) {
         Bytes b = new Bytes("");
         b.setText(cat(kind, path));
-        return cat(keydir(), "/", b.hex());
+        return cat(cat(keydir(), "/"), b.hex());
     }
 
     method bool has(string kind, string path) {
