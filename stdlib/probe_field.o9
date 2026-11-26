@@ -1,0 +1,19 @@
+import "string.o9";
+
+function HyperParseIntRaw(string s) int64 {
+    int64 out = 0;
+    c {
+        char *p = o9_string_data(s);
+        if(p != nil)
+            out = strtoll(p, nil, 10);
+    }
+    return out;
+}
+
+main {
+    String st = new String("10 0 0");
+    string sf = st.field(" ", 0);
+    int64 size = HyperParseIntRaw(sf);
+    int64 direct = HyperParseIntRaw(st.field(" ", 0));
+    print("size ", size, " direct ", direct, "\n");
+}
