@@ -3,7 +3,7 @@
 
 struct HCFeed;
 
-int	seednet_serve(struct HCFeed **feeds, int nfeeds, char *parentpid,
+int	seednet_serve(struct HCFeed **feeds, int nfeeds, int *stop,
 		char *err, int errlen);
 
 #endif

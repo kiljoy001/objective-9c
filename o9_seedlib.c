@@ -1,0 +1,240 @@
+#include <u.h>
+#include <libc.h>
+#include "tweetnacl_p9.h"
+#include "o9_hcwire.h"
+#include "o9_hypercore.h"
+#include "o9_hxseednet.h"
+#include "o9_hxenv.h"
+#include "o9_seedlib.h"
+
+/*
+ * A drive server the program starts in its own process: Seed.serve opens
+ * the feed, announces it over TCP (or the DHT), tells the caller what it
+ * bound, then serves until seed_stop.  No o9hxseed, no pipe protocol, no
+ * parent-liveness polling -- the proc dies with the program.
+ */
+
+struct SeedJob {
+	char	meta[512];
+	char	blob[512];	/* empty: a raw feed */
+	char	want[128];	/* announce address, or "dht" */
+	char	addr[128];	/* what was bound */
+	char	status[160];	/* empty when ready, else the failure */
+	int	ready;
+	int	done;		/* seed_stop */
+	int	exited;
+};
+
+static int
+snote(void *v, char *msg)
+{
+	USED(v);
+	return msg != nil && strcmp(msg, "alarm") == 0;
+}
+
+static void
+seedfail(SeedJob *j, char *what)
+{
+	snprint(j->status, sizeof j->status, "%s: %r", what);
+	j->ready = 1;
+}
+
+static int
+localaddr(char *dir, char *out, int outlen)
+{
+	char path[128], buf[128];
+	int fd, n;
+
+	snprint(path, sizeof path, "%s/local", dir);
+	fd = open(path, OREAD);
+	if(fd < 0)
+		return -1;
+	n = read(fd, buf, sizeof buf - 1);
+	close(fd);
+	if(n <= 0)
+		return -1;
+	buf[n] = 0;
+	while(n > 0 && (buf[n-1] == '\n' || buf[n-1] == 0))
+		buf[--n] = 0;
+	snprint(out, outlen, "tcp!%s", buf);
+	return 0;
+}
+
+typedef struct ConnJob ConnJob;
+struct ConnJob {
+	int	fd;
+	HCFeed	*meta;
+	HCFeed	*blob;
+};
+
+static void
+connproc(void *v)
+{
+	ConnJob *c;
+	char err[160];
+
+	c = v;
+	if(c->blob != nil){
+		if(hx_serve_drive(c->fd, c->meta, c->blob, err, sizeof err) < 0)
+			fprint(2, "seed: %s\n", err);
+	}else if(hx_serve(c->fd, c->meta, err, sizeof err) < 0)
+		fprint(2, "seed: %s\n", err);
+	close(c->fd);
+	free(c);
+}
+
+static void
+seedtcp(SeedJob *j, HCFeed *meta, HCFeed *blob)
+{
+	char dir[64], ndir[64];
+	int ctl, lfd, fd, cfd;
+
+	ctl = announce(j->want, dir);
+	if(ctl < 0){
+		seedfail(j, "announce");
+		return;
+	}
+	if(localaddr(dir, j->addr, sizeof j->addr) < 0){
+		snprint(j->status, sizeof j->status, "seed: no local address: %r");
+		j->ready = 1;
+		close(ctl);
+		return;
+	}
+	j->ready = 1;
+	for(;;){
+		ConnJob *c;
+
+		alarm(2000);
+		lfd = listen(dir, ndir);
+		alarm(0);
+		if(j->done)
+			break;
+		if(lfd < 0)
+			continue;
+		fd = accept(lfd, ndir);
+		close(lfd);
+		if(fd < 0)
+			continue;
+		/*
+		 * The proc shares this fd table, so give the connection its
+		 * own reference before handing it over.
+		 */
+		cfd = dup(fd);
+		close(fd);
+		if(cfd < 0)
+			continue;
+		c = mallocz(sizeof *c, 1);
+		if(c == nil){
+			close(cfd);
+			continue;
+		}
+		c->fd = cfd;
+		c->meta = meta;
+		c->blob = blob;
+		if(hx_spawn(connproc, c, 32768, nil) < 0){
+			close(cfd);
+			free(c);
+		}
+	}
+	close(ctl);
+}
+
+static void
+seedproc(void *v)
+{
+	SeedJob *j;
+	HCFeed *meta, *blob;
+
+	j = v;
+	hx_notify_once(snote);
+	if(hc_open(&meta, j->meta) < 0){
+		seedfail(j, "seed: cannot open the meta feed");
+		j->exited = 1;
+		return;
+	}
+	blob = nil;
+	if(j->blob[0] != 0 && hc_open(&blob, j->blob) < 0){
+		seedfail(j, "seed: cannot open the blob feed");
+		j->exited = 1;
+		return;
+	}
+	if(strcmp(j->want, "dht") == 0){
+		HCFeed *feeds[2];
+		int nf;
+
+		feeds[0] = meta;
+		nf = 1;
+		if(blob != nil)
+			feeds[nf++] = blob;
+		snprint(j->addr, sizeof j->addr, "dht");
+		j->ready = 1;
+		if(seednet_serve(feeds, nf, &j->done, j->status,
+		    sizeof j->status) < 0 && j->status[0] == 0)
+			snprint(j->status, sizeof j->status, "seed: dht serve failed");
+	}else
+		seedtcp(j, meta, blob);
+	j->exited = 1;
+}
+
+SeedJob*
+seed_start(char *metadir, char *blobdir, char *addr, char *err, int errlen)
+{
+	SeedJob *j;
+	int i;
+
+	if(metadir == nil || metadir[0] == 0){
+		snprint(err, errlen, "seed: no feed");
+		return nil;
+	}
+	j = mallocz(sizeof *j, 1);
+	if(j == nil){
+		snprint(err, errlen, "seed: %r");
+		return nil;
+	}
+	snprint(j->meta, sizeof j->meta, "%s", metadir);
+	if(blobdir != nil)
+		snprint(j->blob, sizeof j->blob, "%s", blobdir);
+	snprint(j->want, sizeof j->want, "%s",
+		addr != nil && addr[0] != 0 ? addr : "dht");
+	if(hx_spawn(seedproc, j, 65536, nil) < 0){
+		snprint(err, errlen, "seed: %r");
+		free(j);
+		return nil;
+	}
+	for(i = 0; i < 500 && !j->ready; i++)
+		sleep(10);
+	if(!j->ready){
+		snprint(err, errlen, "seed: no answer from the server proc");
+		j->done = 1;
+		free(j);
+		return nil;
+	}
+	if(j->status[0] != 0){
+		snprint(err, errlen, "%s", j->status);
+		j->done = 1;
+		free(j);
+		return nil;
+	}
+	return j;
+}
+
+void
+seed_stop(SeedJob *j)
+{
+	int i;
+
+	if(j == nil)
+		return;
+	j->done = 1;
+	for(i = 0; i < 600 && !j->exited; i++)
+		sleep(10);
+	/* A proc that has not noticed yet must not see a freed struct. */
+	if(j->exited)
+		free(j);
+}
+
+char*
+seed_addr(SeedJob *j)
+{
+	return j != nil ? j->addr : nil;
+}

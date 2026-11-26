@@ -333,7 +333,8 @@ RUNTIME_OBJ=\
 	o9_punch.$O\
 	o9_holepunch.$O\
 	o9_hswarm.$O\
-	o9_seedproc.$O\
+	o9_hxseednet.$O\
+	o9_seedlib.$O\
 	tweetnacl_p9.$O\
 	monocypher.$O\
 
@@ -456,10 +457,9 @@ o9hxseed.$O:	o9hxseed.c o9_hcwire.h o9_hypercore.h o9_hxseednet.h monocypher.h t
 o9_hxseednet.$O:	o9_hxseednet.c o9_hxseednet.h o9_hcwire.h o9_dht.h o9_punch.h o9_udx9.h o9_holepunch.h o9_hypercore.h monocypher.h tweetnacl_p9.h
 	$CC -DMONO_PLAN9 o9_hxseednet.c
 
-HXSEEDOBJ=o9hxseed.$O o9_hxseednet.$O $HXWIRELIB
+o9_seedlib.$O:	o9_seedlib.c o9_seedlib.h o9_hxseednet.h o9_hcwire.h o9_hypercore.h o9_hxenv.h tweetnacl_p9.h
+	$CC -DMONO_PLAN9 o9_seedlib.c
 
-o9hxseed:V: $HXSEEDOBJ
-	$LD -o o9hxseed $HXSEEDOBJ /$objtype/lib/libndb.a
 
 o9_hswarm.$O:	o9_hswarm.c o9_hswarm.h o9_dht.h o9_udx9.h o9_punch.h o9_holepunch.h o9_noise.h o9_secretstream.h o9_protomux.h o9_hdrive.h o9_hcwire.h monocypher.h tweetnacl_p9.h
 	$CC -DMONO_PLAN9 o9_hswarm.c
@@ -517,7 +517,7 @@ libo9.a:	$RUNTIME_OBJ $LIBTAB_OBJ
 	ar r libo9.a $RUNTIME_OBJ $LIBTAB_OBJ
 
 # === install ===
-install:V: o9c libo9.a o9hxseed
+install:V: o9c libo9.a
 	if(! cp o9c/o9c /$objtype/bin/o9c) echo 'warning: could not install /'$objtype'/bin/o9c; using /bin/o9c' >[1=2]
 	if(! cp o9c/o9c /bin/o9c){
 		echo 'warning: could not install /bin/o9c; using '$home'/bin/'$objtype'/o9c' >[1=2]
@@ -527,12 +527,6 @@ install:V: o9c libo9.a o9hxseed
 		chmod +x $home/bin/$objtype/o9c
 	}
 	if(test -e /bin/o9c) chmod +x /bin/o9c
-	if(! cp o9hxseed /bin/o9hxseed){
-		echo 'warning: could not install /bin/o9hxseed; using '$home'/bin/o9hxseed' >[1=2]
-		if(! test -d $home/bin) mkdir $home/bin
-		cp o9hxseed $home/bin/o9hxseed
-		chmod +x $home/bin/o9hxseed
-	}
 	if(! cp o9build /rc/bin/o9build){
 		echo 'warning: could not install /rc/bin/o9build; using '$home'/bin/rc/o9build' >[1=2]
 		if(! test -d $home/bin) mkdir $home/bin

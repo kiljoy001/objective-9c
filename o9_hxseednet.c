@@ -591,12 +591,12 @@ handleq(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
  * handshakes, and switch to UDX when the client reaches us.
  */
 int
-seednet_serve(HCFeed **feeds, int nfeeds, char *parentpid, char *err, int errlen)
+seednet_serve(HCFeed **feeds, int nfeeds, int *stop, char *err, int errlen)
 {
 	Net n;
 	DHT *d;
 	u8 topic[32], big[2048];
-	int i, pfd;
+	int i;
 
 	memset(&n, 0, sizeof n);
 	if(nfeeds <= 0 || nfeeds > 2){
@@ -652,14 +652,11 @@ seednet_serve(HCFeed **feeds, int nfeeds, char *parentpid, char *err, int errlen
 		return -1;
 	}
 
-	pfd = atoi(parentpid);
 	for(;;){
-		char path[64];
 		DHTAddr from;
 		int r;
 
-		snprint(path, sizeof path, "/proc/%d/status", pfd);
-		if(access(path, AEXIST) != 0)
+		if(stop != nil && *stop)
 			return 0;
 		r = punch_recv(n.punch, &from, big, sizeof big, 1000);
 		if(r <= 0)

@@ -11,7 +11,7 @@
 #include "o9_nstream.h"
 #include "o9_hclient.h"
 #include "o9_hswarm.h"
-#include "o9_seedproc.h"
+#include "o9_seedlib.h"
 #include "o9_hcwire.h"
 #include "o9_hxenv.h"
 #include "o9.h"
@@ -854,85 +854,87 @@ o9_hx_range(vlong h, O9String *path, vlong off, vlong len)
 
 enum { MaxSeed = 4, MaxFeed = 4 };
 
-static int seeds[MaxSeed];
-static int seedpids[MaxSeed];
-static char seedaddrs[MaxSeed][128];
+static SeedJob *seeds[MaxSeed];
 static void *feeds[MaxFeed];
 static char seederr[256];
 static char feederr[256];
 
+/* One slot for the server; nil on failure with the reason in seederr. */
+static int
+seednews(SeedJob *j)
+{
+	int i;
+
+	if(j == nil)
+		return -1;
+	for(i = 0; i < MaxSeed; i++)
+		if(seeds[i] == nil){
+			seeds[i] = j;
+			return i;
+		}
+	seed_stop(j);
+	snprint(seederr, sizeof seederr, "seed: too many servers");
+	return -1;
+}
+
 vlong
 o9_hx_seedserve(O9String *dir, O9String *addr)
 {
-	char out[128];
-	int fd, pid, i;
+	SeedJob *j;
+	char err[256];
 
 	if(dir == nil || addr == nil){
 		snprint(seederr, sizeof seederr, "seed: missing feed directory or address");
 		return -1;
 	}
-	for(i = 0; i < MaxSeed; i++)
-		if(seeds[i] == 0)
-			break;
-	if(i == MaxSeed){
-		snprint(seederr, sizeof seederr, "seed: too many servers");
+	err[0] = 0;
+	j = seed_start(o9_string_data(dir), nil, o9_string_data(addr),
+		err, sizeof err);
+	if(j == nil){
+		snprint(seederr, sizeof seederr, "%s", err);
 		return -1;
 	}
-	pid = -1;
-	fd = seed_spawn(o9_string_data(dir), nil, o9_string_data(addr),
-		out, sizeof out, &pid);
-	if(fd < 0){
-		snprint(seederr, sizeof seederr, "%r");
-		return -1;
-	}
-	seeds[i] = fd + 1;
-	seedpids[i] = pid;
-	snprint(seedaddrs[i], sizeof seedaddrs[i], "%s", out);
-	return i;
+	return seednews(j);
 }
 
 vlong
 o9_hx_seeddrive(O9String *metadir, O9String *blobdir, O9String *addr)
 {
-	char out[128];
-	int fd, pid, i;
+	SeedJob *j;
+	char err[256];
 
 	if(metadir == nil || blobdir == nil || addr == nil){
 		snprint(seederr, sizeof seederr, "seed: missing directories or address");
 		return -1;
 	}
-	for(i = 0; i < MaxSeed; i++)
-		if(seeds[i] == 0)
-			break;
-	if(i == MaxSeed){
-		snprint(seederr, sizeof seederr, "seed: too many servers");
+	err[0] = 0;
+	j = seed_start(o9_string_data(metadir), o9_string_data(blobdir),
+		o9_string_data(addr), err, sizeof err);
+	if(j == nil){
+		snprint(seederr, sizeof seederr, "%s", err);
 		return -1;
 	}
-	pid = -1;
-	fd = seed_spawn(o9_string_data(metadir), o9_string_data(blobdir),
-		o9_string_data(addr), out, sizeof out, &pid);
-	if(fd < 0){
-		snprint(seederr, sizeof seederr, "%r");
+	return seednews(j);
+}
+
+vlong
+o9_hx_seednet(O9String *metadir, O9String *blobdir)
+{
+	SeedJob *j;
+	char err[256];
+
+	if(metadir == nil || blobdir == nil){
+		snprint(seederr, sizeof seederr, "seed: missing directories");
 		return -1;
 	}
-	seeds[i] = fd + 1;
-	seedpids[i] = pid;
-	snprint(seedaddrs[i], sizeof seedaddrs[i], "%s", out);
-	return i;
-}
-
-O9String*
-o9_hx_seedaddr(vlong h)
-{
-	if(h < 0 || h >= MaxSeed || seeds[h] == 0)
-		return nil;
-	return o9_string_new(seedaddrs[h], strlen(seedaddrs[h]));
-}
-
-O9String*
-o9_hx_seederr(void)
-{
-	return o9_string_new(seederr, strlen(seederr));
+	err[0] = 0;
+	j = seed_start(o9_string_data(metadir), o9_string_data(blobdir),
+		"dht", err, sizeof err);
+	if(j == nil){
+		snprint(seederr, sizeof seederr, "%s", err);
+		return -1;
+	}
+	return seednews(j);
 }
 
 vlong
@@ -940,13 +942,30 @@ o9_hx_seedclose(vlong h)
 {
 	if(h < 0 || h >= MaxSeed)
 		return -1;
-	if(seeds[h] != 0){
-		seed_stop(seeds[h] - 1, seedpids[h]);
-		seeds[h] = 0;
-		seedpids[h] = 0;
-		seedaddrs[h][0] = 0;
+	if(seeds[h] != nil){
+		seed_stop(seeds[h]);
+		seeds[h] = nil;
 	}
 	return 0;
+}
+
+O9String*
+o9_hx_seedaddr(vlong h)
+{
+	char *a;
+
+	if(h < 0 || h >= MaxSeed || seeds[h] == nil)
+		return nil;
+	a = seed_addr(seeds[h]);
+	if(a == nil)
+		return nil;
+	return o9_string_new(a, strlen(a));
+}
+
+O9String*
+o9_hx_seederr(void)
+{
+	return o9_string_new(seederr, strlen(seederr));
 }
 
 vlong
@@ -1023,34 +1042,4 @@ o9_hx_feedclose(vlong h)
 		feeds[h] = nil;
 	}
 	return 0;
-}
-
-vlong
-o9_hx_seednet(O9String *metadir, O9String *blobdir)
-{
-	char out[128];
-	int fd, pid, i;
-
-	if(metadir == nil || blobdir == nil){
-		snprint(seederr, sizeof seederr, "seed: missing directories");
-		return -1;
-	}
-	for(i = 0; i < MaxSeed; i++)
-		if(seeds[i] == 0)
-			break;
-	if(i == MaxSeed){
-		snprint(seederr, sizeof seederr, "seed: too many servers");
-		return -1;
-	}
-	pid = -1;
-	fd = seed_spawn_dht(o9_string_data(metadir), o9_string_data(blobdir),
-		out, sizeof out, &pid);
-	if(fd < 0){
-		snprint(seederr, sizeof seederr, "%r");
-		return -1;
-	}
-	seeds[i] = fd + 1;
-	seedpids[i] = pid;
-	snprint(seedaddrs[i], sizeof seedaddrs[i], "dht");
-	return i;
 }
