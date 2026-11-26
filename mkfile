@@ -442,10 +442,7 @@ HXWIRELIB=o9_hswarm.$O o9_hypercore.$O o9_noise.$O o9_secretstream.$O \
 	o9_hdrive.$O o9_dht.$O o9_udx9.$O o9_punch.$O o9_holepunch.$O \
 	tweetnacl_p9.$O monocypher.$O
 
-HXWIREOBJ=o9hxdrive.$O o9_hswarm.$O o9_noise.$O o9_secretstream.$O \
-	o9_nstream.$O o9_protomux.$O o9_hcwire.$O o9_hyperbee.$O \
-	o9_hdrive.$O o9_dht.$O o9_udx9.$O o9_punch.$O o9_holepunch.$O \
-	tweetnacl_p9.$O monocypher.$O
+HXWIREOBJ=o9hxdrive.$O $HXWIRELIB
 
 o9hxdrive:V: $HXWIREOBJ
 	$LD -o o9hxdrive $HXWIREOBJ /$objtype/lib/libndb.a
