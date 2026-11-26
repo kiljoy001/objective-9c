@@ -30,7 +30,7 @@ main(void)
 		exits("create");
 	}
 	memmove(key, f->key, 32);
-	memmove(disc, disc, 32);
+	memmove(disc, f->discovery, 32);
 	hc_close(f);
 	print("feed key %H\n", key, 32);
 
