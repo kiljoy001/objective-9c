@@ -80,6 +80,8 @@ void	dht_init(DHT*);
 void	dht_setyield(void (*)(void*), void*);
 void	dht_idfromaddr(u8 out[32], DHTAddr*);
 int	dht_lookup(DHT*, u8 target[32], DHTNode *out, int max, char *err, int errlen);
+int	dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
+		DHTAddr *relays, int nrelays, char *err, int errlen);
 int	dht_lookup_topic(DHT*, u8 target[32], DHTPeer *peers, int maxpeers,
 		DHTNode *nodes, int maxnodes, char *err, int errlen);
 void	dht_freepeers(DHTPeer *peers, int n);

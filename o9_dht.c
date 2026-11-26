@@ -654,3 +654,85 @@ dht_lookup_topic(DHT *d, u8 target[32], DHTPeer *peers, int maxpeers,
 	free(found);
 	return nfound;
 }
+
+
+/*
+ * Announce a peer under a topic.  The signature binds the record to the
+ * node's id and token, so a FIND_NODE reply comes first:
+ *
+ *   signable = NS_ANNOUNCE || BLAKE2b(topic || id || token || peer || refresh)
+ *   value    = flags(peer|signature) || peer || signature
+ *
+ * "peer" is publicKey, relay count, then the addresses.
+ */
+int
+dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
+	DHTAddr *relays, int nrelays, char *err, int errlen)
+{
+	u8 ns[32], peer[600], msg[1024], hash[32], signable[64];
+	u8 sm[128], val[700];
+	DHTReply r;
+	uvlong smlen;
+	int o, n, i;
+
+	if(nrelays < 0 || nrelays > 32){
+		snprint(err, errlen, "announce: bad relay count");
+		return -1;
+	}
+	if(dht_findnode(nodeaddr, topic, &r, err, errlen) < 0)
+		return -1;
+	if(!r.hasid || !r.hastoken){
+		dht_freereply(&r);
+		snprint(err, errlen, "announce: no id or token");
+		return -1;
+	}
+
+	o = 0;
+	memmove(peer + o, pk, 32);
+	o += 32;
+	o += putuint(peer + o, nrelays);
+	for(i = 0; i < nrelays; i++){
+		memmove(peer + o, relays[i].ip, 4);
+		peer[o+4] = relays[i].port;
+		peer[o+5] = relays[i].port >> 8;
+		o += 6;
+	}
+	n = o;
+
+	o = 0;
+	memmove(msg + o, topic, 32);
+	o += 32;
+	memmove(msg + o, r.id, 32);
+	o += 32;
+	memmove(msg + o, r.token, 32);
+	o += 32;
+	memmove(msg + o, peer, n);
+	o += n;
+	crypto_blake2b(hash, 32, msg, o);
+	dht_namespace(ns, "hyperswarm/dht", 4);
+	memmove(signable, ns, 32);
+	memmove(signable + 32, hash, 32);
+	if(crypto_sign(sm, &smlen, signable, 64, sk) != 0){
+		dht_freereply(&r);
+		snprint(err, errlen, "announce: signature failed");
+		return -1;
+	}
+	dht_freereply(&r);
+
+	o = 0;
+	o += putuint(val + o, 1 | 4);	/* peer | signature */
+	memmove(val + o, peer, n);
+	o += n;
+	memmove(val + o, sm, 64);
+	o += 64;
+
+	if(dht_request(nodeaddr, 4, 0, topic, val, o, &r, err, errlen) < 0)
+		return -1;
+	if(r.error != 0){
+		snprint(err, errlen, "announce rejected: %llud", r.error);
+		dht_freereply(&r);
+		return -1;
+	}
+	dht_freereply(&r);
+	return 0;
+}
