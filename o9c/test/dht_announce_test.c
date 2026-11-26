@@ -33,9 +33,9 @@ main(void)
 	}
 	memmove(key, f->key, 32);
 	memmove(disc, f->discovery, 32);
+	kh = hc_discoveryhex(f);
 	hc_close(f);
 	USED(key);
-	kh = hc_discoveryhex(f);
 	print("feed discovery %s\n", kh);
 	free(kh);
 
