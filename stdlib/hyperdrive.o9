@@ -495,6 +495,27 @@ class LocalDrive {
         return hcdriveread(dir, manifest, path);
     }
 
+    // Same surface as Swarm and Remote: readAll is read() for a local
+    // drive (there is no range builtin for the .tab form), and readText
+    // decodes the hex body.
+    method string readAll(string path) {
+        return read(path);
+    }
+
+    method string readText(string path) {
+        string hex = read(path);
+        Bytes b;
+
+        if(hex == nil) {
+            return nil;
+        }
+        b = new Bytes("");
+        if(!b.fromHex(hex)) {
+            return nil;
+        }
+        return b.text();
+    }
+
     method int64 count() {
         return hcdrivecount(dir, manifest);
     }
