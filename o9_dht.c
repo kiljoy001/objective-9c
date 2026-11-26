@@ -768,3 +768,38 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 	dht_freereply(&r);
 	return 0;
 }
+
+
+/*
+ * Announce to the nodes closest to the topic: a lookup asks those nodes,
+ * so a record left on a far bootstrapper is never seen.
+ */
+int
+dht_announce_topic(DHT *d, u8 *topic, u8 *pk, u8 *sk,
+	DHTAddr *relays, int nrelays, char *err, int errlen)
+{
+	DHTNode nodes[16];
+	char addr[128], e[128];
+	int n, i, ok;
+
+	if(d == nil || topic == nil || pk == nil || sk == nil)
+		return -1;
+	n = dht_lookup(d, topic, nodes, nelem(nodes), err, errlen);
+	if(n < 0)
+		return -1;
+	ok = 0;
+	for(i = 0; i < n && i < 4; i++){
+		addrstr(&nodes[i].addr, addr, sizeof addr);
+		if(dht_announce(addr, topic, pk, sk, relays, nrelays,
+			e, sizeof e) == 0)
+			ok++;
+		else if(err != nil && e[0] != 0 && err[0] == 0)
+			snprint(err, errlen, "%s: %s", addr, e);
+	}
+	if(ok == 0){
+		if(err[0] == 0)
+			snprint(err, errlen, "announce: no node accepted");
+		return -1;
+	}
+	return ok;
+}
