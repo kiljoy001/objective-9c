@@ -128,6 +128,15 @@ class PeerPool {
         return out;
     }
 
+    // The same range read across every connection at once: the client
+    // splits it into one slice per connection and reads them in procs.
+    method string parRange(string path, int64 off, int64 count) {
+        if(handles.Length() == 0) {
+            return nil;
+        }
+        return hxswarmpar(handles[0], path, off, count);
+    }
+
     method string list(string path) {
         int64 i;
         int64 n;

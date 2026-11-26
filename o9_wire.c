@@ -981,6 +981,150 @@ o9_hx_swarmrange(vlong h, O9String *path, vlong off, vlong len)
 	return r;
 }
 
+enum { MaxPar = 4, ParStack = 32768 };
+
+typedef struct ParJob ParJob;
+struct ParJob {
+	void	*conn;
+	int	slot;
+	char	*path;
+	uvlong	off;
+	int	len;
+	uchar	*data;
+	int	got;
+	int	failed;
+	int	done;
+};
+
+static void
+parfetch(void *v)
+{
+	ParJob *j;
+	QLock *l;
+
+	j = v;
+	qlock(&swarmlk);
+	l = swarmiolock(j->slot);
+	qunlock(&swarmlk);
+	j->data = mallocz(j->len > 0 ? j->len : 1, 1);
+	if(l == nil || j->data == nil){
+		j->failed = 1;
+		j->done = 1;
+		return;
+	}
+	qlock(l);
+	if(swarm_range(j->conn, j->path, j->off, j->len, j->data, &j->got) < 0)
+		j->failed = 1;
+	qunlock(l);
+	j->done = 1;
+}
+
+/*
+ * Read a range through every connection that shares the handle's key: the
+ * range is split into contiguous slices, one per connection, each slice is
+ * read in its own proc, and the pieces are returned in order.  This is the
+ * parallel counterpart of o9_hx_swarmrange; with a single connection it is
+ * just a plain read with a proc's worth of overhead.
+ */
+O9String*
+o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len)
+{
+	ParJob job[MaxPar];
+	int slot[MaxPar];
+	void *conn[MaxPar];
+	char canon[65];
+	char *out, *p;
+	static char digit[] = "0123456789abcdef";
+	int i, k, n, per, total, done;
+	uvlong o;
+	O9String *r;
+	void *c;
+
+	if(path == nil || (slot[0] = swarmenter(h, &c)) < 0)
+		return nil;
+	if(off < 0)
+		off = 0;
+	if(len <= 0){
+		swarmleave(slot[0]);
+		return o9_string_new("", 0);
+	}
+	if(len > MaxSwarmRange)
+		len = MaxSwarmRange;
+	qlock(&swarmlk);
+	conn[0] = c;
+	n = 1;
+	snprint(canon, sizeof canon, "%s", swarmkey[slot[0]]);
+	for(i = 0; i < nswarm && n < MaxPar; i++){
+		if(i == slot[0] || swarms[i] == nil || swarmclosing[i])
+			continue;
+		if(strcmp(swarmkey[i], canon) != 0)
+			continue;
+		swarmuse[i]++;
+		slot[n] = i;
+		conn[n] = swarms[i];
+		n++;
+	}
+	qunlock(&swarmlk);
+
+	memset(job, 0, sizeof job);
+	per = ((int)len + n - 1) / n;
+	total = 0;
+	o = off;
+	for(i = 0; i < n; i++){
+		int take;
+
+		take = (int)len - total;
+		if(take > per)
+			take = per;
+		job[i].conn = conn[i];
+		job[i].slot = slot[i];
+		job[i].path = o9_string_data(path);
+		job[i].off = o;
+		job[i].len = take;
+		if(hx_spawn(parfetch, &job[i], ParStack, nil) < 0){
+			job[i].failed = 1;
+			job[i].done = 1;
+		}
+		o += take;
+		total += take;
+	}
+	for(;;){
+		done = 1;
+		for(i = 0; i < n; i++)
+			if(!job[i].done)
+				done = 0;
+		if(done)
+			break;
+		sleep(1);
+	}
+	total = 0;
+	done = 0;
+	for(i = 0; i < n; i++){
+		if(job[i].failed)
+			done = 1;
+		total += job[i].got;
+	}
+	r = nil;
+	if(!done){
+		out = malloc(2*total + 1);
+		if(out != nil){
+			p = out;
+			for(i = 0; i < n; i++)
+				for(k = 0; k < job[i].got; k++){
+					*p++ = digit[(job[i].data[k] >> 4) & 0xf];
+					*p++ = digit[job[i].data[k] & 0xf];
+				}
+			*p = 0;
+			r = o9_string_take(out);
+		}
+	}
+	for(i = 0; i < n; i++)
+		free(job[i].data);
+	for(i = 0; i < n; i++)
+		swarmleave(slot[i]);
+	return r;
+}
+
 O9String*
 o9_hx_swarmerr(vlong h)
 {

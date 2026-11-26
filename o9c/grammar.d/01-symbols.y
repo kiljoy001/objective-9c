@@ -191,6 +191,7 @@ static Builtin builtins[] = {
     {"hxswarmlist","o9_hx_swarmlist",     2, "string", {"int64", "string"}},
     {"hxswarmstat","o9_hx_swarmstat",     2, "string", {"int64", "string"}},
     {"hxswarmrange","o9_hx_swarmrange",   4, "string", {"int64", "string", "int64", "int64"}},
+    {"hxswarmpar", "o9_hx_swarmpar",      4, "string", {"int64", "string", "int64", "int64"}},
     {"hcpublish", "o9_hc_publish",        6, "int64",  {"string", "string", "string", "string", "string", "string"}},
     {"hxseedserve","o9_hx_seedserve",     2, "int64",  {"string", "string"}},
     {"hxseeddrive","o9_hx_seeddrive",     3, "int64",  {"string", "string", "string"}},

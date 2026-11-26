@@ -2,6 +2,7 @@
 import "format.o9";
 import "hyperdrive.o9";
 import "peerpool.o9";
+import "time.o9";
 
 main {
     Task<string> t = spawn FormatHexRaw(getpid());
@@ -40,11 +41,22 @@ main {
         print("r1: ", p.read("/hello.txt"), "\n");
         print("r2: ", p.read("/hello.txt"), "\n");
         print("r3: ", p.read("/hello.txt"), "\n");
+        Time tm = new Time();
+        int64 t0 = tm.nsec();
         string one = p.read("/big.txt");
-        print("big one: ", len(one) / 2, "\n");
+        int64 t1 = tm.nsec();
         string all = p.readAll("/big.txt");
+        int64 t2 = tm.nsec();
+        string par = p.parRange("/big.txt", 0, 700000);
+        int64 t3 = tm.nsec();
+        print("big one: ", len(one) / 2, "\n");
         print("big all: ", len(all) / 2, "\n");
         print("big same: ", cmp(one, all), "\n");
+        print("par len: ", len(par) / 2, "\n");
+        print("par same: ", cmp(par, one), "\n");
+        print("seq ms: ", (t1 - t0) / 1000000, "\n");
+        print("chunk ms: ", (t2 - t1) / 1000000, "\n");
+        print("par ms: ", (t3 - t2) / 1000000, "\n");
         print("list: [", p.list("/"), "]\n");
         print("stat: ", p.stat("/hello.txt"), "\n");
         p.close();
