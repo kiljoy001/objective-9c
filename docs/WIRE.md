@@ -49,11 +49,9 @@ Object surface: `stdlib/noise.o9` (`NoiseStream`), and `stdlib/hyperdrive.o9`
 with `Remote` (peer address) and `Swarm` (key only).  Both expose
 `read`, `list`, `stat`, `range`, `err` and `close`.
 
-`hxswarm` keeps one helper process for the whole program and one drive slot
-in it per key: opening the same key again bumps a refcount and returns the
-same handle, so the DHT walk and punch are paid once per drive rather than
-once per open, and a second drive reuses the same helper instead of starting
-another one.
+`hxswarm` keeps one connection per key in the program: opening the same key
+again bumps a refcount and returns the same handle, so the DHT walk and
+punch are paid once per drive rather than once per open.
 
 ```o9
 Swarm s = new Swarm();
@@ -65,8 +63,8 @@ if(s.open("3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd")) {
 
 ## Process model
 
-The drive client runs inside the program; there is no helper binary on the
-read path.  The wire stack needs two things from its host, and they differ
+Both halves run inside the program: the drive client and the seed.  There is
+no helper binary.  The wire stack needs two things from its host, and they differ
 between a plain process and the threaded runtime, so libo9 asks instead of
 assuming (`o9_hxenv.h`):
 
@@ -97,6 +95,14 @@ exists because the peer's keepalive is a zero-length data frame that needs
 an ack while the program is not touching the drive; a connect also ticks
 the drives already open between its blockings waits (`swarm_setyield`).
 Up to eight drives per program; the ninth open fails.
+
+The seed follows the same shape: `seed_start` fills a job struct with the
+feed paths and the requested address, spawns the proc, and waits for it to
+report what it bound (or why it could not) through that struct; `close()`
+sets a stop flag the listen/punch loops check on their one- or two-second
+tick, and waits for the proc to leave.  An accepted TCP connection gets its
+own proc with a `dup` of the socket, because these procs share the fd
+table.
 
 ## Idle connections
 
@@ -190,9 +196,9 @@ main {
 }
 ```
 
-`Seed.serve` starts the `o9hxseed` helper (announce/listen, one proc per
-connection, exits when the program is gone or `close()` kills it), and
-returns the address actually bound.  `FeedRemote` speaks the client half
+`Seed.serve` starts the server in a proc of the program: it opens the feed,
+announces, reports the address actually bound, and serves — one proc per
+accepted TCP connection — until `close()` sets the stop flag.  `FeedRemote` speaks the client half
 with verification on: the served upgrade is checked against the feed key
 and every block against the served proof.
 
@@ -290,15 +296,11 @@ stat: 12 0 0
   The reader treated any error as end-of-link and set `rdead`, so one stale
   destination killed a live connection whose peer was still retransmitting.
 
-The helper is located through `$o9hxdrive` first, then `/bin/o9hxdrive`,
-`$home/bin/o9hxdrive` and `$home/bin/$objtype/o9hxdrive`, so a user install
-works without root.
-
 ## Build and run
 
 ```rc
-mk o9c libo9.a o9hxseed
-mk install          # copies o9c, libo9.a and o9hxseed (or $home/bin)
+mk
+mk install          # o9c, o9.h, libo9.a and the stdlib
 ```
 
 Connect tracing is silent by default; set `o9hxdebug=1` (or
@@ -333,12 +335,9 @@ same drive (`hello from swarm`, `big.bin` 200000, `index.html` 19).
 
 ## Limits
 
-- read-only: no writes, seeding, or patch signatures yet
+- read-only: no writes or patch signatures yet
 - one peer per drive, no peer pool
 - `hxdial` needs an address; `hxswarm` discovers by key
-- seeding still starts the `o9hxseed` program (announce/listen and a proc
-  per TCP connection are easier to keep out of the interpreter); the drive
-  client itself is in-process
 - the drive sync waits on the peer's manifest; a slow or absent peer shows
   up as `swarm: giving up: no reachable peer`
 - seeding by key means the same program publishes, announces and reads
