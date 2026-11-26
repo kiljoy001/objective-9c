@@ -399,9 +399,16 @@ serveudx(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 	/* the UDX socket is not the handshake socket: use its own source */
 	n->punch->peer = *src;
 	n->punch->haspeer = 1;
+	if(getenv("o9hxdebug") != nil)
+		fprint(2, "seed: udx from %d.%d.%d.%d:%d len %d\n",
+			src->ip[0], src->ip[1], src->ip[2], src->ip[3],
+			src->port, len);
 	punch_attach_udx(n->punch, &u, n->udxid, n->peerudx);
 	udx_inject(&u, pkt, len);
 	if(readn2(&u, hdr, 3) < 0 || (hdr[0] | hdr[1] << 8 | hdr[2] << 16) != 56){
+		if(getenv("o9hxdebug") != nil)
+			fprint(2, "seed: hdr read: %r (%d %d %d)\n",
+				hdr[0], hdr[1], hdr[2]);
 		snprint(err, errlen, "seed: secretstream header");
 		goto out;
 	}
@@ -411,6 +418,8 @@ serveudx(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 	}
 	ns_streamid(rxid, n->no.h, 1);
 	if(memcmp(body, rxid, 32) != 0){
+		if(getenv("o9hxdebug") != nil)
+			fprint(2, "seed: stream id mismatch\n");
 		snprint(err, errlen, "seed: stream id");
 		goto out;
 	}
@@ -435,6 +444,8 @@ serveudx(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 			snprint(err, errlen, "seed: secretstream write");
 			goto out;
 		}
+		if(getenv("o9hxdebug") != nil)
+			fprint(2, "seed: sent tx header %d\n", o);
 	}
 	r = hx_serve_udx(&u, &n->tx, &n->rx, n->no.h, n->feeds, n->nfeeds,
 		err, errlen);
