@@ -34,12 +34,14 @@ class DriveCache {
     }
 
     method bool has(string kind, string path) {
-        File f = new File(fileFor(kind, path));
+        string slot = fileFor(kind, path);
+        File f = new File(slot);
         return f.exists();
     }
 
     method string get(string kind, string path) {
-        File f = new File(fileFor(kind, path));
+        string slot = fileFor(kind, path);
+        File f = new File(slot);
         if(!f.exists()) {
             return nil;
         }
@@ -49,16 +51,19 @@ class DriveCache {
     method bool put(string kind, string path, string data) {
         File d = new File(keydir());
         File f;
+        string slot;
         int64 n;
 
         d.mkdirAll();
-        f = new File(fileFor(kind, path));
+        slot = fileFor(kind, path);
+        f = new File(slot);
         n = f.write(data);
         return n >= 0;
     }
 
     method bool drop(string kind, string path) {
-        File f = new File(fileFor(kind, path));
+        string slot = fileFor(kind, path);
+        File f = new File(slot);
         if(!f.exists()) {
             return false;
         }
