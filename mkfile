@@ -450,10 +450,13 @@ HXWIREOBJ=o9hxdrive.$O o9_hswarm.$O o9_noise.$O o9_secretstream.$O \
 o9hxdrive:V: $HXWIREOBJ
 	$LD -o o9hxdrive $HXWIREOBJ /$objtype/lib/libndb.a
 
-o9hxseed.$O:	o9hxseed.c o9_hcwire.h o9_hypercore.h monocypher.h tweetnacl_p9.h
+o9hxseed.$O:	o9hxseed.c o9_hcwire.h o9_hypercore.h o9_hxseednet.h monocypher.h tweetnacl_p9.h
 	$CC -DMONO_PLAN9 o9hxseed.c
 
-HXSEEDOBJ=o9hxseed.$O $HXWIRELIB
+o9_hxseednet.$O:	o9_hxseednet.c o9_hxseednet.h o9_hcwire.h o9_dht.h o9_punch.h o9_udx9.h o9_holepunch.h o9_hypercore.h monocypher.h tweetnacl_p9.h
+	$CC -DMONO_PLAN9 o9_hxseednet.c
+
+HXSEEDOBJ=o9hxseed.$O o9_hxseednet.$O $HXWIRELIB
 
 o9hxseed:V: $HXSEEDOBJ
 	$LD -o o9hxseed $HXSEEDOBJ /$objtype/lib/libndb.a

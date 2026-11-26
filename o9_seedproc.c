@@ -79,6 +79,7 @@ struct SpawnJ {
 	char	feeddir[512];
 	char	blobdir[512];
 	char	addr[128];
+	int	dht;
 	char	parent[32];
 	int	fd;
 };
@@ -125,7 +126,13 @@ execjob(void *v)
 		close(fd);
 	}
 	h = helperpath();
-	if(j->blobdir[0] != 0)
+	if(j->dht){
+		if(j->blobdir[0] != 0)
+			execl(h, "o9hxseed", "dht", j->feeddir, j->parent,
+				j->blobdir, nil);
+		else
+			execl(h, "o9hxseed", "dht", j->feeddir, j->parent, nil);
+	} else if(j->blobdir[0] != 0)
 		execl(h, "o9hxseed", j->feeddir, j->addr, j->parent, j->blobdir, nil);
 	else
 		execl(h, "o9hxseed", j->feeddir, j->addr, j->parent, nil);
@@ -225,4 +232,72 @@ seed_stop(int fd, int pid)
 	}
 	if(fd >= 0)
 		close(fd);
+}
+
+int
+seed_spawn_dht(char *feeddir, char *blobdir, char *outaddr, int outlen, int *pid)
+{
+	int p[2], fd;
+	ulong st, n, hpid;
+	char buf[256];
+	SpawnJ *j;
+
+	if(feeddir == nil || outaddr == nil)
+		return -1;
+	if(pipe(p) < 0)
+		return -1;
+	j = mallocz(sizeof *j, 1);
+	if(j == nil){
+		close(p[0]);
+		close(p[1]);
+		return -1;
+	}
+	j->dht = 1;
+	snprint(j->feeddir, sizeof j->feeddir, "%s", feeddir);
+	if(blobdir != nil)
+		snprint(j->blobdir, sizeof j->blobdir, "%s", blobdir);
+	snprint(j->parent, sizeof j->parent, "%d", getpid());
+	j->fd = p[1];
+	if(procrfork(execjob, j, 32*1024, RFFDG|RFNOTEG) < 0){
+		close(p[0]);
+		close(p[1]);
+		return -1;
+	}
+	close(p[1]);
+	fd = p[0];
+	if(get32(fd, &st) < 0){
+		close(fd);
+		return -1;
+	}
+	if(st == 0xffffffffUL){
+		if(get32(fd, &n) < 0 || n >= sizeof buf){
+			close(fd);
+			return -1;
+		}
+		if(n > 0 && hxreadn(fd, buf, n) < 0){
+			close(fd);
+			return -1;
+		}
+		buf[n] = 0;
+		werrstr("%s", buf);
+		close(fd);
+		return -1;
+	}
+	if(get32(fd, &n) < 0 || n >= sizeof buf){
+		close(fd);
+		return -1;
+	}
+	if(n > 0 && hxreadn(fd, buf, n) < 0){
+		close(fd);
+		return -1;
+	}
+	buf[n] = 0;
+	if(get32(fd, &hpid) < 0){
+		close(fd);
+		return -1;
+	}
+	snprint(outaddr, outlen, "%s", buf);
+	if(pid != nil)
+		*pid = (int)hpid;
+	return fd;
 }

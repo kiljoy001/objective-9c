@@ -945,3 +945,33 @@ o9_hx_feedclose(vlong h)
 	}
 	return 0;
 }
+
+vlong
+o9_hx_seednet(O9String *metadir, O9String *blobdir)
+{
+	char out[128];
+	int fd, pid, i;
+
+	if(metadir == nil || blobdir == nil){
+		snprint(seederr, sizeof seederr, "seed: missing directories");
+		return -1;
+	}
+	for(i = 0; i < MaxSeed; i++)
+		if(seeds[i] == 0)
+			break;
+	if(i == MaxSeed){
+		snprint(seederr, sizeof seederr, "seed: too many servers");
+		return -1;
+	}
+	pid = -1;
+	fd = seed_spawn_dht(o9_string_data(metadir), o9_string_data(blobdir),
+		out, sizeof out, &pid);
+	if(fd < 0){
+		snprint(seederr, sizeof seederr, "%r");
+		return -1;
+	}
+	seeds[i] = fd + 1;
+	seedpids[i] = pid;
+	snprint(seedaddrs[i], sizeof seedaddrs[i], "dht");
+	return i;
+}

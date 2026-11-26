@@ -3,6 +3,7 @@
 #include "tweetnacl_p9.h"
 #include "o9_hcwire.h"
 #include "o9_hypercore.h"
+#include "o9_hxseednet.h"
 
 /*
  * o9hxseed — serve a local hypercore feed on a TCP address.
@@ -100,8 +101,20 @@ main(int argc, char **argv)
 	char dir[64], ndir[64], addr[128], err[160];
 	int ctl, lfd, fd, pid;
 
-	if(argc != 4 && argc != 5)
-		exits("usage: o9hxseed feeddir addr parentpid [blobdir]");
+	if(argc < 3)
+		exits("usage: o9hxseed feeddir addr parentpid [blobdir] | o9hxseed dht feeddir parentpid [blobdir]");
+	if(strcmp(argv[1], "dht") == 0){
+		HCFeed *f2[2];
+		int nf;
+
+		if(hc_open(&f2[0], argv[2]) < 0)
+			exits("feed");
+		nf = 1;
+		if(argc > 4 && hc_open(&f2[1], argv[4]) == 0)
+			nf = 2;
+		seednet_serve(f2, nf, argv[3], err, sizeof err);
+		exits(nil);
+	}
 	blob = nil;
 	if(hc_open(&f, argv[1]) < 0){
 		fprint(2, "o9hxseed: open %s: %r\n", argv[1]);

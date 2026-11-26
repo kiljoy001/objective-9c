@@ -435,6 +435,7 @@ extern vlong o9_hc_publish(O9String *srcdir, O9String *srcman,
 	O9String *metadir, O9String *blobdir, O9String *mseed, O9String *bseed);
 extern vlong o9_hx_seedserve(O9String *dir, O9String *addr);
 extern vlong o9_hx_seeddrive(O9String *metadir, O9String *blobdir, O9String *addr);
+extern vlong o9_hx_seednet(O9String *metadir, O9String *blobdir);
 extern O9String* o9_hx_seedaddr(vlong h);
 extern O9String* o9_hx_seederr(void);
 extern vlong o9_hx_seedclose(vlong h);
@@ -447,6 +448,7 @@ extern vlong o9_hc_publish(O9String *srcdir, O9String *srcman,
 	O9String *metadir, O9String *blobdir, O9String *mseed, O9String *bseed);
 extern vlong o9_hx_seedserve(O9String *dir, O9String *addr);
 extern vlong o9_hx_seeddrive(O9String *metadir, O9String *blobdir, O9String *addr);
+extern vlong o9_hx_seednet(O9String *metadir, O9String *blobdir);
 extern O9String* o9_hx_seedaddr(vlong h);
 extern O9String* o9_hx_seederr(void);
 extern vlong o9_hx_seedclose(vlong h);

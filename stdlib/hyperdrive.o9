@@ -575,6 +575,16 @@ class Seed {
         return true;
     }
 
+    // Serve a published drive on the DHT, announced under its own key.
+    method bool serveDriveNet(string metadir, string blobdir) {
+        handle = hxseednet(metadir, blobdir);
+        if(handle < 0) {
+            return false;
+        }
+        addr = hxseedaddr(handle);
+        return true;
+    }
+
     method string address() {
         return addr;
     }

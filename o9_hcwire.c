@@ -6,6 +6,7 @@
 #include "monocypher.h"
 #include "o9_hcwire.h"
 #include "o9_nstream.h"
+#include "o9_udx9.h"
 #include "o9_hypercore.h"
 
 typedef struct Rd Rd;
@@ -1093,6 +1094,17 @@ hx_free(HXCore *h)
 
 enum { SMaxFrame = 1 << 20, SMaxLinks = 4 };
 
+/*
+ * The protocol loop only needs framed reads and writes, so the same code
+ * serves TCP (XX + ids) and a holepunched UDX stream (IK + secretstream).
+ */
+typedef struct SrvIO SrvIO;
+struct SrvIO {
+	int	(*read)(void*, u8*, int);	/* exactly n, or -1 */
+	int	(*write)(void*, u8*, int);
+	void	*ctx;
+};
+
 typedef struct SLink SLink;
 struct SLink {
 	HXCore	core;
@@ -1101,7 +1113,9 @@ struct SLink {
 
 typedef struct HXSrv HXSrv;
 struct HXSrv {
-	int	fd;
+	SrvIO	io;
+	SStream	*tx;
+	SStream	*rx;
 	NStream	ns;
 	PM	pm;
 	SLink	link[SMaxLinks];
@@ -1138,6 +1152,18 @@ srvwriten(int fd, u8 *buf, int n)
 	return 0;
 }
 
+static int
+srvreadn(HXSrv *s, u8 *b, int n)
+{
+	return s->io.read(s->io.ctx, b, n);
+}
+
+static int
+srvwriteall(HXSrv *s, u8 *b, int n)
+{
+	return s->io.write(s->io.ctx, b, n);
+}
+
 static void
 srvwrite(void *v, u8 *buf, int len)
 {
@@ -1149,31 +1175,31 @@ srvwrite(void *v, u8 *buf, int len)
 	out = mallocz(len + 64, 1);
 	if(out == nil)
 		sysfatal("hypercore serve: %r");
-	n = ss_push(&s->ns.tx, out, buf, len, SSMessage);
+	n = ss_push(s->tx, out, buf, len, SSMessage);
 	if(srvdbg())
 		fprint(2, "serve: write %d -> %d\n", len, n);
 	if(n > 0){
 		hdr[0] = n;
 		hdr[1] = n >> 8;
 		hdr[2] = n >> 16;
-		if(srvwriten(s->fd, hdr, 3) == 0)
-			srvwriten(s->fd, out, n);
+		if(srvwriteall(s, hdr, 3) == 0)
+			srvwriteall(s, out, n);
 	}
 	free(out);
 }
 
 static int
-srvframe2(int fd, u8 *buf, int max)
+srvframe2(HXSrv *s, u8 *buf, int max)
 {
 	u8 hdr[3];
 	int n;
 
-	if(readn(fd, hdr, 3) != 3)
+	if(srvreadn(s, hdr, 3) < 0)
 		return -1;
 	n = hdr[0] | hdr[1] << 8 | hdr[2] << 16;
 	if(n <= 0 || n > max - 3)
 		return -1;
-	if(readn(fd, buf + 3, n) != n)
+	if(srvreadn(s, buf + 3, n) < 0)
 		return -1;
 	return n + 3;
 }
@@ -1181,25 +1207,25 @@ srvframe2(int fd, u8 *buf, int max)
 static int
 srvframe(HXSrv *s)
 {
-	return srvframe2(s->fd, s->frame, SMaxFrame);
+	return srvframe2(s, s->frame, SMaxFrame);
 }
 
 /* handshake and id frames keep the length prefix for ns_read_* */
 static int
-srvhsframe(int fd, u8 *buf, int max, NStream *ns, int id)
+srvhsframe(HXSrv *s, u8 *buf, int max, int id)
 {
 	int n;
 
-	if(readn(fd, buf, 3) != 3)
+	if(srvreadn(s, buf, 3) < 0)
 		return -1;
 	n = buf[0] | buf[1] << 8 | buf[2] << 16;
 	if(n <= 0 || n > max - 3)
 		return -1;
-	if(readn(fd, buf + 3, n) != n)
+	if(srvreadn(s, buf + 3, n) < 0)
 		return -1;
 	if(id)
-		return ns_read_id(ns, buf, n + 3);
-	return ns_read_handshake(ns, buf, n + 3);
+		return ns_read_id(&s->ns, buf, n + 3);
+	return ns_read_handshake(&s->ns, buf, n + 3);
 }
 
 static void
@@ -1394,7 +1420,7 @@ srvmsg(void *v, PMChan *c, int type, u8 *buf, int len)
 	if(srvdbg())
 		fprint(2, "serve: msg type %d len %d\n", type, len);
 	l = c->userdata;
-	if(l == nil) {
+	if(l == nil){
 		if(srvdbg())
 			fprint(2, "serve: msg on an unbound channel\n");
 		return;
@@ -1449,58 +1475,29 @@ srvopen(void *v, PMChan *c, u8 *hs, int hslen)
 	srvsync(l->core.chan, l->feed);
 }
 
+/* The protocol proper, after the transport has set up tx/rx. */
 static int
-srvrun(int fd, HCFeed **feeds, int nfeeds, char *err, int errlen)
+srvproto(HXSrv *s, HCFeed **feeds, int nfeeds, char *err, int errlen)
 {
-	HXSrv *s;
-	u8 seed[32], buf[1024];
-	int n, ol, m, tag, i;
+	int n, m, tag, i;
 
 	if(nfeeds <= 0 || nfeeds > SMaxLinks){
 		snprint(err, errlen, "serve: bad feed count");
 		return -1;
 	}
-	s = mallocz(sizeof *s, 1);
-	if(s == nil){
-		snprint(err, errlen, "serve: %r");
-		return -1;
-	}
-	s->fd = fd;
 	s->nlink = nfeeds;
 	s->frame = mallocz(SMaxFrame + 16, 1);
 	s->plain = mallocz(SMaxFrame + 16, 1);
 	if(s->frame == nil || s->plain == nil){
 		snprint(err, errlen, "serve: %r");
-		free(s);
+		free(s->frame);
+		free(s->plain);
 		return -1;
 	}
-	randombytes(seed, sizeof seed);
-	ns_init(&s->ns, 0, seed, nil);
-
-	if(srvhsframe(fd, buf, sizeof buf, &s->ns, 0) < 0){
-		snprint(err, errlen, "serve: handshake 1: %r");
-		goto fail;
-	}
-	if(ns_write_handshake(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0){
-		snprint(err, errlen, "serve: handshake 2: %r");
-		goto fail;
-	}
-	if(srvhsframe(fd, buf, sizeof buf, &s->ns, 0) < 0){
-		snprint(err, errlen, "serve: handshake 3: %r");
-		goto fail;
-	}
-	if(ns_write_id(&s->ns, buf, &ol) < 0 || srvwriten(fd, buf, ol) < 0){
-		snprint(err, errlen, "serve: id write: %r");
-		goto fail;
-	}
-	if(srvhsframe(fd, buf, sizeof buf, &s->ns, 1) < 0){
-		snprint(err, errlen, "serve: id read: %r");
-		goto fail;
-	}
-
 	for(i = 0; i < nfeeds; i++){
 		s->link[i].feed = feeds[i];
-		hx_setup(&s->link[i].core, &s->pm, feeds[i]->key, 0, s->ns.hash);
+		hx_setup(&s->link[i].core, &s->pm, feeds[i]->key, 0,
+			s->ns.hash);
 	}
 	pm_init(&s->pm, srvwrite, s, srvopen, srvmsg, nil);
 	for(i = 0; i < nfeeds; i++)
@@ -1509,7 +1506,7 @@ srvrun(int fd, HCFeed **feeds, int nfeeds, char *err, int errlen)
 	for(;;){
 		if((n = srvframe(s)) < 0)
 			break;
-		m = ss_pull(&s->ns.rx, s->plain, s->frame + 3, n - 3, &tag);
+		m = ss_pull(s->rx, s->plain, s->frame + 3, n - 3, &tag);
 		if(m < 0)
 			break;
 		if(m == 0)
@@ -1519,31 +1516,174 @@ srvrun(int fd, HCFeed **feeds, int nfeeds, char *err, int errlen)
 	}
 	free(s->frame);
 	free(s->plain);
-	free(s);
+	s->frame = nil;
+	s->plain = nil;
 	return 0;
+}
 
-fail:
-	free(s->frame);
-	free(s->plain);
-	free(s);
-	return -1;
+static int
+fdr(void *v, u8 *b, int n)
+{
+	int fd;
+
+	fd = (int)(vlong)v;
+	return readn(fd, b, n) == n ? 0 : -1;
+}
+
+static int
+fdw(void *v, u8 *b, int n)
+{
+	return srvwriten((int)(vlong)v, b, n);
 }
 
 int
 hx_serve(int fd, struct HCFeed *feed, char *err, int errlen)
 {
-	return srvrun(fd, &feed, 1, err, errlen);
+	/*
+	 * Keep the handshake and the protocol in one HXSrv: the handshake
+	 * needs ns, and the protocol needs tx/rx from it.
+	 */
+	HXSrv *s;
+	u8 seed[32], buf[1024];
+	int ol;
+
+	s = mallocz(sizeof *s, 1);
+	if(s == nil){
+		snprint(err, errlen, "serve: %r");
+		return -1;
+	}
+	s->io.read = fdr;
+	s->io.write = fdw;
+	s->io.ctx = (void*)(vlong)fd;
+	randombytes(seed, sizeof seed);
+	ns_init(&s->ns, 0, seed, nil);
+	s->tx = &s->ns.tx;
+	s->rx = &s->ns.rx;
+	if(srvhsframe(s, buf, sizeof buf, 0) < 0){
+		snprint(err, errlen, "serve: handshake 1: %r");
+		goto fail;
+	}
+	if(ns_write_handshake(&s->ns, buf, &ol) < 0
+	|| srvwriteall(s, buf, ol) < 0){
+		snprint(err, errlen, "serve: handshake 2: %r");
+		goto fail;
+	}
+	if(srvhsframe(s, buf, sizeof buf, 0) < 0){
+		snprint(err, errlen, "serve: handshake 3: %r");
+		goto fail;
+	}
+	if(ns_write_id(&s->ns, buf, &ol) < 0
+	|| srvwriteall(s, buf, ol) < 0){
+		snprint(err, errlen, "serve: id write: %r");
+		goto fail;
+	}
+	if(srvhsframe(s, buf, sizeof buf, 1) < 0){
+		snprint(err, errlen, "serve: id read: %r");
+		goto fail;
+	}
+	{
+		HCFeed *f[1];
+		int r;
+
+		f[0] = feed;
+		r = srvproto(s, f, 1, err, errlen);
+		free(s);
+		return r;
+	}
+
+fail:
+	free(s);
+	return -1;
 }
 
 int
 hx_serve_drive(int fd, struct HCFeed *meta, struct HCFeed *blob,
 	char *err, int errlen)
 {
+	HXSrv *s;
+	u8 seed[32], buf[1024];
 	HCFeed *f[2];
+	int ol, r;
 
+	s = mallocz(sizeof *s, 1);
+	if(s == nil){
+		snprint(err, errlen, "serve: %r");
+		return -1;
+	}
+	s->io.read = fdr;
+	s->io.write = fdw;
+	s->io.ctx = (void*)(vlong)fd;
+	randombytes(seed, sizeof seed);
+	ns_init(&s->ns, 0, seed, nil);
+	s->tx = &s->ns.tx;
+	s->rx = &s->ns.rx;
+	if(srvhsframe(s, buf, sizeof buf, 0) < 0
+	|| ns_write_handshake(&s->ns, buf, &ol) < 0
+	|| srvwriteall(s, buf, ol) < 0
+	|| srvhsframe(s, buf, sizeof buf, 0) < 0
+	|| ns_write_id(&s->ns, buf, &ol) < 0
+	|| srvwriteall(s, buf, ol) < 0
+	|| srvhsframe(s, buf, sizeof buf, 1) < 0){
+		snprint(err, errlen, "serve: handshake: %r");
+		free(s);
+		return -1;
+	}
 	f[0] = meta;
 	f[1] = blob;
-	return srvrun(fd, f, 2, err, errlen);
+	r = srvproto(s, f, 2, err, errlen);
+	free(s);
+	return r;
+}
+
+static int
+udxr(void *v, u8 *b, int n)
+{
+	Udx *u;
+	int got, m;
+
+	u = v;
+	got = 0;
+	while(got < n){
+		m = udx_read(u, b + got, n - got, 5000);
+		if(m <= 0)
+			return -1;
+		got += m;
+	}
+	return 0;
+}
+
+static int
+udxw(void *v, u8 *b, int n)
+{
+	return udx_write(v, b, n) < 0 ? -1 : 0;
+}
+
+/*
+ * Serve over a holepunched UDX stream.  The caller has done the Noise IK
+ * handshake and the secretstream header exchange; tx/rx are the resulting
+ * streams, and ns.hash is the handshake hash used by the capabilities.
+ */
+int
+hx_serve_udx(void *uu, void *tx, void *rx, u8 hash[64],
+	struct HCFeed **feeds, int nfeeds, char *err, int errlen)
+{
+	HXSrv *s;
+	int r;
+
+	s = mallocz(sizeof *s, 1);
+	if(s == nil){
+		snprint(err, errlen, "serve: %r");
+		return -1;
+	}
+	s->io.read = udxr;
+	s->io.write = udxw;
+	s->io.ctx = uu;
+	s->tx = tx;
+	s->rx = rx;
+	memmove(s->ns.hash, hash, 64);
+	r = srvproto(s, feeds, nfeeds, err, errlen);
+	free(s);
+	return r;
 }
 
 /* ======================================================================

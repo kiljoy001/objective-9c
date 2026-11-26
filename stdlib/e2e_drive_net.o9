@@ -1,0 +1,42 @@
+// Publish a drive, announce it on the DHT, read it back through Swarm.
+import "format.o9";
+import "hyperdrive.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-net-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+
+    print("new: ", hcnewseed(srcdir, "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"), "\n");
+    print("add: ", hcdriveadd(srcdir, man, "/hello.txt", "hello net\n"), "\n");
+    int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
+    print("publish: ", pub, "\n");
+    if(pub != 0) {
+        print("publish failed\n");
+    } else {
+        string mkey = hckey(metadir);
+        print("key: ", mkey, "\n");
+        Seed s = new Seed();
+        bool served = s.serveDriveNet(metadir, blobdir);
+        print("serve: ", served, "\n");
+        if(served) {
+            Swarm sw = new Swarm();
+            bool opened = sw.open(mkey);
+            print("open: ", opened, "\n");
+            if(opened) {
+                print("hello: ", sw.read("/hello.txt"), "\n");
+                print("list: [", sw.list("/"), "]\n");
+                print("stat: ", sw.stat("/hello.txt"), "\n");
+                sw.close();
+            } else {
+                print("swarm: ", sw.err(), "\n");
+            }
+            s.close();
+        } else {
+            print("seed: ", s.err(), "\n");
+        }
+    }
+}

@@ -1,0 +1,585 @@
+#include <u.h>
+#include <libc.h>
+#include <ip.h>
+#include "monocypher.h"
+#include "tweetnacl_p9.h"
+#include "o9_dht.h"
+#include "o9_punch.h"
+#include "o9_udx9.h"
+#include "o9_nstream.h"
+#include "o9_holepunch.h"
+#include "o9_hcwire.h"
+#include "o9_hypercore.h"
+
+/*
+ * Serve a feed on the DHT: announce the topic with our address, answer
+ * PEER_HANDSHAKE with a Noise IK responder and a noisePayload, then run
+ * the hypercore server over the holepunched UDX stream.
+ */
+
+enum {
+	MaxAddrs = 8,
+	SMaxFrame = 1 << 20,
+};
+
+typedef struct Net Net;
+struct Net {
+	Punch	*punch;
+	HCFeed	*feeds[2];
+	int	nfeeds;
+	u8	seed[32];
+	u8	pk[32], sk[64];
+	u32	udxid;
+	DHTAddr	addrs[MaxAddrs];
+	int	naddrs;
+	Noise	no;
+	SStream	tx, rx;
+	u32	peerudx;
+	DHTAddr	peeraddr;
+	int	havepeer;
+	int	hspending;
+	char	err[160];
+};
+
+static int
+put32(u8 *p, uint v)
+{
+	p[0] = v;
+	p[1] = v >> 8;
+	p[2] = v >> 16;
+	p[3] = v >> 24;
+	return 4;
+}
+
+static int
+be32(int fd, ulong v)
+{
+	u8 b[4];
+	int got, m;
+
+	b[0] = v >> 24;
+	b[1] = v >> 16;
+	b[2] = v >> 8;
+	b[3] = v;
+	for(got = 0; got < 4; got += m){
+		m = write(fd, b + got, 4 - got);
+		if(m <= 0)
+			return -1;
+	}
+	return 0;
+}
+
+static int
+putvar(u8 *p, uvlong v)
+{
+	int o;
+
+	o = 0;
+	do {
+		u8 c = v & 0x7f;
+		v >>= 7;
+		if(v != 0)
+			c |= 0x80;
+		p[o++] = c;
+	} while(v != 0);
+	return o;
+}
+
+static int
+getvar(u8 *p, int n, uvlong *v)
+{
+	uvlong x;
+	int i, c;
+
+	x = 0;
+	for(i = 0; i < 10; i++){
+		if(i >= n)
+			return -1;
+		c = p[i];
+		x |= (uvlong)(c & 0x7f) << (7*i);
+		if((c & 0x80) == 0){
+			*v = x;
+			return i + 1;
+		}
+	}
+	return -1;
+}
+
+/* raw UDP for the punch socket: the UDX header carries the address */
+static int
+netlocal(Net *n)
+{
+	char path[128], buf[128];
+	int fd, i, np;
+	char *f[8];
+	u16 port;
+
+	snprint(path, sizeof path, "%s/local", n->punch->dir);
+	fd = open(path, OREAD);
+	if(fd < 0)
+		return -1;
+	i = read(fd, buf, sizeof buf - 1);
+	close(fd);
+	if(i <= 0)
+		return -1;
+	buf[i] = 0;
+	{
+		char *p = strrchr(buf, '!');
+		if(p == nil)
+			return -1;
+		port = atoi(p + 1);
+	}
+	np = 0;
+	/* the machine's own IPv4 addresses */
+	fd = open("/net/ipselftab", OREAD);
+	if(fd >= 0){
+		i = read(fd, buf, sizeof buf - 1);
+		close(fd);
+		if(i > 0){
+			buf[i] = 0;
+			for(char *line = buf; *line != 0 && np < MaxAddrs - 1; ){
+				char *nl = strchr(line, '\n');
+				char *sp;
+				DHTAddr a;
+
+				if(nl != nil)
+					*nl = 0;
+				sp = strchr(line, ' ');
+				if(sp != nil)
+					*sp = 0;
+				memset(&a, 0, sizeof a);
+				if(v4parseip(a.ip, line) != nil && a.ip[0] != 0
+				&& !(a.ip[0] == 127 && a.ip[1] == 0
+					&& a.ip[2] == 0 && a.ip[3] == 1)){
+					a.port = port;
+					n->addrs[np++] = a;
+				}
+				if(nl == nil)
+					break;
+				line = nl + 1;
+			}
+		}
+	}
+	memset(&n->addrs[np], 0, sizeof n->addrs[0]);
+	n->addrs[np].ip[0] = 127;
+	n->addrs[np].ip[3] = 1;
+	n->addrs[np].port = port;
+	np++;
+	n->naddrs = np;
+	return 0;
+}
+
+static int
+dnstopic(char *topic, u8 out[32])
+{
+	/* topic is the discovery key in hex */
+	int i, hi, lo;
+
+	if(strlen(topic) != 64)
+		return -1;
+	for(i = 0; i < 32; i++){
+		hi = topic[2*i];
+		lo = topic[2*i+1];
+		if(hi >= '0' && hi <= '9') hi -= '0';
+		else if(hi >= 'a' && hi <= 'f') hi = hi - 'a' + 10;
+		else if(hi >= 'A' && hi <= 'F') hi = hi - 'A' + 10;
+		else return -1;
+		if(lo >= '0' && lo <= '9') lo -= '0';
+		else if(lo >= 'a' && lo <= 'f') lo = lo - 'a' + 10;
+		else if(lo >= 'A' && lo <= 'F') lo = lo - 'A' + 10;
+		else return -1;
+		out[i] = (hi << 4) | lo;
+	}
+	return 0;
+}
+
+/* decoder for the noisePayload the client sends */
+static int
+decnoise(u8 *b, int n, uvlong *udxid, int *haveudx, DHTAddr *addrs, int *naddr)
+{
+	uvlong ver, flags, v, count;
+	int m, o;
+
+	o = 0;
+	if((m = getvar(b + o, n - o, &ver)) < 0 || ver != 1)
+		return -1;
+	o += m;
+	if((m = getvar(b + o, n - o, &flags)) < 0)
+		return -1;
+	o += m;
+	if((m = getvar(b + o, n - o, &v)) < 0)	/* error */
+		return -1;
+	o += m;
+	if((m = getvar(b + o, n - o, &v)) < 0)	/* firewall */
+		return -1;
+	o += m;
+	*haveudx = 0;
+	*naddr = 0;
+	if(flags & 1){	/* holepunchInfo */
+		if((m = getvar(b + o, n - o, &v)) < 0)
+			return -1;
+		o += m;
+		if((m = getvar(b + o, n - o, &count)) < 0)
+			return -1;
+		o += m;
+		if((uvlong)(n - o) < count * 12)
+			return -1;
+		o += count * 12;
+	}
+	if(flags & 2){	/* addresses4 */
+		int i;
+
+		if((m = getvar(b + o, n - o, &count)) < 0 || count > 16)
+			return -1;
+		o += m;
+		if((uvlong)(n - o) < count * 6)
+			return -1;
+		for(i = 0; i < (int)count && *naddr < 16; i++){
+			memmove(addrs[*naddr].ip, b + o + 6*i, 4);
+			addrs[*naddr].port = b[o+6*i+4] | b[o+6*i+5] << 8;
+			(*naddr)++;
+		}
+		o += count * 6;
+	}
+	if(flags & 4){	/* addresses6 */
+		if((m = getvar(b + o, n - o, &count)) < 0)
+			return -1;
+		o += m;
+		if((uvlong)(n - o) < count * 18)
+			return -1;
+		o += count * 18;
+	}
+	if(flags & 8){	/* udx: version, features, id, seq */
+		if((m = getvar(b + o, n - o, &v)) < 0)
+			return -1;
+		o += m;
+		if((m = getvar(b + o, n - o, &v)) < 0)
+			return -1;
+		o += m;
+		if((m = getvar(b + o, n - o, &v)) < 0)
+			return -1;
+		o += m;
+		*udxid = v;
+		*haveudx = 1;
+		if((m = getvar(b + o, n - o, &v)) < 0)
+			return -1;
+		o += m;
+	}
+	return 0;
+}
+
+/*
+ * Our noisePayload: version 1, addresses4 + udx + secretStream, firewall
+ * OPEN so the client goes straight to one of our addresses.
+ */
+static int
+encnoise(Net *n, u8 *b, int cap)
+{
+	int o, i;
+
+	if(cap < 64 + n->naddrs * 6)
+		return -1;
+	o = 0;
+	o += putvar(b + o, 1);
+	o += putvar(b + o, 2 | 8 | 16);
+	o += putvar(b + o, 0);		/* error */
+	o += putvar(b + o, 1);		/* firewall OPEN */
+	o += putvar(b + o, n->naddrs);
+	for(i = 0; i < n->naddrs; i++){
+		memmove(b + o, n->addrs[i].ip, 4);
+		b[o+4] = n->addrs[i].port;
+		b[o+5] = n->addrs[i].port >> 8;
+		o += 6;
+	}
+	o += putvar(b + o, 1);		/* udx version */
+	o += putvar(b + o, 0);		/* features */
+	o += putvar(b + o, n->udxid);
+	o += putvar(b + o, 0);		/* seq */
+	o += putvar(b + o, 1);		/* secretStream version */
+	return o;
+}
+
+static int
+dhtquery(u8 *b, int n, DHTAddr *from, ulong *tid, uvlong *command,
+	u8 **value, int *vlen)
+{
+	uvlong flags, v;
+	int m, o;
+
+	if(n < 12 || b[0] != DHTRequest)
+		return -1;
+	o = 1;
+	if((m = getvar(b + o, n - o, &flags)) < 0)
+		return -1;
+	o += m;
+	*tid = b[o] | b[o+1] << 8;
+	o += 2;
+	memmove(from->ip, b + o, 4);
+	from->port = b[o+4] | b[o+5] << 8;
+	o += 6;
+	if(flags & DHTFlagID){
+		if(n - o < 32) return -1;
+		o += 32;
+	}
+	if(flags & DHTFlagToken){
+		if(n - o < 32) return -1;
+		o += 32;
+	}
+	if((m = getvar(b + o, n - o, command)) < 0)
+		return -1;
+	o += m;
+	if(flags & DHTFlagTarget){
+		if(n - o < 32) return -1;
+		o += 32;
+	}
+	*value = nil;
+	*vlen = 0;
+	if(flags & DHTFlagValue){
+		if((m = getvar(b + o, n - o, &v)) < 0 || v > (uvlong)(n - o - m))
+			return -1;
+		o += m;
+		*value = b + o;
+		*vlen = v;
+	}
+	return 0;
+}
+
+static int
+dhtreplytid(Net *n, DHTAddr *to, u16 tid, u8 *value, int vlen)
+{
+	u8 out[2048];
+	int o;
+
+	o = 0;
+	out[o++] = DHTResponse;
+	out[o++] = DHTFlagValue;
+	out[o++] = tid;
+	out[o++] = tid >> 8;
+	memmove(out + o, to->ip, 4);
+	o += 4;
+	out[o++] = to->port;
+	out[o++] = to->port >> 8;
+	o += putvar(out + o, vlen);
+	if(vlen > 0){
+		memmove(out + o, value, vlen);
+		o += vlen;
+	}
+	return punch_send(n->punch, to, out, o);
+}
+
+static int
+readn2(Udx *u, u8 *b, int n)
+{
+	int got, m;
+
+	got = 0;
+	while(got < n){
+		m = udx_read(u, b + got, n - got, 5000);
+		if(m <= 0)
+			return -1;
+		got += m;
+	}
+	return 0;
+}
+
+static int
+serveudx(Net *n, u8 *pkt, int len, char *err, int errlen)
+{
+	Udx u;
+	u8 hdr[3], body[64], txhdr[24], txid[32], rxid[32];
+	int r;
+
+	memset(&u, 0, sizeof u);
+	n->punch->peer = n->peeraddr;
+	n->punch->haspeer = 1;
+	punch_attach_udx(n->punch, &u, n->udxid, n->peerudx);
+	udx_inject(&u, pkt, len);
+	if(readn2(&u, hdr, 3) < 0 || (hdr[0] | hdr[1] << 8 | hdr[2] << 16) != 56){
+		snprint(err, errlen, "seed: secretstream header");
+		goto out;
+	}
+	if(readn2(&u, body, 56) < 0){
+		snprint(err, errlen, "seed: secretstream body");
+		goto out;
+	}
+	ns_streamid(rxid, n->no.h, 1);
+	if(memcmp(body, rxid, 32) != 0){
+		snprint(err, errlen, "seed: stream id");
+		goto out;
+	}
+	/* the client's header keys our rx */
+	ss_init(&n->rx, body + 32, n->no.rx);
+	ns_streamid(txid, n->no.h, 0);
+	randombytes(txhdr, sizeof txhdr);
+	ss_init(&n->tx, txhdr, n->no.tx);
+	{
+		u8 frame[3+32+24];
+		int o;
+
+		o = 0;
+		frame[o++] = 56;
+		frame[o++] = 0;
+		frame[o++] = 0;
+		memmove(frame + o, txid, 32);
+		o += 32;
+		memmove(frame + o, txhdr, 24);
+		o += 24;
+		if(udx_write(&u, frame, o) < 0){
+			snprint(err, errlen, "seed: secretstream write");
+			goto out;
+		}
+	}
+	r = hx_serve_udx(&u, &n->tx, &n->rx, n->no.h, n->feeds, n->nfeeds,
+		err, errlen);
+	if(r < 0)
+		fprint(2, "seed: udx serve: %s\n", err);
+out:
+	udx_close(&u);
+	return 0;
+}
+
+static int
+handleq(Net *n, u8 *pkt, int len, char *err, int errlen)
+{
+	DHTAddr from;
+	u8 *value;
+	ulong tid;
+	int vlen;
+	uvlong cmd;
+
+	if(dhtquery(pkt, len, &from, &tid, &cmd, &value, &vlen) < 0)
+		return -1;
+	if(cmd != 0 || value == nil)	/* PEER_HANDSHAKE */
+		return -1;
+	{
+		DHTAddr caddr, caddrs[16];
+		u8 plain[1024], out[1024], rep[1200];
+		uvlong ver, flags, mode, nlen, v, udxid;
+		u8 ns[32];
+		int m, o, plen, rlen, olen, naddr, haveudx, i;
+
+		o = 0;
+		if((m = getvar(value + o, vlen - o, &flags)) < 0)
+			return -1;
+		o += m;
+		if((m = getvar(value + o, vlen - o, &mode)) < 0)
+			return -1;
+		o += m;
+		if((m = getvar(value + o, vlen - o, &nlen)) < 0
+		|| nlen > (uvlong)(vlen - o - m))
+			return -1;
+		o += m;
+		if(mode != 0 || nlen == 0)	/* FROM_CLIENT */
+			return -1;
+		dht_namespace(ns, "hyperswarm/dht", 0);
+		noise_init_ik(&n->no, 0, n->seed, nil, ns, 32);
+		if(noise_ik_read(&n->no, value + o, nlen, plain, &plen) < 0){
+			snprint(err, errlen, "seed: ik read");
+			return -1;
+		}
+		if(decnoise(plain, plen, &udxid, &haveudx, caddrs, &naddr) < 0)
+			return -1;
+		if(!haveudx)
+			return -1;
+		n->peerudx = udxid;
+		n->peeraddr = from;
+		n->havepeer = 1;
+		olen = encnoise(n, out, sizeof out);
+		if(olen < 0)
+			return -1;
+		if(noise_ik_write(&n->no, out, olen, rep + 64, &rlen) < 0){
+			snprint(err, errlen, "seed: ik write");
+			return -1;
+		}
+		/* handshake reply: flags=0, mode=REPLY(4), noise buffer */
+		o = 0;
+		o += putvar(rep + o, 0);
+		o += putvar(rep + o, 4);
+		o += putvar(rep + o, rlen);
+		memmove(rep + o, rep + 64, rlen);
+		o += rlen;
+		USED(ver);
+		USED(v);
+		USED(caddr);
+		USED(i);
+		return dhtreplytid(n, &from, tid, rep, o);
+	}
+}
+
+/*
+ * Serve until the parent is gone.  Announce to the topic, answer
+ * handshakes, and switch to UDX when the client reaches us.
+ */
+int
+seednet_serve(HCFeed **feeds, int nfeeds, char *parentpid, char *err, int errlen)
+{
+	Net n;
+	DHT *d;
+	u8 topic[32], big[2048];
+	int i, pfd;
+
+	memset(&n, 0, sizeof n);
+	if(nfeeds <= 0 || nfeeds > 2){
+		snprint(err, errlen, "seed: bad feed count");
+		return -1;
+	}
+	for(i = 0; i < nfeeds; i++)
+		n.feeds[i] = feeds[i];
+	n.nfeeds = nfeeds;
+	randombytes(n.seed, 32);
+	crypto_sign_seed_keypair(n.pk, n.sk, n.seed);
+	randombytes((u8*)&n.udxid, 4);
+	if(n.udxid == 0)
+		n.udxid = 1;
+	n.punch = punch_open("udp!*!0", err, errlen);
+	if(n.punch == nil)
+		return -1;
+	if(netlocal(&n) < 0){
+		snprint(err, errlen, "seed: no local address: %r");
+		return -1;
+	}
+	memmove(topic, feeds[0]->discovery, 32);
+
+	d = mallocz(sizeof *d, 1);
+	if(d == nil){
+		snprint(err, errlen, "seed: %r");
+		return -1;
+	}
+	dht_init(d);
+	for(i = 0; i < 2; i++){
+		char e[160];
+
+		if(dht_announce_topic(d, topic, n.pk, n.sk, n.addrs, n.naddrs,
+			e, sizeof e) > 0)
+			break;
+		sleep(1000);
+	}
+	if(i == 2){
+		snprint(err, errlen, "seed: announce failed");
+		return -1;
+	}
+	fprint(2, "seed: announced\n");
+	/* the parent can start the client now that the topic is live */
+	if(be32(1, 0) < 0 || be32(1, 0) < 0 || be32(1, getpid()) < 0){
+		snprint(err, errlen, "seed: reply failed");
+		return -1;
+	}
+
+	pfd = atoi(parentpid);
+	for(;;){
+		char path[64];
+		DHTAddr from;
+		int r;
+
+		snprint(path, sizeof path, "/proc/%d/status", pfd);
+		if(access(path, AEXIST) != 0)
+			return 0;
+		r = punch_recv(n.punch, &from, big, sizeof big, 1000);
+		if(r <= 0)
+			continue;
+		if(big[0] == DHTRequest)
+			handleq(&n, big, r, err, errlen);
+		else if(r >= 20 && big[0] == 0xff && big[1] == 1 && n.havepeer)
+			serveudx(&n, big, r, err, errlen);
+	}
+}
