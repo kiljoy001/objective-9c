@@ -403,6 +403,13 @@ serveudx(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 		fprint(2, "seed: udx from %d.%d.%d.%d:%d len %d\n",
 			src->ip[0], src->ip[1], src->ip[2], src->ip[3],
 			src->port, len);
+	if(getenv("o9hxdebug") != nil && len >= 20)
+		fprint(2, "seed: attach local %ud remote %ud pkt lid %ud type %d seq %ud ack %ud\n",
+			n->udxid, n->peerudx,
+			(uint)(pkt[4] | pkt[5] << 8 | pkt[6] << 16 | pkt[7] << 24),
+			pkt[2],
+			(uint)(pkt[12] | pkt[13] << 8 | pkt[14] << 16 | pkt[15] << 24),
+			(uint)(pkt[16] | pkt[17] << 8 | pkt[18] << 16 | pkt[19] << 24));
 	punch_attach_udx(n->punch, &u, n->udxid, n->peerudx);
 	udx_inject(&u, pkt, len);
 	if(readn2(&u, hdr, 3) < 0 || (hdr[0] | hdr[1] << 8 | hdr[2] << 16) != 56){
