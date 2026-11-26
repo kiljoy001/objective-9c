@@ -46,7 +46,8 @@ reader(void *v)
 		if(p.len > 0)
 			u->nrx++;
 		if(p.len > 0 && getenv("o9hxdebug") != nil)
-			fprint(2, "udx reader got %d (nrx %llud)\n", p.len, u->nrx);
+			fprint(2, "udx reader got %d lid %ud (nrx %llud)\n",
+				p.len, u->localid, u->nrx);
 		if(p.len < 0 && interrupted()){
 			udx_probe(u);
 			continue;
@@ -243,8 +244,11 @@ process(Udx *u, u8 *b, int n)
 	type = b[2];
 	doff = b[3];
 	lid = get32(b + 4);
-	if(lid != u->localid)
+	if(lid != u->localid){
+		if(getenv("o9hxdebug") != nil)
+			fprint(2, "udx drop lid %ud want %ud\n", lid, u->localid);
 		return;
+	}
 	rwnd = get32(b + 8);
 	seq = get32(b + 12);
 	ack = get32(b + 16);
@@ -287,8 +291,12 @@ process(Udx *u, u8 *b, int n)
 
 	if(type & (UdxData | UdxEnd)){
 		if(seq == u->ack){
-			if((type & UdxData) && len > 0)
+			if((type & UdxData) && len > 0){
+				if(getenv("o9hxdebug") != nil)
+					fprint(2, "udx deliver lid %ud seq %ud len %d\n",
+						lid, seq, len);
 				deliver(u, data, len);
+			}
 			if(type & UdxEnd){
 				u->remoteEnded = 1;
 				u->remoteEndSeq = seq;
@@ -297,6 +305,10 @@ process(Udx *u, u8 *b, int n)
 			drainooo(u);
 		} else if(seq > u->ack){
 			int dup = 0;
+
+			if(getenv("o9hxdebug") != nil)
+				fprint(2, "udx ooo lid %ud seq %ud ack %ud\n",
+					lid, seq, u->ack);
 
 			for(i = 0; i < u->nooo; i++)
 				if(u->ooo[i].seq == seq)
