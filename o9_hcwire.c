@@ -9,6 +9,8 @@
 #include "o9_udx9.h"
 #include "o9_hypercore.h"
 
+static int srvdbg(void);
+
 typedef struct Rd Rd;
 struct Rd {
 	u8	*p;
