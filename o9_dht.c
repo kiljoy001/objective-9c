@@ -684,7 +684,8 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 		snprint(uaddr, sizeof uaddr, "%s", nodeaddr);
 	else
 		snprint(uaddr, sizeof uaddr, "udp!%s", nodeaddr);
-	if(dht_findnode(uaddr, topic, &r, err, errlen) < 0)
+	/* FIND_PEER (hyperdht's command 2, not internal): token and id */
+	if(dht_request(uaddr, 2, 0, topic, nil, 0, &r, err, errlen) < 0)
 		return -1;
 	if(!r.hasid || !r.hastoken){
 		dht_freereply(&r);

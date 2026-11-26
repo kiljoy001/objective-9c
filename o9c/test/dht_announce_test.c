@@ -20,6 +20,7 @@ main(void)
 	DHTNode nodes[16];
 	DHTAddr relay;
 	u8 seed[32], pk[32], sk[64], key[32], disc[32];
+	char *kh;
 	char root[64], err[256];
 	int i, n, found;
 
@@ -33,11 +34,14 @@ main(void)
 	memmove(key, f->key, 32);
 	memmove(disc, f->discovery, 32);
 	hc_close(f);
-	print("feed key %H\n", key, 32);
+	USED(key);
+	kh = hc_discoveryhex(f);
+	print("feed discovery %s\n", kh);
+	free(kh);
 
 	randombytes(seed, sizeof seed);
 	crypto_sign_seed_keypair(pk, sk, seed);
-	print("peer key %H\n", pk, 32);
+	USED(pk);
 
 	memset(&relay, 0, sizeof relay);
 	relay.ip[0] = 192;
@@ -66,8 +70,7 @@ main(void)
 	print("lookup: %d peer(s)\n", n);
 	found = 0;
 	for(i = 0; i < n; i++){
-		print("peer %d key %H relays %d\n", i, peers[i].publicKey, 32,
-			peers[i].nrelay);
+		print("peer %d relays %d\n", i, peers[i].nrelay);
 		if(memcmp(peers[i].publicKey, pk, 32) == 0)
 			found = 1;
 		if(peers[i].nrelay > 0)
