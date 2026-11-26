@@ -130,40 +130,40 @@ netlocal(Net *n)
 		port = atoi(p + 1);
 	}
 	np = 0;
-	/* the machine's own IPv4 addresses */
-	fd = open("/net/ipselftab", OREAD);
-	if(fd >= 0){
-		i = read(fd, buf, sizeof buf - 1);
-		close(fd);
-		if(i > 0){
-			buf[i] = 0;
-			for(char *line = buf; *line != 0 && np < MaxAddrs - 1; ){
-				char *nl = strchr(line, '\n');
-				char *sp, *ty;
-				DHTAddr a;
+	/* the address the kernel picks to reach a bootstrap node */
+	{
+		char rdir[128], lbuf[128];
+		int rfd, cfd, m;
 
-				if(nl != nil)
-					*nl = 0;
-				sp = strchr(line, ' ');
-				if(sp == nil)
-					goto next;
-				*sp = 0;
-				ty = strrchr(sp + 1, ' ');
-				if(ty == nil)
-					goto next;
-				/* only unicast entries ("4u"/"6u") */
-				if(ty[1] == 0 || ty[strlen(ty) - 1] != 'u')
-					goto next;
-				memset(&a, 0, sizeof a);
-				if(v4parseip(a.ip, line) != nil && a.ip[0] != 0){
-					a.port = port;
-					n->addrs[np++] = a;
+		snprint(path, sizeof path, "udp!88.99.3.86!49737");
+		rfd = dial(path, nil, rdir, &cfd);
+		if(rfd >= 0){
+			char lpath[256];
+
+			snprint(lpath, sizeof lpath, "%s/local", rdir);
+			m = open(lpath, OREAD);
+			if(m >= 0){
+				int k = read(m, lbuf, sizeof lbuf - 1);
+
+				close(m);
+				if(k > 0){
+					char *bang;
+					DHTAddr a;
+
+					lbuf[k] = 0;
+					bang = strrchr(lbuf, '!');
+					if(bang != nil){
+						*bang = 0;
+						memset(&a, 0, sizeof a);
+						if(v4parseip(a.ip, lbuf) != nil
+						&& a.ip[0] != 0){
+							a.port = port;
+							n->addrs[np++] = a;
+						}
+					}
 				}
-		next:
-				if(nl == nil)
-					break;
-				line = nl + 1;
 			}
+			close(rfd);
 		}
 	}
 	memset(&n->addrs[np], 0, sizeof n->addrs[0]);
