@@ -1646,6 +1646,15 @@ hx_serve_drive(int fd, struct HCFeed *meta, struct HCFeed *blob,
 	return r;
 }
 
+/*
+ * The server read waits for the client, not for protocol progress: an idle
+ * drive sends nothing between requests, and the transport's own acks keep
+ * the session alive.  A short timeout here closed every connection that
+ * paused for five seconds.  Ten minutes still reaps a session whose peer
+ * vanished without closing.
+ */
+enum { SrvIdleMs = 10 * 60 * 1000 };
+
 static int
 udxr(void *v, u8 *b, int n)
 {
@@ -1655,7 +1664,7 @@ udxr(void *v, u8 *b, int n)
 	u = v;
 	got = 0;
 	while(got < n){
-		m = udx_read(u, b + got, n - got, 5000);
+		m = udx_read(u, b + got, n - got, SrvIdleMs);
 		if(m <= 0)
 			return -1;
 		got += m;

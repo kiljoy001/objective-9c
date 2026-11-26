@@ -573,6 +573,8 @@ swarmtickerproc(void *v)
 	for(;;){
 		qlock(&swarmlk);
 		live = 0;
+		if(getenv("o9hxdebug") != nil)
+			fprint(2, "swarm: tick\n");
 		for(i = 0; i < MaxSwarm; i++){
 			if(swarms[i] == nil)
 				continue;
