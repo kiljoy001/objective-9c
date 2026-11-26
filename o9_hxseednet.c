@@ -139,21 +139,27 @@ netlocal(Net *n)
 			buf[i] = 0;
 			for(char *line = buf; *line != 0 && np < MaxAddrs - 1; ){
 				char *nl = strchr(line, '\n');
-				char *sp;
+				char *sp, *ty;
 				DHTAddr a;
 
 				if(nl != nil)
 					*nl = 0;
 				sp = strchr(line, ' ');
-				if(sp != nil)
-					*sp = 0;
+				if(sp == nil)
+					goto next;
+				*sp = 0;
+				ty = strrchr(sp + 1, ' ');
+				if(ty == nil)
+					goto next;
+				/* only unicast entries ("4u"/"6u") */
+				if(ty[1] == 0 || ty[strlen(ty) - 1] != 'u')
+					goto next;
 				memset(&a, 0, sizeof a);
-				if(v4parseip(a.ip, line) != nil && a.ip[0] != 0
-				&& !(a.ip[0] == 127 && a.ip[1] == 0
-					&& a.ip[2] == 0 && a.ip[3] == 1)){
+				if(v4parseip(a.ip, line) != nil && a.ip[0] != 0){
 					a.port = port;
 					n->addrs[np++] = a;
 				}
+		next:
 				if(nl == nil)
 					break;
 				line = nl + 1;
