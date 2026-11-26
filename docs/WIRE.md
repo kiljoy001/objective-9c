@@ -349,8 +349,11 @@ and `readText(path)` hex-decodes the body.
 `stdlib/peerpool.o9` adds `PeerPool(key, n)`: `hxswarmat` starts a fresh
 connection at a different peer in the DHT result, so the class can hold
 several connections for one key, read round robin and fail over when a
-handle returns nothing.  A single read still comes from one peer; splitting
-a file's blocks across peers needs block-level requests.
+handle returns nothing.  `readAll` fetches a file in 256 KiB ranges, moving
+each chunk to the next handle, so a peer that dies mid-file costs one chunk
+instead of the read.  The client serialises calls, so this is load
+spreading and failover, not parallel bandwidth; splitting a single chunk's
+blocks across peers needs block-level requests.
 
 `stdlib/drivecache.o9` adds `CachedSwarm(key, dir)`: a path-level cache under
 the drive key.  A miss goes to the network and fills it; a hit is answered
@@ -368,6 +371,9 @@ offline read: 6361636865642068656c6c6f0a
 offline text: cached hello
 offline misses: 0
 ```
+
+`CachedSwarm.range(path, off, len)` answers from the cached body (fetching
+it whole once on a miss), so sub-range reads work offline too.
 
 ## Limits
 
