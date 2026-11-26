@@ -508,7 +508,14 @@ handleq(Net *n, u8 *pkt, int len, char *err, int errlen)
 		USED(v);
 		USED(caddr);
 		USED(i);
-		return dhtreplytid(n, &from, tid, rep, o);
+		{
+			int rr = dhtreplytid(n, &from, tid, rep, o);
+
+			if(getenv("o9hxdebug") != nil)
+				fprint(2, "seed: reply tid %d len %d -> %d\n",
+					tid, o, rr);
+			return rr;
+		}
 	}
 }
 

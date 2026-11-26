@@ -347,9 +347,18 @@ dht_request_punch(Punch *p, DHTAddr *to, uvlong command, int internal,
 			snprint(err, errlen, "punch recv: %r");
 			return -1;
 		}
-		if(decode(buf, n, r, err, errlen) < 0)
+		if(getenv("o9hxdebug") != nil)
+			fprint(2, "dht: punch recv %d from %d.%d.%d.%d:%d\n",
+				n, from.ip[0], from.ip[1], from.ip[2], from.ip[3],
+				from.port);
+		if(decode(buf, n, r, err, errlen) < 0){
+			if(getenv("o9hxdebug") != nil)
+				fprint(2, "dht: decode failed: %s\n", err);
 			continue;	/* probe or stray datagram */
+		}
 		if(r->tid != tid){
+			if(getenv("o9hxdebug") != nil)
+				fprint(2, "dht: tid %d != %d\n", r->tid, tid);
 			dht_freereply(r);
 			continue;
 		}
