@@ -101,6 +101,15 @@ main(int argc, char **argv)
 	char dir[64], ndir[64], addr[128], err[160];
 	int ctl, lfd, fd, pid;
 
+	if(getenv("o9hxdebug") != nil){
+		int lfd2 = open("/tmp/o9hx-seed.log", OWRITE);
+		if(lfd2 < 0)
+			lfd2 = create("/tmp/o9hx-seed.log", OWRITE, 0666);
+		if(lfd2 >= 0){
+			dup(lfd2, 2);
+			close(lfd2);
+		}
+	}
 	if(argc < 3)
 		exits("usage: o9hxseed feeddir addr parentpid [blobdir] | o9hxseed dht feeddir parentpid [blobdir]");
 	if(strcmp(argv[1], "dht") == 0){

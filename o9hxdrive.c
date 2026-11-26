@@ -457,7 +457,18 @@ main(int argc, char **argv)
 	/* Diagnostics go to stderr; keep them out of the way unless asked.
 	 * rc convention is lower case, but accept the upper-case spelling too. */
 	setdebug();
-	if(!debugon){
+	if(debugon){
+		/* Its own file: the program's stderr also carries the seed
+		 * and the runtime, and interleaved logs hide which side
+		 * dropped a packet. */
+		int fd = open("/tmp/o9hx-drive.log", OWRITE);
+		if(fd < 0)
+			fd = create("/tmp/o9hx-drive.log", OWRITE, 0666);
+		if(fd >= 0){
+			dup(fd, 2);
+			close(fd);
+		}
+	} else {
 		int fd = open("/dev/null", OWRITE);
 		if(fd >= 0){
 			dup(fd, 2);

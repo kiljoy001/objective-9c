@@ -177,6 +177,9 @@ sendpkt(Udx *u, UdxPkt *p)
 		u->rwnd > (uint)u->rlen ? u->rwnd - u->rlen : 0, p->seq, u->ack);
 	if(p->len > 0)
 		memmove(buf + UdxHeader, p->data, p->len);
+	if(getenv("o9hxdebug") != nil)
+		fprint(2, "udx send lid %ud seq %ud len %d\n",
+			u->localid, p->seq, p->len);
 	if(xwrite(u, buf, n) != n)
 		return;
 	p->sent = 1;

@@ -610,6 +610,8 @@ hx_open(HXCore *h)
 {
 	h->chan = pm_open(h->pm, "hypercore/alpha", h->discovery, 32,
 		h->hs, sizeof h->hs, h);
+	if(h->chan == nil && srvdbg())
+		fprint(2, "hx_open: no channel\n");
 }
 
 int
