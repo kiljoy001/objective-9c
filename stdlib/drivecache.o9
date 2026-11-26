@@ -120,6 +120,38 @@ class CachedSwarm {
         return h;
     }
 
+    // A sub-range of a cached file: the body is cached whole once, then
+    // slices are answered from disk with no network call.
+    method string range(string path, int64 off, int64 len) {
+        string body;
+        int64 total;
+        String s;
+
+        if(off < 0) {
+            off = 0;
+        }
+        if(len <= 0) {
+            return "";
+        }
+        body = read(path);
+        if(body == nil) {
+            return nil;
+        }
+        total = len(body) / 2;
+        if(off >= total) {
+            return "";
+        }
+        if(off + len > total) {
+            len = total - off;
+        }
+        s = new String(body);
+        return s.slice(off * 2, len * 2);
+    }
+
+    method string readAll(string path) {
+        return read(path);
+    }
+
     method string readText(string path) {
         string hex = read(path);
         Bytes b;

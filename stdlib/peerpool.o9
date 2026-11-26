@@ -98,6 +98,36 @@ class PeerPool {
         return nil;
     }
 
+    // Whole file of any size, fetched in chunks that the cursor spreads
+    // across the handles, so a peer that dies mid-file only costs one chunk.
+    // The client serialises calls, so this is load spreading and failover,
+    // not parallel bandwidth.
+    method string readAll(string path) {
+        int64 off;
+        int64 chunk;
+        string out;
+        string part;
+        bool more;
+
+        chunk = 262144;
+        off = 0;
+        out = "";
+        more = true;
+        while(more) {
+            part = range(path, off, chunk);
+            if(part == nil) {
+                return nil;
+            }
+            if(len(part) == 0) {
+                more = false;
+            } else {
+                out = cat(out, part);
+                off = off + len(part) / 2;
+            }
+        }
+        return out;
+    }
+
     method string list(string path) {
         int64 i;
         int64 n;
