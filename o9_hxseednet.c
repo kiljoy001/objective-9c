@@ -389,14 +389,15 @@ readn2(Udx *u, u8 *b, int n)
 }
 
 static int
-serveudx(Net *n, u8 *pkt, int len, char *err, int errlen)
+serveudx(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 {
 	Udx u;
 	u8 hdr[3], body[64], txhdr[24], txid[32], rxid[32];
 	int r;
 
 	memset(&u, 0, sizeof u);
-	n->punch->peer = n->peeraddr;
+	/* the UDX socket is not the handshake socket: use its own source */
+	n->punch->peer = *src;
 	n->punch->haspeer = 1;
 	punch_attach_udx(n->punch, &u, n->udxid, n->peerudx);
 	udx_inject(&u, pkt, len);
@@ -608,7 +609,7 @@ seednet_serve(HCFeed **feeds, int nfeeds, char *parentpid, char *err, int errlen
 		else if(r >= 20 && big[0] == 0xff && big[1] == 1 && n.havepeer){
 			if(getenv("o9hxdebug") != nil)
 				fprint(2, "seed: first udx packet\n");
-			serveudx(&n, big, r, err, errlen);
+			serveudx(&n, &from, big, r, err, errlen);
 		}
 	}
 }
