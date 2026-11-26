@@ -445,20 +445,20 @@ out:
 }
 
 static int
-handleq(Net *n, u8 *pkt, int len, char *err, int errlen)
+handleq(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 {
-	DHTAddr from;
+	DHTAddr todummy;
 	u8 *value;
 	ulong tid;
 	int vlen;
 	uvlong cmd;
 
-	if(dhtquery(pkt, len, &from, &tid, &cmd, &value, &vlen) < 0)
+	if(dhtquery(pkt, len, &todummy, &tid, &cmd, &value, &vlen) < 0)
 		return -1;
 	if(getenv("o9hxdebug") != nil)
 		fprint(2, "seed: query cmd %llud from %d.%d.%d.%d:%d vlen %d\n",
-			cmd, from.ip[0], from.ip[1], from.ip[2], from.ip[3],
-			from.port, vlen);
+			cmd, src->ip[0], src->ip[1], src->ip[2], src->ip[3],
+			src->port, vlen);
 	if(cmd != 0 || value == nil)	/* PEER_HANDSHAKE */
 		return -1;
 	{
@@ -492,7 +492,7 @@ handleq(Net *n, u8 *pkt, int len, char *err, int errlen)
 		if(!haveudx)
 			return -1;
 		n->peerudx = udxid;
-		n->peeraddr = from;
+		n->peeraddr = *src;
 		n->havepeer = 1;
 		if(getenv("o9hxdebug") != nil)
 			fprint(2, "seed: handshake ok, client udx %ud\n", udxid);
@@ -515,7 +515,7 @@ handleq(Net *n, u8 *pkt, int len, char *err, int errlen)
 		USED(caddr);
 		USED(i);
 		{
-			int rr = dhtreplytid(n, &from, tid, rep, o);
+			int rr = dhtreplytid(n, src, tid, rep, o);
 
 			if(getenv("o9hxdebug") != nil)
 				fprint(2, "seed: reply tid %d len %d -> %d\n",
@@ -604,7 +604,7 @@ seednet_serve(HCFeed **feeds, int nfeeds, char *parentpid, char *err, int errlen
 		if(r <= 0)
 			continue;
 		if(big[0] == DHTRequest)
-			handleq(&n, big, r, err, errlen);
+			handleq(&n, &from, big, r, err, errlen);
 		else if(r >= 20 && big[0] == 0xff && big[1] == 1 && n.havepeer){
 			if(getenv("o9hxdebug") != nil)
 				fprint(2, "seed: first udx packet\n");
