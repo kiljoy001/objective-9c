@@ -94,7 +94,8 @@ proc, so a single Udx is never driven by two procs at once.  The ticker
 exists because the peer's keepalive is a zero-length data frame that needs
 an ack while the program is not touching the drive; a connect also ticks
 the drives already open between its blockings waits (`swarm_setyield`).
-Up to eight drives per program; the ninth open fails.
+The drive and seed tables grow on demand; there is no fixed number of open
+drives.
 
 The seed follows the same shape: `seed_start` fills a job struct with the
 feed paths and the requested address, spawns the proc, and waits for it to
@@ -333,10 +334,37 @@ can work from the next — so the connect retries up to four times with a new
 local id and a fresh `udp!*!0` socket.  `hyperfs` on the same peer returns the
 same drive (`hello from swarm`, `big.bin` 200000, `index.html` 19).
 
+## Stdlib surface
+
+`stdlib/hyperdrive.o9` gives `Remote`, `Swarm` and `LocalDrive`;
+`readAll(path)` walks `range()` in 256 KiB chunks (a whole-file read has no
+1 MiB cap now that the helper pipe is gone; the cap is per `range` call),
+and `readText(path)` hex-decodes the body.
+
+`stdlib/drivecache.o9` adds `CachedSwarm(key, dir)`: a path-level cache under
+the drive key.  A miss goes to the network and fills it; a hit is answered
+from disk.  Constructing it without `open()` and reading gives offline access
+to everything a previous run cached — read bodies, listings and stat lines:
+
+```
+serve: 1
+open: 1
+hit1: 6361636865642068656c6c6f0a      ("cached hello\n")
+misses: 1
+hits: 1
+offline open: 0
+offline read: 6361636865642068656c6c6f0a
+offline text: cached hello
+offline misses: 0
+```
+
 ## Limits
 
 - read-only: no writes or patch signatures yet
-- one peer per drive, no peer pool
+- one peer per drive: hypercore can read a block from any peer that has it,
+  but this client opens a single connection and stays with it
+- no block/bitfield store, no request pipelining, no live replication of
+  appends, no encrypted drives or capability keys, no version checkout
 - `hxdial` needs an address; `hxswarm` discovers by key
 - the drive sync waits on the peer's manifest; a slow or absent peer shows
   up as `swarm: giving up: no reachable peer`
