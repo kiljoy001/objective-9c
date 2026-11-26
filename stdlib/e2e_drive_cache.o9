@@ -32,6 +32,7 @@ main {
         print("hits: ", online.hits, "\n");
         print("list: [", online.list("/"), "]\n");
         print("stat: ", online.stat("/hello.txt"), "\n");
+        print("range online: ", online.range("/hello.txt", 0, 5), "\n");
         online.close();
         s.close();
 
@@ -42,6 +43,7 @@ main {
         print("offline text: ", offline.readText("/hello.txt"), "\n");
         print("offline list: [", offline.list("/"), "]\n");
         print("offline stat: ", offline.stat("/hello.txt"), "\n");
+        print("offline range: ", offline.range("/hello.txt", 6, 5), "\n");
         print("offline misses: ", offline.misses, "\n");
     }
 }

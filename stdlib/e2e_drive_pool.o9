@@ -12,7 +12,10 @@ main {
     string blobdir = cat(base, "-blob");
 
     print("new: ", hcnewseed(srcdir, "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f"), "\n");
+    String chunk = new String("0123456789abcdef");
+    string big = chunk.repeat(43750);
     print("add: ", hcdriveadd(srcdir, man, "/hello.txt", "pooled hello\n"), "\n");
+    print("add big: ", hcdriveadd(srcdir, man, "/big.txt", big), "\n");
     int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
     print("publish: ", pub, "\n");
     if(pub != 0) {
@@ -37,6 +40,11 @@ main {
         print("r1: ", p.read("/hello.txt"), "\n");
         print("r2: ", p.read("/hello.txt"), "\n");
         print("r3: ", p.read("/hello.txt"), "\n");
+        string one = p.read("/big.txt");
+        print("big one: ", len(one) / 2, "\n");
+        string all = p.readAll("/big.txt");
+        print("big all: ", len(all) / 2, "\n");
+        print("big same: ", cmp(one, all), "\n");
         print("list: [", p.list("/"), "]\n");
         print("stat: ", p.stat("/hello.txt"), "\n");
         p.close();
