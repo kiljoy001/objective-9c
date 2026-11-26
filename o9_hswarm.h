@@ -4,6 +4,9 @@
 /* A drive reached through the hyperswarm: DHT lookup, holepunch, UDX,
  * Noise, protomux and the hypercore sync protocol.  Opaque handle. */
 void*	swarm_connect(uchar *drivekey, char *err, int errlen);
+/* A separate connection for the same key, starting at peer `first` in the
+ * lookup result (wrapping).  Lets a caller hold several peers at once. */
+void*	swarm_connect_at(uchar *drivekey, int first, char *err, int errlen);
 struct HXStat;
 int	swarm_read(void *c, char *path, uchar **data, int *len);
 int	swarm_stat(void *c, char *path, struct HXStat *st);

@@ -427,6 +427,7 @@ extern O9String* o9_hx_list(vlong h, O9String *path);
 extern O9String* o9_hx_err(vlong h);
 extern vlong o9_hx_close(vlong h);
 extern vlong o9_hx_swarm(O9String *keyhex);
+extern vlong o9_hx_swarmat(O9String *keyhex, vlong first);
 extern O9String* o9_hx_swarmread(vlong h, O9String *path);
 extern O9String* o9_hx_swarmlist(vlong h, O9String *path);
 extern O9String* o9_hx_swarmstat(vlong h, O9String *path);

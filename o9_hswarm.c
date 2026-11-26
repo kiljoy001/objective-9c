@@ -745,7 +745,8 @@ trydirect(Conn *c, DHTAddr *addrs, int naddr, char *err, int errlen)
 }
 
 static int
-connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
+connectpeer(Conn *c, u8 *topic, u8 *peerkey, int first, char *err,
+	int errlen)
 {
 	DHT *d;
 	DHTNode *nodes;
@@ -757,7 +758,7 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 	u8 seed[32], ns[32], target[32], payload[128], msg[512], hv[600], rp[512];
 	u8 *noise;
 	char uaddr[128];
-	int i, j, np, naddr, plen, mlen, hlen, nlen, mode, ver, e, fw;
+	int i, j, k, np, naddr, plen, mlen, hlen, nlen, mode, ver, e, fw;
 	int tries;
 	int hasudx, haspeer;
 	uvlong udx = 0;
@@ -805,7 +806,8 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, char *err, int errlen)
 		return -1;
 	}
 
-	for(i = 0; i < np; i++){
+	for(k = 0; k < np; k++){
+		i = np > 0 ? (first + k) % np : k;
 		swarmyield();
 		fprint(2, "cp: peer %d nrelay %d\n", i, peers[i].nrelay);
 		if(peerkey != nil && memcmp(peers[i].publicKey, peerkey, 32) != 0)
@@ -1535,6 +1537,12 @@ hex2bin(char *s, u8 *b, int n)
 void*
 swarm_connect(u8 *drivekey, char *err, int errlen)
 {
+	return swarm_connect_at(drivekey, 0, err, errlen);
+}
+
+void*
+swarm_connect_at(u8 *drivekey, int first, char *err, int errlen)
+{
 	Conn *c;
 	Punch *p;
 	u8 topic[32];
@@ -1584,7 +1592,7 @@ swarm_connect(u8 *drivekey, char *err, int errlen)
 		}
 		crypto_blake2b_keyed(topic, 32, drivekey, 32, (u8*)"hypercore", 9);
 		fprint(2, "swarm: connectpeer (attempt %d)\n", attempt);
-		if(connectpeer(c, topic, nil, err, errlen) == 0)
+		if(connectpeer(c, topic, nil, first, err, errlen) == 0)
 			break;
 		fprint(2, "swarm: attempt %d: %s\n", attempt, err);
 		sleep(2000);

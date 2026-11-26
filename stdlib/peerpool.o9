@@ -1,0 +1,131 @@
+// peerpool.o9 — more than one connection to the same drive.
+//
+// A Swarm holds exactly one connection: if that peer goes away, every read
+// fails until the program reopens the drive.  A pool opens several
+// connections (hxswarmat starts each one at a different peer in the DHT
+// result) and fails over when a read comes back empty.
+//
+// The pool is sequential: reads go to one handle at a time, round robin, and
+// move on when a handle fails.  Splitting a single file's blocks across
+// peers would need block-level requests, which the client does not expose
+// yet.
+import "collections.o9";
+import "hyperdrive.o9";
+
+class PeerPool {
+    prop string key;
+    prop List<int64> handles;
+    prop int64 cursor;
+    prop string errmsg;
+
+    method PeerPool(string drivekey, int64 want) {
+        int64 i;
+        int64 h;
+
+        key = drivekey;
+        cursor = 0;
+        errmsg = "";
+        i = 0;
+        while(i < want) {
+            h = hxswarmat(key, i);
+            if(h >= 0) {
+                handles.Add(h);
+            } else {
+                if(handles.Length() == 0) {
+                    errmsg = hxswarmerr(h);
+                }
+            }
+            i = i + 1;
+        }
+    }
+
+    method int64 count() {
+        return handles.Length();
+    }
+
+    // Next handle to try, advancing the cursor for the following call.
+    internal method int64 next() {
+        int64 n;
+        int64 idx;
+
+        n = handles.Length();
+        if(n == 0) {
+            return -1;
+        }
+        idx = cursor;
+        cursor = cursor + 1;
+        if(cursor >= n) {
+            cursor = 0;
+        }
+        return idx;
+    }
+
+    method string read(string path) {
+        int64 i;
+        int64 n;
+        int64 idx;
+        string v;
+
+        n = handles.Length();
+        i = 0;
+        while(i < n) {
+            idx = next();
+            v = hxswarmread(handles[idx], path);
+            if(v != nil) {
+                return v;
+            }
+            i = i + 1;
+        }
+        return nil;
+    }
+
+    method string range(string path, int64 off, int64 len) {
+        int64 i;
+        int64 n;
+        int64 idx;
+        string v;
+
+        n = handles.Length();
+        i = 0;
+        while(i < n) {
+            idx = next();
+            v = hxswarmrange(handles[idx], path, off, len);
+            if(v != nil) {
+                return v;
+            }
+            i = i + 1;
+        }
+        return nil;
+    }
+
+    method string list(string path) {
+        if(handles.Length() == 0) {
+            return nil;
+        }
+        return hxswarmlist(handles[0], path);
+    }
+
+    method string stat(string path) {
+        if(handles.Length() == 0) {
+            return nil;
+        }
+        return hxswarmstat(handles[0], path);
+    }
+
+    method string err() {
+        if(errmsg != "") {
+            return errmsg;
+        }
+        return hxswarmerr(-1);
+    }
+
+    method void close() {
+        int64 i;
+
+        i = 0;
+        while(i < handles.Length()) {
+            hxswarmclose(handles[i]);
+            i = i + 1;
+        }
+    }
+}

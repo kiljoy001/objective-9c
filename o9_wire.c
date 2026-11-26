@@ -641,8 +641,13 @@ swarmvalid(vlong h)
 	return h >= 0 && h < nswarm;
 }
 
-vlong
-o9_hx_swarm(O9String *keyhex)
+/*
+ * Open a drive.  dedupe=1 shares an existing connection for the key;
+ * dedupe=0 always makes a new one, starting from peer `first` in the DHT
+ * result, which is what a peer pool needs.
+ */
+static vlong
+swarmopenat(O9String *keyhex, vlong first, int dedupe)
 {
 	uchar key[32];
 	char canon[65], err[256];
@@ -663,12 +668,13 @@ o9_hx_swarm(O9String *keyhex)
 	canon[64] = 0;
 
 	qlock(&swarmlk);
-	for(i = 0; i < nswarm; i++)
-		if(swarms[i] != nil && strcmp(swarmkey[i], canon) == 0){
-			swarmref[i]++;
-			qunlock(&swarmlk);
-			return i;
-		}
+	if(dedupe)
+		for(i = 0; i < nswarm; i++)
+			if(swarms[i] != nil && strcmp(swarmkey[i], canon) == 0){
+				swarmref[i]++;
+				qunlock(&swarmlk);
+				return i;
+			}
 	for(i = 0; i < nswarm; i++)
 		if(swarms[i] == nil)
 			break;
@@ -682,7 +688,10 @@ o9_hx_swarm(O9String *keyhex)
 	}
 	err[0] = 0;
 	swarm_setyield(swarmyielddrives, nil);
-	conn = swarm_connect(key, err, sizeof err);
+	if(first != 0)
+		conn = swarm_connect_at(key, (int)first, err, sizeof err);
+	else
+		conn = swarm_connect(key, err, sizeof err);
 	swarm_setyield(nil, nil);
 	if(conn == nil){
 		snprint(swarmerr, sizeof swarmerr, "%s",
@@ -696,6 +705,19 @@ o9_hx_swarm(O9String *keyhex)
 	swarmstartticker();
 	qunlock(&swarmlk);
 	return i;
+}
+
+vlong
+o9_hx_swarm(O9String *keyhex)
+{
+	return swarmopenat(keyhex, 0, 1);
+}
+
+/* A second (third, ...) connection for the same key, for a peer pool. */
+vlong
+o9_hx_swarmat(O9String *keyhex, vlong first)
+{
+	return swarmopenat(keyhex, first, 0);
 }
 
 O9String*
