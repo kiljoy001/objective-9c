@@ -79,6 +79,8 @@ main(void)
 				peers[i].relay[0].ip[3], peers[i].relay[0].port);
 	}
 	print("found self: %d\n", found);
-	dht_freepeers(peers, n);
+	/* peers is a stack array; dht_freepeers frees the array too */
+	for(i = 0; i < n; i++)
+		free(peers[i].relay);
 	exits(nil);
 }
