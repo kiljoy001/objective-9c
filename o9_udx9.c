@@ -37,6 +37,9 @@ reader(void *v)
 	u = v;
 	hx_notify(readernote);
 	lastprobe = nowms();
+	if(getenv("o9hxdebug") != nil)
+		fprint(2, "udx reader start lid %ud pid %d\n",
+			u->localid, getpid());
 	for(;;){
 		alarm(ReadTickMs);
 		p.len = u->xrecv != nil ? u->xrecv(u->xctx, p.data, sizeof p.data)
