@@ -45,6 +45,8 @@ reader(void *v)
 		alarm(0);
 		if(p.len > 0)
 			u->nrx++;
+		if(p.len > 0 && getenv("o9hxdebug") != nil)
+			fprint(2, "udx reader got %d (nrx %llud)\n", p.len, u->nrx);
 		if(p.len < 0 && interrupted()){
 			udx_probe(u);
 			continue;

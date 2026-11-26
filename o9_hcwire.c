@@ -1511,6 +1511,8 @@ srvproto(HXSrv *s, HCFeed **feeds, int nfeeds, char *err, int errlen)
 	for(;;){
 		if((n = srvframe(s)) < 0)
 			break;
+		if(srvdbg())
+			fprint(2, "serve: frame %d\n", n);
 		m = ss_pull(s->rx, s->plain, s->frame + 3, n - 3, &tag);
 		if(m < 0)
 			break;
