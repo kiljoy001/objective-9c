@@ -20,15 +20,6 @@ readernote(void *v, char *msg)
 	return 0;
 }
 
-static int
-interrupted(void)
-{
-	char e[ERRMAX];
-
-	rerrstr(e, sizeof e);
-	return strstr(e, "interrupt") != nil;
-}
-
 static void
 reader(void *v)
 {
@@ -48,8 +39,20 @@ reader(void *v)
 		if(p.len > 0 && getenv("o9hxdebug") != nil)
 			fprint(2, "udx reader got %d lid %ud (nrx %llud)\n",
 				p.len, u->localid, u->nrx);
-		if(p.len < 0 && interrupted()){
+		/*
+		 * A failed read does not mean the socket is gone.  The
+		 * heartbeat alarm interrupts it, and a UDP socket also
+		 * reports errors from an earlier send (ICMP unreachable
+		 * for a peer that has moved on) on the next read.  Dropping
+		 * the reader there left a live connection silent while the
+		 * peer kept retransmitting into it.
+		 */
+		if(p.len < 0){
+			if(getenv("o9hxdebug") != nil)
+				fprint(2, "udx reader retry lid %ud: %r\n",
+					u->localid);
 			udx_probe(u);
+			sleep(10);
 			continue;
 		}
 		lock(&u->lk);
