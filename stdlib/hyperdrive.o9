@@ -320,7 +320,8 @@ class Remote {
     // this walks it in fixed chunks so a large file costs one chunk-sized
     // string plus the result.
     method string readAll(string path) {
-        String st = new String(stat(path));
+        string statline = stat(path);
+        String st = new String(statline);
         string sizeField = st.field(" ", 0);
         Task<int64> t = spawn parseIntRaw(sizeField);
         int64 size;
@@ -413,7 +414,8 @@ class Swarm {
     // this walks it in fixed chunks so a large file costs one chunk-sized
     // string plus the result.
     method string readAll(string path) {
-        String st = new String(stat(path));
+        string statline = stat(path);
+        String st = new String(statline);
         string sizeField = st.field(" ", 0);
         Task<int64> t = spawn parseIntRaw(sizeField);
         int64 size;
