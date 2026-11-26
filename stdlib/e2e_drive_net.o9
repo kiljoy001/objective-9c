@@ -10,7 +10,7 @@ main {
     string metadir = cat(base, "-meta");
     string blobdir = cat(base, "-blob");
 
-    print("new: ", hcnewseed(srcdir, "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"), "\n");
+    print("new: ", hcnewseed(srcdir, "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"), "\n");
     print("add: ", hcdriveadd(srcdir, man, "/hello.txt", "hello net\n"), "\n");
     int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
     print("publish: ", pub, "\n");
