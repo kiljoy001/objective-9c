@@ -485,6 +485,25 @@ An owned `string` can be released with `value.dispose()` after its contents
 have been copied or retained by a collection or file tree. Do not read the
 string after disposal, or dispose a borrowed value.
 
+### Calling and loop rules worth knowing
+
+These came out of writing the hyperdrive classes (`stdlib/hyperdrive.o9`):
+
+- a top-level `function` is entered with `spawn`; it is not callable inside an
+  expression (`int64 n = f(x);` is a parse error). Use `Task<T>`/`await()`, or
+  put the code in a method;
+- `break` and `continue` are not O9 statements — they exist only inside
+  `c { }` blocks. Close a loop with a flag in the condition instead;
+- `c { }` is only allowed in a function body, not in a method, so a method
+  that needs raw C calls a function and awaits its task;
+- capitalised identifiers are class/type names, so a helper function takes a
+  lowercase name;
+- `String` has `concat`, `repeat`, `slice`, `field`, `before/after` and friends
+  but no `append`; build a string with `cat`;
+- there is no `atoi`; parse inside `c { }` with `strtoll`, the way `webfs.o9`
+  does.
+
+```
 Nested function example:
 
 ```o9
