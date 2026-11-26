@@ -38,6 +38,7 @@ struct Net {
 	DHTAddr	peeraddr;
 	int	havepeer;
 	int	hspending;
+	int	*stop;		/* the seed's close() flag */
 	char	err[160];
 };
 
@@ -475,7 +476,7 @@ serveudx(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 			fprint(2, "seed: sent tx header %d\n", o);
 	}
 	r = hx_serve_udx(u, &n->tx, &n->rx, n->no.h, n->feeds, n->nfeeds,
-		err, errlen);
+		n->stop, err, errlen);
 	if(r < 0)
 		fprint(2, "seed: udx serve: %s\n", err);
 out:
@@ -582,6 +583,7 @@ seednet_serve(HCFeed **feeds, int nfeeds, int *stop, int *ready,
 	int i;
 
 	memset(&n, 0, sizeof n);
+	n.stop = stop;
 	if(nfeeds <= 0 || nfeeds > 2){
 		snprint(err, errlen, "seed: bad feed count");
 		return -1;

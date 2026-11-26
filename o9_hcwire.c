@@ -1102,9 +1102,12 @@ enum { SMaxFrame = 1 << 20, SMaxLinks = 4 };
  * The protocol loop only needs framed reads and writes, so the same code
  * serves TCP (XX + ids) and a holepunched UDX stream (IK + secretstream).
  */
+/* read() result when no byte of the requested range arrived in time */
+enum { SrvIdle = -2 };
+
 typedef struct SrvIO SrvIO;
 struct SrvIO {
-	int	(*read)(void*, u8*, int);	/* exactly n, or -1 */
+	int	(*read)(void*, u8*, int);	/* exactly n (0), -1, or SrvIdle */
 	int	(*write)(void*, u8*, int);
 	void	*ctx;
 };
@@ -1127,6 +1130,7 @@ struct HXSrv {
 	u8	*frame;
 	u8	*plain;
 	int	bad;
+	int	*stop;		/* set by a server that can be closed */
 	char	err[160];
 };
 
@@ -1196,14 +1200,17 @@ static int
 srvframe2(HXSrv *s, u8 *buf, int max)
 {
 	u8 hdr[3];
-	int n;
+	int n, r;
 
-	if(srvreadn(s, hdr, 3) < 0)
+	r = srvreadn(s, hdr, 3);
+	if(r == SrvIdle)
+		return SrvIdle;
+	if(r < 0)
 		return -1;
 	n = hdr[0] | hdr[1] << 8 | hdr[2] << 16;
 	if(n <= 0 || n > max - 3)
 		return -1;
-	if(srvreadn(s, buf + 3, n) < 0)
+	if(srvreadn(s, buf + 3, n) != 0)
 		return -1;
 	return n + 3;
 }
@@ -1214,9 +1221,11 @@ srvframe(HXSrv *s)
 	int n;
 
 	n = srvframe2(s, s->frame, SMaxFrame);
-	if(n < 0 && srvdbg())
+	if(n == SrvIdle || n > 0)
+		return n;
+	if(srvdbg())
 		fprint(2, "serve: frame read failed: %r\n");
-	return n;
+	return -1;
 }
 
 /* handshake and id frames keep the length prefix for ns_read_* */
@@ -1513,7 +1522,12 @@ srvproto(HXSrv *s, HCFeed **feeds, int nfeeds, char *err, int errlen)
 		hx_open(&s->link[i].core);
 
 	for(;;){
-		if((n = srvframe(s)) < 0)
+		if(s->stop != nil && *s->stop)
+			break;
+		n = srvframe(s);
+		if(n == SrvIdle)
+			continue;
+		if(n < 0)
 			break;
 		if(srvdbg())
 			fprint(2, "serve: frame %d\n", n);
@@ -1653,7 +1667,7 @@ hx_serve_drive(int fd, struct HCFeed *meta, struct HCFeed *blob,
  * paused for five seconds.  Ten minutes still reaps a session whose peer
  * vanished without closing.
  */
-enum { SrvIdleMs = 10 * 60 * 1000 };
+enum { SrvIdleMs = 2000 };
 
 static int
 udxr(void *v, u8 *b, int n)
@@ -1665,8 +1679,13 @@ udxr(void *v, u8 *b, int n)
 	got = 0;
 	while(got < n){
 		m = udx_read(u, b + got, n - got, SrvIdleMs);
-		if(m <= 0)
+		if(m < 0)
 			return -1;
+		if(m == 0){
+			if(got == 0)
+				return SrvIdle;	/* nothing yet */
+			return -1;		/* a frame that stalls */
+		}
 		got += m;
 	}
 	return 0;
@@ -1685,7 +1704,7 @@ udxw(void *v, u8 *b, int n)
  */
 int
 hx_serve_udx(void *uu, void *tx, void *rx, u8 hash[64],
-	struct HCFeed **feeds, int nfeeds, char *err, int errlen)
+	struct HCFeed **feeds, int nfeeds, int *stop, char *err, int errlen)
 {
 	HXSrv *s;
 	int r;
@@ -1700,6 +1719,7 @@ hx_serve_udx(void *uu, void *tx, void *rx, u8 hash[64],
 	s->io.ctx = uu;
 	s->tx = tx;
 	s->rx = rx;
+	s->stop = stop;
 	memmove(s->ns.hash, hash, 64);
 	r = srvproto(s, feeds, nfeeds, err, errlen);
 	free(s);

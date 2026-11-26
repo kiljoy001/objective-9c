@@ -108,7 +108,7 @@ int	hx_serve(int fd, struct HCFeed *feed, char *err, int errlen);
 int	hx_serve_drive(int fd, struct HCFeed *meta, struct HCFeed *blob,
 		char *err, int errlen);
 int	hx_serve_udx(void *u, void *tx, void *rx, u8 hash[64],
-		struct HCFeed **feeds, int nfeeds, char *err, int errlen);
+		struct HCFeed **feeds, int nfeeds, int *stop, char *err, int errlen);
 
 void*	hx_feeddial(char *addr, u8 *key, char *err, int errlen);
 int	hx_feedblock(void*, uvlong index, u8 **data, int *len);
