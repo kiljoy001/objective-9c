@@ -23,6 +23,7 @@ main(void)
 	char root[64], err[256];
 	int i, n, found;
 
+	fmtinstall('H', encodefmt);
 	randombytes(seed, sizeof seed);
 	snprint(root, sizeof root, "/tmp/dhtann-%d", getpid());
 	if(hc_create_seed(&f, root, seed) < 0){

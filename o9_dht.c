@@ -671,6 +671,7 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 {
 	u8 ns[32], peer[600], msg[1024], hash[32], signable[64];
 	u8 sm[128], val[700];
+	char uaddr[192];
 	DHTReply r;
 	uvlong smlen;
 	int o, n, i;
@@ -679,7 +680,11 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 		snprint(err, errlen, "announce: bad relay count");
 		return -1;
 	}
-	if(dht_findnode(nodeaddr, topic, &r, err, errlen) < 0)
+	if(strncmp(nodeaddr, "udp!", 4) == 0)
+		snprint(uaddr, sizeof uaddr, "%s", nodeaddr);
+	else
+		snprint(uaddr, sizeof uaddr, "udp!%s", nodeaddr);
+	if(dht_findnode(uaddr, topic, &r, err, errlen) < 0)
 		return -1;
 	if(!r.hasid || !r.hastoken){
 		dht_freereply(&r);
@@ -726,7 +731,7 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 	memmove(val + o, sm, 64);
 	o += 64;
 
-	if(dht_request(nodeaddr, 4, 0, topic, val, o, &r, err, errlen) < 0)
+	if(dht_request(uaddr, 4, 0, topic, val, o, &r, err, errlen) < 0)
 		return -1;
 	if(r.error != 0){
 		snprint(err, errlen, "announce rejected: %llud", r.error);
