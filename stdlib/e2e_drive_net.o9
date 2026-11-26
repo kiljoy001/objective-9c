@@ -10,7 +10,11 @@ main {
     string metadir = cat(base, "-meta");
     string blobdir = cat(base, "-blob");
 
-    print("new: ", hcnewseed(srcdir, "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"), "\n");
+    int64 cr = hcnewseed(srcdir, "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f");
+    print("new: ", cr, "\n");
+    if(cr != 0) {
+        print("create failed\n");
+    } else {
     print("add: ", hcdriveadd(srcdir, man, "/hello.txt", "hello net\n"), "\n");
     int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
     print("publish: ", pub, "\n");
@@ -39,4 +43,5 @@ main {
             print("seed: ", s.err(), "\n");
         }
     }
+}
 }
