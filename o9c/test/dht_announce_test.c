@@ -54,10 +54,23 @@ main(void)
 	if(d == nil)
 		exits("mem");
 	dht_init(d);		/* installs the alarm note handler */
-	if(dht_announce("node1.hyperdht.org!49737", disc, pk, sk,
-		&relay, 1, err, sizeof err) < 0){
-		print("announce failed: %s\n", err);
-		exits("announce");
+	{
+		static char *boot[] = {
+			"node1.hyperdht.org!49737",
+			"node2.hyperdht.org!49737",
+			"node3.hyperdht.org!49737",
+		};
+		int ok = 0;
+
+		for(i = 0; i < 3 && !ok; i++){
+			if(dht_announce(boot[i], disc, pk, sk, &relay, 1,
+				err, sizeof err) == 0)
+				ok = 1;
+			else
+				print("announce %s: %s\n", boot[i], err);
+		}
+		if(!ok)
+			exits("announce");
 	}
 	print("announced\n");
 
