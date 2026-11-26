@@ -21,13 +21,13 @@ class DriveCache {
         key = drivekey;
     }
 
-    internal method string keydir() string {
+    internal method string keydir() {
         return cat(root, "/", key);
     }
 
     // One file per (kind, path).  The kind keeps a file named "/x" apart
     // from the listing of "/x"; hex keeps the name free of separators.
-    internal method string fileFor(string kind, string path) string {
+    internal method string fileFor(string kind, string path) {
         Bytes b = new Bytes("");
         b.setText(cat(kind, path));
         return cat(keydir(), "/", b.hex());
