@@ -40,7 +40,10 @@ main {
         print("list: [", p.list("/"), "]\n");
         print("stat: ", p.stat("/hello.txt"), "\n");
         p.close();
+        print("closed p\n");
         a.close();
+        print("closed a\n");
         b.close();
+        print("closed b\n");
     }
 }
