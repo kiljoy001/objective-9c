@@ -31,3 +31,7 @@ struct HXEnv {
 void	hx_setenv(HXEnv*);
 int	hx_spawn(void (*fn)(void*), void *arg, uint stack, int *pid);
 int	hx_notify(int (*f)(void*, char*));
+/* Register once per proc: threadnotify(2) allocates a fresh slot on every
+ * call and libthread has only NFN (33) of them, so re-registering on every
+ * read silently stops working part way through a connect. */
+void	hx_notify_once(int (*f)(void*, char*));

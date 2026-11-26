@@ -42,7 +42,56 @@ hx_spawn(void (*fn)(void*), void *arg, uint stack, int *pid)
 int
 hx_notify(int (*f)(void*, char*))
 {
+	int r;
+
 	if(env.notify != nil)
-		return env.notify(f);
-	return atnotify(f, 1);
+		r = env.notify(f);
+	else
+		r = atnotify(f, 1);
+	if(getenv("o9hxdebug") != nil)
+		fprint(2, "hx_notify pid %d %s -> %d\n", getpid(),
+			env.notify != nil ? "threadnotify" : "atnotify", r);
+	return r;
+}
+
+enum { MaxNoteFns = 4, MaxNotePids = 8 };
+
+typedef struct NoteReg NoteReg;
+struct NoteReg {
+	int	(*f)(void*, char*);
+	int	pid[MaxNotePids];
+	int	n;
+};
+
+static NoteReg noteregs[MaxNoteFns];
+static QLock notelk;
+
+void
+hx_notify_once(int (*f)(void*, char*))
+{
+	NoteReg *r, *end;
+	int pid, i;
+
+	pid = getpid();
+	end = noteregs + nelem(noteregs);
+	qlock(&notelk);
+	for(r = noteregs; r < end; r++){
+		if(r->f == f)
+			break;
+		if(r->f == nil){
+			r->f = f;
+			break;
+		}
+	}
+	if(r < end){
+		for(i = 0; i < r->n; i++)
+			if(r->pid[i] == pid){
+				qunlock(&notelk);
+				return;
+			}
+		if(r->n < nelem(r->pid))
+			r->pid[r->n++] = pid;
+	}
+	qunlock(&notelk);
+	hx_notify(f);
 }

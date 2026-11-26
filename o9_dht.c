@@ -280,7 +280,7 @@ query2t(char *addr, uvlong command, int internal, u8 *target,
 		return -1;
 	}
 	yield();
-	hx_notify(alarmnote);
+	hx_notify_once(alarmnote);
 	alarm(4000);
 	n = read(fd, buf, sizeof buf);
 	alarm(0);
@@ -423,7 +423,7 @@ dht_init(DHT *d)
 {
 	memset(d, 0, sizeof *d);
 	randombytes(d->id, 32);
-	hx_notify(alarmnote);
+	hx_notify_once(alarmnote);
 }
 
 static int

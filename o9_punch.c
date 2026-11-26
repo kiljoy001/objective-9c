@@ -128,7 +128,7 @@ punch_open(char *addr, char *err, int errlen)
 	close(p->ctl);
 	p->ctl = -1;
 	p->haspeer = 0;
-	hx_notify(alarmnote);
+	hx_notify_once(alarmnote);
 	return p;
 }
 
@@ -189,7 +189,7 @@ punch_recv(Punch *p, DHTAddr *from, void *buf, int cap, int ms)
 	 * opened it.
 	 */
 	if(ms >= 0){
-		hx_notify(alarmnote);
+		hx_notify_once(alarmnote);
 		alarm(ms);
 	}
 	n = read(p->data, in, sizeof in);

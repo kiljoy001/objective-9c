@@ -35,7 +35,7 @@ reader(void *v)
 	int next;
 
 	u = v;
-	hx_notify(readernote);
+	hx_notify_once(readernote);
 	lastprobe = nowms();
 	if(getenv("o9hxdebug") != nil)
 		fprint(2, "udx reader start lid %ud pid %d\n",
