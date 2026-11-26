@@ -1,0 +1,211 @@
+// blockcache.o9 — block-at-a-time reads over a peer pool, with a store.
+//
+// The drive stores a file in 64 KiB blocks; a read of one block is a range
+// call, so the pool's cursor sends each block to the next peer.  That is
+// block-level distribution over an existing API, sequential by nature: the
+// client serialises calls, so it spreads load and survives a peer dying
+// mid-file, but it is not parallel bandwidth.
+//
+// Caching is per block, so a random read of a large file costs one block and
+// stays available offline once fetched.
+import "bytes.o9";
+import "file.o9";
+import "string.o9";
+import "hyperdrive.o9";
+import "peerpool.o9";
+
+class BlockStore {
+    prop string root;
+    prop string key;
+    prop int64 blocksize;
+
+    method BlockStore(string dir, string drivekey, int64 bsize) {
+        root = dir;
+        key = drivekey;
+        blocksize = bsize;
+    }
+
+    // Decimal digits without %, so no module function is needed for a name.
+    internal method string digits(int64 v) {
+        String digs = new String("0123456789");
+        string s = "";
+        int64 n = v;
+        int64 d;
+
+        if(n == 0) {
+            return "0";
+        }
+        while(n > 0) {
+            d = n - (n / 10) * 10;
+            s = cat(digs.slice(d, 1), s);
+            n = n / 10;
+        }
+        return s;
+    }
+
+    internal method string keydir() {
+        return cat(cat(root, "/"), key);
+    }
+
+    internal method string fileFor(string path, int64 index) {
+        Bytes b = new Bytes("");
+        string slot;
+        string num;
+
+        b.setText(path);
+        slot = b.hex();
+        num = digits(index);
+        return cat(cat(keydir(), "/"), cat(slot, cat("-", num)));
+    }
+
+    method bool has(string path, int64 index) {
+        string name = fileFor(path, index);
+        File f = new File(name);
+        return f.exists();
+    }
+
+    method string get(string path, int64 index) {
+        string name = fileFor(path, index);
+        File f = new File(name);
+
+        if(!f.exists()) {
+            return nil;
+        }
+        return f.read();
+    }
+
+    method bool put(string path, int64 index, string hex) {
+        string name;
+        File d = new File(keydir());
+        File f;
+        int64 n;
+
+        d.mkdirAll();
+        name = fileFor(path, index);
+        f = new File(name);
+        n = f.write(hex);
+        return n >= 0;
+    }
+
+    method bool drop(string path, int64 index) {
+        string name = fileFor(path, index);
+        File f = new File(name);
+
+        if(!f.exists()) {
+            return false;
+        }
+        return f.remove();
+    }
+
+    method int64 blockSize() {
+        return blocksize;
+    }
+}
+
+class PagedDrive {
+    prop PeerPool pool;
+    prop BlockStore store;
+    prop int64 bsize;
+
+    // peers = 0 gives a read-only view of whatever is already cached.
+    method PagedDrive(string drivekey, string cachedir, int64 peers, int64 blockSize) {
+        pool = new PeerPool(drivekey, peers);
+        store = new BlockStore(cachedir, drivekey, blockSize);
+        bsize = blockSize;
+    }
+
+    method int64 peers() {
+        return pool.count();
+    }
+
+    // One block, from the store or the next peer, then cached.
+    internal method string block(string path, int64 index) {
+        string b = store.get(path, index);
+        string got;
+
+        if(b != nil) {
+            return b;
+        }
+        if(pool.count() == 0) {
+            return nil;
+        }
+        got = pool.range(path, index * bsize, bsize);
+        if(got != nil) {
+            store.put(path, index, got);
+        }
+        return got;
+    }
+
+    method string range(string path, int64 off, int64 count) {
+        int64 first;
+        int64 last;
+        int64 i;
+        int64 start;
+        int64 nchars;
+        string acc;
+        string b;
+        String s;
+
+        if(off < 0) {
+            off = 0;
+        }
+        if(count <= 0) {
+            return "";
+        }
+        first = off / bsize;
+        last = (off + count - 1) / bsize;
+        acc = "";
+        i = first;
+        while(i <= last) {
+            b = block(path, i);
+            if(b == nil) {
+                return nil;
+            }
+            acc = cat(acc, b);
+            i = i + 1;
+        }
+        /* The last block may be short, so clamp to what we have. */
+        s = new String(acc);
+        start = (off - first * bsize) * 2;
+        nchars = count * 2;
+        if(start >= s.length()) {
+            return "";
+        }
+        if(start + nchars > s.length()) {
+            nchars = s.length() - start;
+        }
+        return s.slice(start, nchars);
+    }
+
+    method string readAll(string path) {
+        int64 off;
+        string out;
+        string part;
+        bool more;
+
+        off = 0;
+        out = "";
+        more = true;
+        while(more) {
+            part = range(path, off, bsize);
+            if(part == nil) {
+                return nil;
+            }
+            if(len(part) == 0) {
+                more = false;
+            } else {
+                out = cat(out, part);
+                off = off + len(part) / 2;
+            }
+        }
+        return out;
+    }
+
+    method string err() {
+        return pool.err();
+    }
+
+    method void close() {
+        pool.close();
+    }
+}
