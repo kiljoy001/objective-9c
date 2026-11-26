@@ -28,8 +28,7 @@ worker(void *v)
 	uvlong t0;
 
 	fd = *(int*)v;
-	if(!threadnotify(alarmnote, 1))
-		fprint(2, "worker: threadnotify failed\n");
+	threadnotify(alarmnote, 1);
 	t0 = nsec();
 	alarm(200);
 	n = read(fd, b, sizeof b);
