@@ -418,11 +418,22 @@ readn2(Udx *u, u8 *b, int n)
 static int
 serveudx(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 {
-	Udx u;
+	Udx *u;
 	u8 hdr[3], body[64], txhdr[24], txid[32], rxid[32];
 	int r;
 
-	memset(&u, 0, sizeof u);
+	/*
+	 * On the heap, not the stack: the reader is a proc of this process,
+	 * and RFMEM shares the data segment but gives every proc its own
+	 * stack segment.  A stack Udx meant the reader queued the client's
+	 * datagrams into its private copy of u->raw while the parent drained
+	 * its own; only the manually injected header was ever processed.
+	 */
+	u = mallocz(sizeof *u, 1);
+	if(u == nil){
+		snprint(err, errlen, "seed: %r");
+		return -1;
+	}
 	/* the UDX socket is not the handshake socket: use its own source */
 	n->punch->peer = *src;
 	n->punch->haspeer = 1;
@@ -437,16 +448,16 @@ serveudx(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 			pkt[2],
 			(uint)(pkt[12] | pkt[13] << 8 | pkt[14] << 16 | pkt[15] << 24),
 			(uint)(pkt[16] | pkt[17] << 8 | pkt[18] << 16 | pkt[19] << 24));
-	punch_attach_udx(n->punch, &u, n->udxid, n->peerudx);
-	udx_inject(&u, pkt, len);
-	if(readn2(&u, hdr, 3) < 0 || (hdr[0] | hdr[1] << 8 | hdr[2] << 16) != 56){
+	punch_attach_udx(n->punch, u, n->udxid, n->peerudx);
+	udx_inject(u, pkt, len);
+	if(readn2(u, hdr, 3) < 0 || (hdr[0] | hdr[1] << 8 | hdr[2] << 16) != 56){
 		if(getenv("o9hxdebug") != nil)
 			fprint(2, "seed: hdr read: %r (%d %d %d)\n",
 				hdr[0], hdr[1], hdr[2]);
 		snprint(err, errlen, "seed: secretstream header");
 		goto out;
 	}
-	if(readn2(&u, body, 56) < 0){
+	if(readn2(u, body, 56) < 0){
 		snprint(err, errlen, "seed: secretstream body");
 		goto out;
 	}
@@ -474,19 +485,23 @@ serveudx(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 		o += 32;
 		memmove(frame + o, txhdr, 24);
 		o += 24;
-		if(udx_write(&u, frame, o) < 0){
+		if(udx_write(u, frame, o) < 0){
 			snprint(err, errlen, "seed: secretstream write");
 			goto out;
 		}
 		if(getenv("o9hxdebug") != nil)
 			fprint(2, "seed: sent tx header %d\n", o);
 	}
-	r = hx_serve_udx(&u, &n->tx, &n->rx, n->no.h, n->feeds, n->nfeeds,
+	r = hx_serve_udx(u, &n->tx, &n->rx, n->no.h, n->feeds, n->nfeeds,
 		err, errlen);
 	if(r < 0)
 		fprint(2, "seed: udx serve: %s\n", err);
 out:
-	udx_close(&u);
+	udx_close(u);
+	/* postnote only hands the note over; let the reader leave before
+	 * the struct it shares goes away. */
+	sleep(10);
+	free(u);
 	return 0;
 }
 

@@ -34,6 +34,8 @@ reader(void *v)
 		p.len = u->xrecv != nil ? u->xrecv(u->xctx, p.data, sizeof p.data)
 			: read(u->fd, p.data, sizeof p.data);
 		alarm(0);
+		if(u->closed)
+			break;
 		if(p.len > 0)
 			u->nrx++;
 		if(p.len > 0 && getenv("o9hxdebug") != nil)
