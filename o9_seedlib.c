@@ -119,7 +119,7 @@ seedtcp(SeedJob *j, HCFeed *meta, HCFeed *blob)
 		 * The proc shares this fd table, so give the connection its
 		 * own reference before handing it over.
 		 */
-		cfd = dup(fd);
+		cfd = dup(fd, -1);
 		close(fd);
 		if(cfd < 0)
 			continue;
