@@ -543,14 +543,51 @@ o9_hx_close(vlong h)
  * not touching the drive.
  */
 
-enum { MaxSwarm = 8, MaxSwarmRange = 1 << 20, SwarmTickMs = 500 };
+enum { MaxSwarmRange = 1 << 20, SwarmTickMs = 500, SwarmInit = 8 };
 
 static QLock swarmlk;
-static void *swarms[MaxSwarm];	/* Conn *, nil is free */
-static char swarmkey[MaxSwarm][65];
-static int swarmref[MaxSwarm];
+static void **swarms;		/* Conn *, nil is free */
+static char (*swarmkey)[65];
+static int *swarmref;
+static int nswarm, cswarm;
 static char swarmerr[256];
 static int swarmticker;
+
+/* Caller holds swarmlk: grow so nswarm+1 fits. */
+static int
+swarmroom(void)
+{
+	void **s;
+	char (*k)[65];
+	int *r;
+	int i, n;
+
+	if(nswarm < cswarm)
+		return 0;
+	n = cswarm != 0 ? cswarm * 2 : SwarmInit;
+	s = mallocz(n * sizeof *s, 1);
+	k = mallocz(n * sizeof *k, 1);
+	r = mallocz(n * sizeof *r, 1);
+	if(s == nil || k == nil || r == nil){
+		free(s);
+		free(k);
+		free(r);
+		return -1;
+	}
+	for(i = 0; i < nswarm; i++){
+		s[i] = swarms[i];
+		memmove(k[i], swarmkey[i], sizeof k[i]);
+		r[i] = swarmref[i];
+	}
+	free(swarms);
+	free(swarmkey);
+	free(swarmref);
+	swarms = s;
+	swarmkey = k;
+	swarmref = r;
+	cswarm = n;
+	return 0;
+}
 
 /* Called between a connect's blocking waits, on the connecting proc. */
 static void
@@ -559,7 +596,7 @@ swarmyielddrives(void *v)
 	int i;
 
 	USED(v);
-	for(i = 0; i < MaxSwarm; i++)
+	for(i = 0; i < nswarm; i++)
 		if(swarms[i] != nil)
 			swarm_tick(swarms[i]);
 }
@@ -573,7 +610,7 @@ swarmtickerproc(void *v)
 	for(;;){
 		qlock(&swarmlk);
 		live = 0;
-		for(i = 0; i < MaxSwarm; i++){
+		for(i = 0; i < nswarm; i++){
 			if(swarms[i] == nil)
 				continue;
 			live = 1;
@@ -601,7 +638,7 @@ swarmstartticker(void)
 static int
 swarmvalid(vlong h)
 {
-	return h >= 0 && h < MaxSwarm;
+	return h >= 0 && h < nswarm;
 }
 
 vlong
@@ -626,19 +663,22 @@ o9_hx_swarm(O9String *keyhex)
 	canon[64] = 0;
 
 	qlock(&swarmlk);
-	for(i = 0; i < MaxSwarm; i++)
+	for(i = 0; i < nswarm; i++)
 		if(swarms[i] != nil && strcmp(swarmkey[i], canon) == 0){
 			swarmref[i]++;
 			qunlock(&swarmlk);
 			return i;
 		}
-	for(i = 0; i < MaxSwarm; i++)
+	for(i = 0; i < nswarm; i++)
 		if(swarms[i] == nil)
 			break;
-	if(i == MaxSwarm){
-		qunlock(&swarmlk);
-		snprint(swarmerr, sizeof swarmerr, "swarm: too many open drives");
-		return -1;
+	if(i == nswarm){
+		if(swarmroom() < 0){
+			qunlock(&swarmlk);
+			snprint(swarmerr, sizeof swarmerr, "swarm: out of memory");
+			return -1;
+		}
+		nswarm = i + 1;
 	}
 	err[0] = 0;
 	swarm_setyield(swarmyielddrives, nil);
@@ -780,7 +820,7 @@ o9_hx_swarmerr(vlong h)
 vlong
 o9_hx_swarmclose(vlong h)
 {
-	if(!swarmvalid(h))
+	if(h < 0 || h >= nswarm)
 		return -1;
 	qlock(&swarmlk);
 	if(swarms[h] != nil){
@@ -852,12 +892,29 @@ o9_hx_range(vlong h, O9String *path, vlong off, vlong len)
  * client and runs here, like the drive client.
  */
 
-enum { MaxSeed = 4, MaxFeed = 4 };
+enum { MaxFeed = 4, SeedInit = 4 };
 
-static SeedJob *seeds[MaxSeed];
+static SeedJob **seeds;
+static int nseed, cseed;
 static void *feeds[MaxFeed];
 static char seederr[256];
 static char feederr[256];
+
+/* Caller owns the table: grow so nseed+1 fits. */
+static int
+seedroom(void)
+{
+	SeedJob **s;
+
+	if(nseed < cseed)
+		return 0;
+	s = realloc(seeds, (cseed != 0 ? cseed * 2 : SeedInit) * sizeof *s);
+	if(s == nil)
+		return -1;
+	seeds = s;
+	cseed = cseed != 0 ? cseed * 2 : SeedInit;
+	return 0;
+}
 
 /* One slot for the server; nil on failure with the reason in seederr. */
 static int
@@ -867,14 +924,18 @@ seednews(SeedJob *j)
 
 	if(j == nil)
 		return -1;
-	for(i = 0; i < MaxSeed; i++)
+	for(i = 0; i < nseed; i++)
 		if(seeds[i] == nil){
 			seeds[i] = j;
 			return i;
 		}
-	seed_stop(j);
-	snprint(seederr, sizeof seederr, "seed: too many servers");
-	return -1;
+	if(seedroom() < 0){
+		seed_stop(j);
+		snprint(seederr, sizeof seederr, "seed: out of memory");
+		return -1;
+	}
+	seeds[nseed] = j;
+	return nseed++;
 }
 
 vlong
@@ -940,7 +1001,7 @@ o9_hx_seednet(O9String *metadir, O9String *blobdir)
 vlong
 o9_hx_seedclose(vlong h)
 {
-	if(h < 0 || h >= MaxSeed)
+	if(h < 0 || h >= nseed)
 		return -1;
 	if(seeds[h] != nil){
 		seed_stop(seeds[h]);
@@ -954,7 +1015,7 @@ o9_hx_seedaddr(vlong h)
 {
 	char *a;
 
-	if(h < 0 || h >= MaxSeed || seeds[h] == nil)
+	if(h < 0 || h >= nseed || seeds[h] == nil)
 		return nil;
 	a = seed_addr(seeds[h]);
 	if(a == nil)

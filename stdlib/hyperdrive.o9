@@ -23,8 +23,21 @@
 // feed; there is no Hyperdrive metadata feed and no Holepunch wire protocol.
 
 import "hypercore.o9";
+import "bytes.o9";
 import "string.o9";
 import "view.o9";
+
+// The stdlib's integer parse idiom (see webfs.o9, draw.o9): strtoll in an
+// inline c block, because O9 has no string-to-int builtin.
+function HyperParseIntRaw(string s) int64 {
+    int64 out = 0;
+    c {
+        char *p = o9_string_data(s);
+        if(p != nil)
+            out = strtoll(p, nil, 10);
+    }
+    return out;
+}
 
 class Drive {
     prop string feedDir;
@@ -303,6 +316,45 @@ class Remote {
         return hxrange(handle, path, off, len);
     }
 
+    // Whole file of any size.  read() hands the whole body to one builtin;
+    // this walks it in fixed chunks so a large file costs one chunk-sized
+    // string plus the result.
+    method string readAll(string path) {
+        String st = new String(stat(path));
+        int64 size;
+        int64 off;
+        String out;
+
+        size = HyperParseIntRaw(st.field(" ", 0));
+        out = new String("");
+        off = 0;
+        while(off < size) {
+            string part = range(path, off, 262144);
+            if(part == nil) {
+                return nil;
+            }
+            if(len(part) == 0) {
+                break;
+            }
+            out.append(part);
+            off = off + len(part) / 2;
+        }
+        return out.value;
+    }
+
+    // The file as text (hex decoded), or nil.
+    method string readText(string path) {
+        string hex = readAll(path);
+        if(hex == nil) {
+            return nil;
+        }
+        Bytes b = new Bytes("");
+        if(!b.fromHex(hex)) {
+            return nil;
+        }
+        return b.text();
+    }
+
     method string err() {
         return hxerr(handle);
     }
@@ -350,6 +402,45 @@ class Swarm {
     // Bytes [off, off+len) as hex.
     method string range(string path, int64 off, int64 len) {
         return hxswarmrange(handle, path, off, len);
+    }
+
+    // Whole file of any size.  read() hands the whole body to one builtin;
+    // this walks it in fixed chunks so a large file costs one chunk-sized
+    // string plus the result.
+    method string readAll(string path) {
+        String st = new String(stat(path));
+        int64 size;
+        int64 off;
+        String out;
+
+        size = HyperParseIntRaw(st.field(" ", 0));
+        out = new String("");
+        off = 0;
+        while(off < size) {
+            string part = range(path, off, 262144);
+            if(part == nil) {
+                return nil;
+            }
+            if(len(part) == 0) {
+                break;
+            }
+            out.append(part);
+            off = off + len(part) / 2;
+        }
+        return out.value;
+    }
+
+    // The file as text (hex decoded), or nil.
+    method string readText(string path) {
+        string hex = readAll(path);
+        if(hex == nil) {
+            return nil;
+        }
+        Bytes b = new Bytes("");
+        if(!b.fromHex(hex)) {
+            return nil;
+        }
+        return b.text();
     }
 
     method string err() {
