@@ -27,18 +27,6 @@ import "bytes.o9";
 import "string.o9";
 import "view.o9";
 
-// The stdlib's integer parse idiom (see webfs.o9, draw.o9): strtoll in an
-// inline c block, because O9 has no string-to-int builtin.
-function parseIntRaw(string s) int64 {
-    int64 out = 0;
-    c {
-        char *p = o9_string_data(s);
-        if(p != nil)
-            out = strtoll(p, nil, 10);
-    }
-    return out;
-}
-
 class Drive {
     prop string feedDir;
     prop string manifest;
@@ -321,11 +309,14 @@ class Remote {
     // string plus the result.
     method string readAll(string path) {
         String st = new String(stat(path));
+        string sizeField = st.field(" ", 0);
         int64 size;
         int64 off;
         String out;
 
-        size = parseIntRaw(st.field(" ", 0));
+        c {
+            size = strtoll(o9_string_data(sizeField), nil, 10);
+        }
         out = new String("");
         off = 0;
         while(off < size) {
@@ -409,11 +400,14 @@ class Swarm {
     // string plus the result.
     method string readAll(string path) {
         String st = new String(stat(path));
+        string sizeField = st.field(" ", 0);
         int64 size;
         int64 off;
         String out;
 
-        size = parseIntRaw(st.field(" ", 0));
+        c {
+            size = strtoll(o9_string_data(sizeField), nil, 10);
+        }
         out = new String("");
         off = 0;
         while(off < size) {
