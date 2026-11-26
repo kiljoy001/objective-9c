@@ -50,6 +50,10 @@ main(void)
 	relay.ip[3] = 202;
 	relay.port = 9999;
 
+	d = mallocz(sizeof *d, 1);
+	if(d == nil)
+		exits("mem");
+	dht_init(d);		/* installs the alarm note handler */
 	if(dht_announce("node1.hyperdht.org!49737", disc, pk, sk,
 		&relay, 1, err, sizeof err) < 0){
 		print("announce failed: %s\n", err);
@@ -57,10 +61,6 @@ main(void)
 	}
 	print("announced\n");
 
-	d = mallocz(sizeof *d, 1);
-	if(d == nil)
-		exits("mem");
-	dht_init(d);
 	n = dht_lookup_topic(d, disc, peers, 32, nodes, 16,
 		err, sizeof err);
 	if(n < 0){
