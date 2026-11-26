@@ -99,17 +99,41 @@ class PeerPool {
     }
 
     method string list(string path) {
-        if(handles.Length() == 0) {
-            return nil;
+        int64 i;
+        int64 n;
+        int64 idx;
+        string v;
+
+        n = handles.Length();
+        i = 0;
+        while(i < n) {
+            idx = next();
+            v = hxswarmlist(handles[idx], path);
+            if(v != nil) {
+                return v;
+            }
+            i = i + 1;
         }
-        return hxswarmlist(handles[0], path);
+        return nil;
     }
 
     method string stat(string path) {
-        if(handles.Length() == 0) {
-            return nil;
+        int64 i;
+        int64 n;
+        int64 idx;
+        string v;
+
+        n = handles.Length();
+        i = 0;
+        while(i < n) {
+            idx = next();
+            v = hxswarmstat(handles[idx], path);
+            if(v != nil) {
+                return v;
+            }
+            i = i + 1;
         }
-        return hxswarmstat(handles[0], path);
+        return nil;
     }
 
     method string err() {

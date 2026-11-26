@@ -1554,22 +1554,20 @@ typedef struct HXSpawn HXSpawn;
 struct HXSpawn {
 	void	(*fn)(void*);
 	void	*arg;
-	Channel	*c;
+	int	pid;
 };
 
 static void
 hxspawnproc(void *v)
 {
 	HXSpawn *j;
-	Channel *c;
 	void (*fn)(void*);
 	void *arg;
 
 	j = v;
 	fn = j->fn;
 	arg = j->arg;
-	c = j->c;
-	sendp(c, (void*)(uintptr)getpid());
+	j->pid = getpid();
 	fn(arg);
 	threadexits(nil);
 }
@@ -1578,29 +1576,23 @@ static int
 hxrt_spawn(void (*fn)(void*), void *arg, uint stack, int *pid)
 {
 	HXSpawn *j;
-	Channel *c;
-	void *p;
+	int i;
 
 	j = mallocz(sizeof *j, 1);
 	if(j == nil)
 		return -1;
-	c = chancreate(sizeof(void*), 1);
-	if(c == nil){
-		free(j);
-		return -1;
-	}
 	j->fn = fn;
 	j->arg = arg;
-	j->c = c;
 	if(proccreate(hxspawnproc, j, stack) < 0){
-		chanfree(c);
 		free(j);
 		return -1;
 	}
-	p = recvp(c);
+	/* The child copies fn/arg before it publishes its pid, so once the
+	 * pid is visible this struct can go. */
+	for(i = 0; i < 500 && j->pid == 0; i++)
+		sleep(1);
 	if(pid != nil)
-		*pid = (int)(uintptr)p;
-	chanfree(c);
+		*pid = j->pid;
 	free(j);
 	return 0;
 }
