@@ -4,6 +4,7 @@
 #include <ip.h>
 #include "monocypher.h"
 #include "o9_dht.h"
+#include "o9_hxenv.h"
 #include "o9_punch.h"
 
 void randombytes(u8*, u64);
@@ -257,6 +258,8 @@ yield(void)
 		yieldfn(yieldctx);
 }
 
+static int alarmnote(void*, char*);
+
 static int
 query2t(char *addr, uvlong command, int internal, u8 *target,
 	u8 *value, int vlen, u8 *token, DHTReply *r, char *err, int errlen)
@@ -277,6 +280,7 @@ query2t(char *addr, uvlong command, int internal, u8 *target,
 		return -1;
 	}
 	yield();
+	hx_notify(alarmnote);
 	alarm(4000);
 	n = read(fd, buf, sizeof buf);
 	alarm(0);
@@ -419,7 +423,7 @@ dht_init(DHT *d)
 {
 	memset(d, 0, sizeof *d);
 	randombytes(d->id, 32);
-	atnotify(alarmnote, 1);
+	hx_notify(alarmnote);
 }
 
 static int

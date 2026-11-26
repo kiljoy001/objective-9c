@@ -2,8 +2,14 @@
 #include <u.h>
 #include <libc.h>
 #include "o9_udx9.h"
+#include "o9_hxenv.h"
 
-enum { HeartbeatMs = 5000 };
+static uvlong nowms(void);
+
+enum {
+	HeartbeatMs = 5000,
+	ReadTickMs = 200,	/* how often the reader wakes to notice close */
+};
 
 /*
  * Alarms are per process, not per proc, so the DHT and holepunch reads in
@@ -25,12 +31,14 @@ reader(void *v)
 {
 	Udx *u;
 	UdxRaw p;
+	uvlong lastprobe;
 	int next;
 
 	u = v;
-	atnotify(readernote, 1);
+	hx_notify(readernote);
+	lastprobe = nowms();
 	for(;;){
-		alarm(HeartbeatMs);
+		alarm(ReadTickMs);
 		p.len = u->xrecv != nil ? u->xrecv(u->xctx, p.data, sizeof p.data)
 			: read(u->fd, p.data, sizeof p.data);
 		alarm(0);
@@ -53,7 +61,10 @@ reader(void *v)
 			if(getenv("o9hxdebug") != nil)
 				fprint(2, "udx reader retry lid %ud: %r\n",
 					u->localid);
-			udx_probe(u);
+			if(nowms() - lastprobe >= HeartbeatMs){
+				udx_probe(u);
+				lastprobe = nowms();
+			}
 			sleep(10);
 			continue;
 		}
@@ -64,11 +75,8 @@ reader(void *v)
 			u->rawh = next;
 		}
 		unlock(&u->lk);
-		if(p.len <= 0)
-			break;
 	}
 	u->rdead = 1;
-	exits(nil);
 }
 
 static int
@@ -414,9 +422,12 @@ udx_open(Udx *u, char *remote, char *local, uint localid, uint remoteid,
 	close(cfd);
 	u->localid = localid;
 	u->remoteid = remoteid;
-	u->rpid = rfork(RFPROC|RFMEM);
-	if(u->rpid == 0)
-		reader(u);
+	if(hx_spawn(reader, u, 16384, &u->rpid) < 0){
+		snprint(err, errlen, "udx reader: %r");
+		close(u->fd);
+		u->fd = -1;
+		return -1;
+	}
 	u->rwnd = 1 << 20;
 	u->peerRwnd = 1 << 20;
 	u->startms = nowms();
@@ -432,9 +443,12 @@ udx_attach(Udx *u, int fd, uint localid, uint remoteid, char *err, int errlen)
 	u->fd = fd;
 	u->localid = localid;
 	u->remoteid = remoteid;
-	u->rpid = rfork(RFPROC|RFMEM);
-	if(u->rpid == 0)
-		reader(u);
+	if(hx_spawn(reader, u, 16384, &u->rpid) < 0){
+		snprint(err, errlen, "udx reader: %r");
+		close(u->fd);
+		u->fd = -1;
+		return -1;
+	}
 	u->rwnd = 1 << 20;
 	u->peerRwnd = 1 << 20;
 	u->startms = nowms();
@@ -452,9 +466,8 @@ udx_attach_io(Udx *u, UdxXfer send, UdxXfer recv, void *ctx,
 	u->xctx = ctx;
 	u->localid = localid;
 	u->remoteid = remoteid;
-	u->rpid = rfork(RFPROC|RFMEM|RFNOTEG);
-	if(u->rpid == 0)
-		reader(u);
+	if(hx_spawn(reader, u, 16384, &u->rpid) < 0)
+		u->rdead = 1;
 	u->rwnd = 1 << 20;
 	u->peerRwnd = 1 << 20;
 	u->startms = nowms();
@@ -593,6 +606,9 @@ udx_close(Udx *u)
 	u8 buf[UdxHeader];
 	int i;
 
+	if(u->closed)
+		return;
+	u->closed = 1;
 	if(u->xsend != nil || u->fd >= 0){
 		header(buf, UdxDestroy, u->remoteid, 0, u->seq, u->ack);
 		xwrite(u, buf, sizeof buf);
@@ -600,8 +616,16 @@ udx_close(Udx *u)
 			close(u->fd);
 		u->fd = -1;
 	}
+	/*
+	 * The reader shares this struct and its buffers.  Do not post a note
+	 * at it: inside the threaded runtime an unhandled note is fatal to
+	 * the whole program, and a reader killed mid-push would die in
+	 * free()d memory.  It wakes on its own tick, sees closed, and stops;
+	 * wait for that before the owner can free the struct.
+	 */
 	if(u->rpid > 0){
-		postnote(PNPROC, u->rpid, "die");
+		for(i = 0; i < 200 && !u->rdead; i++)
+			sleep(10);
 		u->rpid = 0;
 	}
 	for(i = 0; i < u->nout; i++)

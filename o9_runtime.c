@@ -4,6 +4,7 @@
 #include <thread.h>
 #include "o9.h"
 #include "libtab.h"
+#include "o9_hxenv.h"
 
 #ifndef OAPPEND
 #define OAPPEND 0x80	/* or'ed in, each write appends atomically (absent from some libc.h) */
@@ -1542,9 +1543,80 @@ o9_registry_proc(void *v)
 	}
 }
 
+/*
+ * The wire stack needs a proc and a note handler.  Inside the runtime both
+ * must go through libthread (proccreate, threadnotify): a bare rfork proc
+ * has no libthread Proc behind it, and an alarm note the library did not
+ * register for ends up in _threadnote, which finds no handler and calls
+ * threadexitsall.
+ */
+typedef struct HXSpawn HXSpawn;
+struct HXSpawn {
+	void	(*fn)(void*);
+	void	*arg;
+	Channel	*c;
+};
+
+static void
+hxspawnproc(void *v)
+{
+	HXSpawn *j;
+	Channel *c;
+	void (*fn)(void*);
+	void *arg;
+
+	j = v;
+	fn = j->fn;
+	arg = j->arg;
+	c = j->c;
+	sendp(c, (void*)(uintptr)getpid());
+	fn(arg);
+	threadexits(nil);
+}
+
+static int
+hxrt_spawn(void (*fn)(void*), void *arg, uint stack, int *pid)
+{
+	HXSpawn *j;
+	Channel *c;
+	void *p;
+
+	j = mallocz(sizeof *j, 1);
+	if(j == nil)
+		return -1;
+	c = chancreate(sizeof(void*), 1);
+	if(c == nil){
+		free(j);
+		return -1;
+	}
+	j->fn = fn;
+	j->arg = arg;
+	j->c = c;
+	if(proccreate(hxspawnproc, j, stack) < 0){
+		chanfree(c);
+		free(j);
+		return -1;
+	}
+	p = recvp(c);
+	if(pid != nil)
+		*pid = (int)(uintptr)p;
+	chanfree(c);
+	free(j);
+	return 0;
+}
+
+static int
+hxrt_notify(int (*f)(void*, char*))
+{
+	return threadnotify(f, 1);
+}
+
 int
 o9_registry_start(void)
 {
+	static HXEnv hxenv = { hxrt_spawn, hxrt_notify };
+
+	hx_setenv(&hxenv);
 	if(o9_regchan != nil)
 		return 0;
 	o9_regchan = chancreate(sizeof(void*), 16);

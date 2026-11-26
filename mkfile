@@ -329,6 +329,7 @@ RUNTIME_OBJ=\
 	o9_hclient.$O\
 	o9_dht.$O\
 	o9_udx9.$O\
+	o9_hxenv.$O\
 	o9_punch.$O\
 	o9_holepunch.$O\
 	o9_hswarm.$O\
@@ -416,16 +417,19 @@ o9_hdrive.$O:	o9_hdrive.c o9_hdrive.h o9_hcwire.h o9_hyperbee.h tweetnacl_p9.h m
 o9_hclient.$O:	o9_hclient.c o9_hclient.h o9_nstream.h o9_protomux.h o9_hdrive.h
 	$CC -DMONO_PLAN9 o9_hclient.c
 
-o9_udx9.$O:	o9_udx9.c o9_udx9.h tweetnacl_p9.h
+o9_hxenv.$O:	o9_hxenv.c o9_hxenv.h
+	$CC o9_hxenv.c
+
+o9_udx9.$O:	o9_udx9.c o9_udx9.h o9_hxenv.h tweetnacl_p9.h
 	$CC o9_udx9.c
 
-o9_punch.$O:	o9_punch.c o9_punch.h o9_dht.h o9_udx9.h
+o9_punch.$O:	o9_punch.c o9_punch.h o9_dht.h o9_udx9.h o9_hxenv.h
 	$CC -DMONO_PLAN9 o9_punch.c
 
 o9_holepunch.$O:	o9_holepunch.c o9_holepunch.h o9_dht.h monocypher.h tweetnacl_p9.h
 	$CC -DMONO_PLAN9 o9_holepunch.c
 
-o9_dht.$O:	o9_dht.c o9_dht.h o9_punch.h tweetnacl_p9.h monocypher.h
+o9_dht.$O:	o9_dht.c o9_dht.h o9_punch.h o9_hxenv.h tweetnacl_p9.h monocypher.h
 	$CC -DMONO_PLAN9 o9_dht.c
 
 o9_swarmproc.$O:	o9_swarmproc.c o9_swarmproc.h o9_hswarm.h o9.h monocypher.h
@@ -439,8 +443,8 @@ o9hxdrive.$O:	o9hxdrive.c o9_hswarm.h o9_dht.h o9_udx9.h o9_punch.h o9_holepunch
 
 HXWIRELIB=o9_hswarm.$O o9_hypercore.$O o9_noise.$O o9_secretstream.$O \
 	o9_nstream.$O o9_protomux.$O o9_hcwire.$O o9_hyperbee.$O \
-	o9_hdrive.$O o9_dht.$O o9_udx9.$O o9_punch.$O o9_holepunch.$O \
-	tweetnacl_p9.$O monocypher.$O
+	o9_hdrive.$O o9_dht.$O o9_udx9.$O o9_hxenv.$O o9_punch.$O \
+	o9_holepunch.$O tweetnacl_p9.$O monocypher.$O
 
 HXWIREOBJ=o9hxdrive.$O $HXWIRELIB
 

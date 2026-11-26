@@ -3,6 +3,7 @@
 #include <libc.h>
 #include <ip.h>
 #include "o9_punch.h"
+#include "o9_hxenv.h"
 
 /*
  * 9front UDP headers mode: the 52-byte Udphdr is prefixed to every
@@ -127,7 +128,7 @@ punch_open(char *addr, char *err, int errlen)
 	close(p->ctl);
 	p->ctl = -1;
 	p->haspeer = 0;
-	atnotify(alarmnote, 1);
+	hx_notify(alarmnote);
 	return p;
 }
 
@@ -181,8 +182,16 @@ punch_recv(Punch *p, DHTAddr *from, void *buf, int cap, int ms)
 	u8 in[4096];
 	int n;
 
-	if(ms >= 0)
+	/*
+	 * Re-point the alarm handler at the calling proc each time: inside
+	 * the threaded runtime the handler is registered per proc, and a
+	 * drive may be read from a different thread than the one that
+	 * opened it.
+	 */
+	if(ms >= 0){
+		hx_notify(alarmnote);
 		alarm(ms);
+	}
 	n = read(p->data, in, sizeof in);
 	if(ms >= 0)
 		alarm(0);
