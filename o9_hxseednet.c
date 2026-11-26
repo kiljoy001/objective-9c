@@ -449,6 +449,10 @@ handleq(Net *n, u8 *pkt, int len, char *err, int errlen)
 
 	if(dhtquery(pkt, len, &from, &tid, &cmd, &value, &vlen) < 0)
 		return -1;
+	if(getenv("o9hxdebug") != nil)
+		fprint(2, "seed: query cmd %llud from %d.%d.%d.%d:%d vlen %d\n",
+			cmd, from.ip[0], from.ip[1], from.ip[2], from.ip[3],
+			from.port, vlen);
 	if(cmd != 0 || value == nil)	/* PEER_HANDSHAKE */
 		return -1;
 	{
@@ -484,6 +488,8 @@ handleq(Net *n, u8 *pkt, int len, char *err, int errlen)
 		n->peerudx = udxid;
 		n->peeraddr = from;
 		n->havepeer = 1;
+		if(getenv("o9hxdebug") != nil)
+			fprint(2, "seed: handshake ok, client udx %ud\n", udxid);
 		olen = encnoise(n, out, sizeof out);
 		if(olen < 0)
 			return -1;
@@ -538,6 +544,13 @@ seednet_serve(HCFeed **feeds, int nfeeds, char *parentpid, char *err, int errlen
 		snprint(err, errlen, "seed: no local address: %r");
 		return -1;
 	}
+	if(getenv("o9hxdebug") != nil){
+		for(i = 0; i < n.naddrs; i++)
+			fprint(2, "seed: addr %d.%d.%d.%d:%d\n",
+				n.addrs[i].ip[0], n.addrs[i].ip[1],
+				n.addrs[i].ip[2], n.addrs[i].ip[3],
+				n.addrs[i].port);
+	}
 	memmove(topic, feeds[0]->discovery, 32);
 
 	d = mallocz(sizeof *d, 1);
@@ -579,7 +592,10 @@ seednet_serve(HCFeed **feeds, int nfeeds, char *parentpid, char *err, int errlen
 			continue;
 		if(big[0] == DHTRequest)
 			handleq(&n, big, r, err, errlen);
-		else if(r >= 20 && big[0] == 0xff && big[1] == 1 && n.havepeer)
+		else if(r >= 20 && big[0] == 0xff && big[1] == 1 && n.havepeer){
+			if(getenv("o9hxdebug") != nil)
+				fprint(2, "seed: first udx packet\n");
 			serveudx(&n, big, r, err, errlen);
+		}
 	}
 }
