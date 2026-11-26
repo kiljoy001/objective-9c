@@ -341,6 +341,12 @@ same drive (`hello from swarm`, `big.bin` 200000, `index.html` 19).
 1 MiB cap now that the helper pipe is gone; the cap is per `range` call),
 and `readText(path)` hex-decodes the body.
 
+`stdlib/peerpool.o9` adds `PeerPool(key, n)`: `hxswarmat` starts a fresh
+connection at a different peer in the DHT result, so the class can hold
+several connections for one key, read round robin and fail over when a
+handle returns nothing.  A single read still comes from one peer; splitting
+a file's blocks across peers needs block-level requests.
+
 `stdlib/drivecache.o9` adds `CachedSwarm(key, dir)`: a path-level cache under
 the drive key.  A miss goes to the network and fills it; a hit is answered
 from disk.  Constructing it without `open()` and reading gives offline access
@@ -361,8 +367,8 @@ offline misses: 0
 ## Limits
 
 - read-only: no writes or patch signatures yet
-- one peer per drive: hypercore can read a block from any peer that has it,
-  but this client opens a single connection and stays with it
+- one peer answers a given read: `PeerPool` holds several connections and
+  fails over, but a read is not split across peers (no block scheduler)
 - no block/bitfield store, no request pipelining, no live replication of
   appends, no encrypted drives or capability keys, no version checkout
 - `hxdial` needs an address; `hxswarm` discovers by key
