@@ -10,6 +10,7 @@
 #include "o9_holepunch.h"
 #include "o9_hcwire.h"
 #include "o9_hypercore.h"
+#include "o9_hxenv.h"
 
 /*
  * Serve a feed on the DHT: announce the topic with our address, answer
@@ -573,6 +574,90 @@ handleq(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
  * Serve until the parent is gone.  Announce to the topic, answer
  * handshakes, and switch to UDX when the client reaches us.
  */
+/*
+ * The DHT forgets an announcement; hyperdht re-announces about every five
+ * minutes (and whenever it loses relays).  A seed that only announced at
+ * startup became unfindable while its session carried on, which is exactly
+ * when a long-running server matters.
+ */
+enum { AnnounceRefreshMs = 5*60*1000, AnnounceStack = 32768 };
+
+typedef struct AnnCtx AnnCtx;
+struct AnnCtx {
+	u8	topic[32];
+	u8	pk[32], sk[64];
+	DHTAddr	addrs[MaxAddrs];
+	int	naddrs;
+	int	*stop;
+};
+
+static int
+announcetick(void)
+{
+	char *v;
+	int ms;
+
+	ms = AnnounceRefreshMs;
+	v = getenv("o9hxannounce");
+	if(v != nil && atoi(v) > 0)
+		ms = atoi(v);
+	return ms;
+}
+
+static void
+announceproc(void *v)
+{
+	AnnCtx *a;
+	DHT *d;
+	char e[160];
+	int waited, tick, i;
+
+	a = v;
+	for(;;){
+		tick = announcetick();
+		for(waited = 0; waited < tick; waited += 1000){
+			if(a->stop != nil && *a->stop)
+				break;
+			sleep(1000);
+		}
+		if(a->stop != nil && *a->stop)
+			break;
+		d = mallocz(sizeof *d, 1);
+		if(d == nil)
+			continue;
+		dht_init(d);
+		for(i = 0; i < 2; i++){
+			if(dht_announce_topic(d, a->topic, a->pk, a->sk,
+			    a->addrs, a->naddrs, e, sizeof e) > 0)
+				break;
+			sleep(1000);
+		}
+		free(d);
+		if(getenv("o9hxdebug") != nil)
+			fprint(2, "seed: re-announced\n");
+	}
+	free(a);
+}
+
+/* Caller has just announced: keep the record fresh from its own proc. */
+static void
+seedrefresh(u8 *topic, u8 *pk, u8 *sk, DHTAddr *addrs, int naddrs, int *stop)
+{
+	AnnCtx *a;
+
+	a = mallocz(sizeof *a, 1);
+	if(a == nil)
+		return;
+	memmove(a->topic, topic, 32);
+	memmove(a->pk, pk, 32);
+	memmove(a->sk, sk, 64);
+	memmove(a->addrs, addrs, sizeof a->addrs);
+	a->naddrs = naddrs;
+	a->stop = stop;
+	if(hx_spawn(announceproc, a, AnnounceStack, nil) < 0)
+		free(a);
+}
+
 int
 seednet_serve(HCFeed **feeds, int nfeeds, int *stop, int *ready,
 	char *err, int errlen)
@@ -634,6 +719,7 @@ seednet_serve(HCFeed **feeds, int nfeeds, int *stop, int *ready,
 	/* The topic is live: the caller may start looking for it now. */
 	if(ready != nil)
 		*ready = 1;
+	seedrefresh(topic, n.pk, n.sk, n.addrs, n.naddrs, stop);
 
 	for(;;){
 		DHTAddr from;
