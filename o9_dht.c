@@ -131,13 +131,14 @@ connectudp(char *addr, DHTAddr *to, int *fdp, char *err, int errlen)
 
 static int
 encode(u8 *b, u16 tid, DHTAddr *to, uvlong command, u8 *target,
-	u8 *value, int vlen, int internal)
+	u8 *value, int vlen, int internal, u8 *token)
 {
 	int flags, o;
 
 	flags = (internal ? DHTFlagInternal : 0)
 		| (target != nil ? DHTFlagTarget : 0)
-		| (value != nil ? DHTFlagValue : 0);
+		| (value != nil ? DHTFlagValue : 0)
+		| (token != nil ? DHTFlagToken : 0);
 	o = 0;
 	b[o++] = DHTRequest;
 	b[o++] = flags;
@@ -147,6 +148,10 @@ encode(u8 *b, u16 tid, DHTAddr *to, uvlong command, u8 *target,
 	o += 4;
 	b[o++] = to->port;
 	b[o++] = to->port >> 8;
+	if(token != nil){
+		memmove(b + o, token, 32);
+		o += 32;
+	}
 	o += putuint(b + o, command);
 	if(target != nil){
 		memmove(b + o, target, 32);
@@ -253,8 +258,8 @@ yield(void)
 }
 
 static int
-query2(char *addr, uvlong command, int internal, u8 *target,
-	u8 *value, int vlen, DHTReply *r, char *err, int errlen)
+query2t(char *addr, uvlong command, int internal, u8 *target,
+	u8 *value, int vlen, u8 *token, DHTReply *r, char *err, int errlen)
 {
 	u8 req[256], buf[4096];
 	DHTAddr to;
@@ -264,7 +269,8 @@ query2(char *addr, uvlong command, int internal, u8 *target,
 	if(connectudp(addr, &to, &fd, err, errlen) < 0)
 		return -1;
 	randombytes((u8*)&tid, sizeof tid);
-	len = encode(req, tid, &to, command, target, value, vlen, internal);
+	len = encode(req, tid, &to, command, target, value, vlen, internal,
+		token);
 	if(write(fd, req, len) != len){
 		snprint(err, errlen, "write: %r");
 		close(fd);
@@ -289,6 +295,14 @@ query2(char *addr, uvlong command, int internal, u8 *target,
 		return -1;
 	}
 	return 0;
+}
+
+static int
+query2(char *addr, uvlong command, int internal, u8 *target,
+	u8 *value, int vlen, DHTReply *r, char *err, int errlen)
+{
+	return query2t(addr, command, internal, target, value, vlen, nil,
+		r, err, errlen);
 }
 
 int
@@ -320,7 +334,8 @@ dht_request_punch(Punch *p, DHTAddr *to, uvlong command, int internal,
 	int n, len;
 
 	randombytes((u8*)&tid, sizeof tid);
-	len = encode(req, tid, to, command, target, value, vlen, internal);
+	len = encode(req, tid, to, command, target, value, vlen, internal,
+		nil);
 	if(punch_send(p, to, req, len) < 0){
 		snprint(err, errlen, "punch send: %r");
 		return -1;
@@ -670,13 +685,11 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 	DHTAddr *relays, int nrelays, char *err, int errlen)
 {
 	u8 ns[32], peer[600], msg[1024], hash[32], signable[64];
-	u8 sm[128], val[700];
+	u8 sm[128], val[700], tok[32];
 	char uaddr[192];
-	DHTAddr to;
 	DHTReply r;
-	Punch *p;
 	uvlong smlen;
-	int o, n, i, fd, attempt, ok;
+	int o, n, i, attempt, ok;
 
 	if(nrelays < 0 || nrelays > 32){
 		snprint(err, errlen, "announce: bad relay count");
@@ -717,6 +730,7 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 	}
 	n = o;
 
+	memmove(tok, r.token, 32);
 	o = 0;
 	memmove(msg + o, topic, 32);
 	o += 32;
@@ -744,7 +758,7 @@ dht_announce(char *nodeaddr, u8 *topic, u8 *pk, u8 *sk,
 	memmove(val + o, sm, 64);
 	o += 64;
 
-	if(dht_request(uaddr, 4, 0, topic, val, o, &r, err, errlen) < 0)
+	if(query2t(uaddr, 4, 0, topic, val, o, tok, &r, err, errlen) < 0)
 		return -1;
 	if(r.error != 0){
 		snprint(err, errlen, "announce rejected: %llud", r.error);
