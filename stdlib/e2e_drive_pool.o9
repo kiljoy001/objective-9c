@@ -21,8 +21,16 @@ main {
         string mkey = hckey(metadir);
         Seed a = new Seed();
         Seed b = new Seed();
-        print("serve a: ", a.serveDriveNet(metadir, blobdir), "\n");
-        print("serve b: ", b.serveDriveNet(metadir, blobdir), "\n");
+        bool sa = a.serveDriveNet(metadir, blobdir);
+        print("serve a: ", sa, "\n");
+        if(!sa) {
+            print("a err: ", a.err(), "\n");
+        }
+        bool sb = b.serveDriveNet(metadir, blobdir);
+        print("serve b: ", sb, "\n");
+        if(!sb) {
+            print("b err: ", b.err(), "\n");
+        }
 
         PeerPool p = new PeerPool(mkey, 2);
         print("peers: ", p.count(), "\n");

@@ -168,8 +168,12 @@ seedproc(void *v)
 			feeds[nf++] = blob;
 		snprint(j->addr, sizeof j->addr, "dht");
 		if(seednet_serve(feeds, nf, &j->done, &j->ready, j->status,
-		    sizeof j->status) < 0 && j->status[0] == 0)
-			snprint(j->status, sizeof j->status, "seed: dht serve failed");
+		    sizeof j->status) < 0){
+			if(j->status[0] == 0)
+				snprint(j->status, sizeof j->status,
+					"seed: announce failed");
+			j->ready = 1;	/* report the failure */
+		}
 	}else
 		seedtcp(j, meta, blob);
 	j->exited = 1;
@@ -200,12 +204,16 @@ seed_start(char *metadir, char *blobdir, char *addr, char *err, int errlen)
 		free(j);
 		return nil;
 	}
-	for(i = 0; i < 500 && !j->ready; i++)
+	/*
+	 * A DHT announce is a lookup plus a request to the closest nodes; it
+	 * can take longer than a local open.  The proc still owns the job, so
+	 * a timeout must not free it.
+	 */
+	for(i = 0; i < 3000 && !j->ready; i++)
 		sleep(10);
 	if(!j->ready){
 		snprint(err, errlen, "seed: no answer from the server proc");
 		j->done = 1;
-		free(j);
 		return nil;
 	}
 	if(j->status[0] != 0){
