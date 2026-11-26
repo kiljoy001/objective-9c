@@ -112,9 +112,12 @@ which only ran inside `udx_read` — while a request was in flight.  Now:
 
 - `udx_tick()` drains queued packets through `process()` without taking
   payload out of `rbuf`, so a tick cannot split a framed read;
-- the helper waits on the request pipe with a one second alarm and ticks
-  every open drive when it expires (`hyperfs` does the same between 9P
-  messages);
+- a ticker proc inside the program ticks every open drive twice a second
+  while any drive is open (`hyperfs` does the same between 9P messages);
+- the server's frame read waits ten minutes, not five seconds: an idle
+  drive between requests sends no frames, and the transport's acks already
+  show the peer is alive.  A five second read timeout closed every session
+  that paused;
 - the reader sends a UDX heartbeat probe after 5 s of its own silence, which
   also keeps the NAT mapping warm;
 - `hcpump` drops an empty decrypted frame, which is the peer's keepalive.

@@ -41,17 +41,10 @@ reader(void *v)
 		fprint(2, "udx reader start lid %ud pid %d\n",
 			u->localid, getpid());
 	for(;;){
-		if(getenv("o9hxdebug") != nil)
-			fprint(2, "udx reader wait lid %ud prev %lud\n",
-				u->localid, (ulong)alarm(ReadTickMs));
-		else
-			alarm(ReadTickMs);
+		alarm(ReadTickMs);
 		p.len = u->xrecv != nil ? u->xrecv(u->xctx, p.data, sizeof p.data)
 			: read(u->fd, p.data, sizeof p.data);
 		alarm(0);
-		if(getenv("o9hxdebug") != nil)
-			fprint(2, "udx reader wake lid %ud len %d: %r\n",
-				u->localid, p.len);
 		if(u->closed)
 			break;
 		if(p.len > 0)

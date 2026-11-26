@@ -326,8 +326,6 @@ pmwrite(void *v, u8 *buf, int len)
 	int n;
 
 	c = v;
-	if(getenv("o9hxdebug") != nil)
-		fprint(2, "pmwrite enter %d\n", len);
 	out = mallocz(len + 32, 1);
 	if(out == nil)
 		sysfatal("hyperfs: %r");
@@ -924,8 +922,6 @@ opendrive(Conn *c, u8 *drivekey, char *err, int errlen)
 	c->drive.meta.pump = hcpump;
 	c->drive.meta.pumpctx = c;
 	hx_open(&c->drive.meta);
-	if(getenv("o9hxdebug") != nil)
-		fprint(2, "opendrive: meta open, pump\n");
 	deadline = nsec() + 60000000000ULL;
 	for(tries = 0; c->drive.meta.remoteLength == 0
 	&& !c->drive.meta.failed && tries < 500; tries++){
