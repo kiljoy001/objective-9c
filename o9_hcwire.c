@@ -723,8 +723,13 @@ hx_onopen(void *ctx, PMChan *c, u8 *hs, int hslen)
 	h->chan = c;
 	h->opened = 1;
 
-	/* sync: downloading, no local blocks, fork 0 */
-	{
+	/*
+	 * The initiator announces "downloading, no local blocks".  A server
+	 * must not send this zero-length status: its real sync comes from
+	 * srvsync(), and a checkout would otherwise reject the status before
+	 * the feed length arrives.
+	 */
+	if(h->initiator){
 		u8 body[16];
 		int o;
 
