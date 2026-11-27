@@ -30,6 +30,7 @@ enum {
 typedef struct Net Net;
 typedef struct Sess Sess;
 typedef struct Hs Hs;
+typedef struct AnnCtx AnnCtx;
 
 /* A completed handshake waiting for its first UDX packet. */
 struct Hs {
@@ -71,6 +72,7 @@ struct Net {
 	Lock	lk;		/* protects sess */
 	Sess	*sess;
 	Hs	hs[MaxHandshakes];
+	AnnCtx	*ann;		/* re-announce proc, joined on stop */
 };
 
 static int
@@ -821,6 +823,7 @@ struct AnnCtx {
 	DHTAddr	addrs[MaxAddrs];
 	int	naddrs;
 	int	*stop;
+	int	exited;
 };
 
 static int
@@ -868,26 +871,33 @@ announceproc(void *v)
 		if(getenv("o9hxdebug") != nil)
 			fprint(2, "seed: re-announced\n");
 	}
-	free(a);
+	/*
+	 * Do not free: seednet_serve joins on exited, then frees.  Freeing
+	 * here would let the seed read freed memory while waiting.
+	 */
+	a->exited = 1;
 }
 
 /* Caller has just announced: keep the record fresh from its own proc. */
-static void
+static AnnCtx*
 seedrefresh(u8 *topic, u8 *pk, u8 *sk, DHTAddr *addrs, int naddrs, int *stop)
 {
 	AnnCtx *a;
 
 	a = mallocz(sizeof *a, 1);
 	if(a == nil)
-		return;
+		return nil;
 	memmove(a->topic, topic, 32);
 	memmove(a->pk, pk, 32);
 	memmove(a->sk, sk, 64);
 	memmove(a->addrs, addrs, sizeof a->addrs);
 	a->naddrs = naddrs;
 	a->stop = stop;
-	if(hx_spawn(announceproc, a, AnnounceStack, nil) < 0)
+	if(hx_spawn(announceproc, a, AnnounceStack, nil) < 0){
 		free(a);
+		return nil;
+	}
+	return a;
 }
 
 int
@@ -965,7 +975,7 @@ seednet_serve(HCFeed **feeds, int nfeeds, int *stop, int *ready,
 	/* The topic is live: the caller may start looking for it now. */
 	if(ready != nil)
 		*ready = 1;
-	seedrefresh(topic, n->pk, n->sk, n->addrs, n->naddrs, stop);
+	n->ann = seedrefresh(topic, n->pk, n->sk, n->addrs, n->naddrs, stop);
 
 	/*
 	 * One dispatcher reads the announced socket; each peer gets its own
@@ -993,6 +1003,11 @@ seednet_serve(HCFeed **feeds, int nfeeds, int *stop, int *ready,
 		sessreap(n);
 		sleep(10);
 	}
+	/* The re-announce proc checks stop once a second; join it too. */
+	while(n->ann != nil && !n->ann->exited)
+		sleep(10);
+	free(n->ann);
+	n->ann = nil;
 	punch_close(n->punch);
 	free(n->punch);
 	free(n);
