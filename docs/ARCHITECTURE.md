@@ -246,10 +246,10 @@ the handshake therefore hangs the whole program.
       generated spawn helper takes an `int __proc`).  Verified with
       `stdlib/e2e_spawn_proc.o9`: `spawn proc Slow(400)` returns in 0 ms and
       the task still completes, while `spawn Slow(400)` costs the caller
-      400 ms.  The reproducing case for the original bug remains
-      `stdlib/e2e_net_loopback.o9`, which still stops after `c1_write`
-      because `NetConn.read` uses plain `spawn NetReadRaw`; moving those
-      calls to `spawn proc` is o9irc's side of the change.
+      400 ms.  `stdlib/net.o9` now uses `spawn proc` for its blocking calls
+      (dial, read, write, accept, announce, mount/unmount), so
+      `stdlib/e2e_net_loopback.o9` -- which used to stop after `c1_write` --
+      runs the whole transcript and matches its expected file.
 - [ ] **o9build: compile `deps.tab` `source=` files** (they are ignored
       today, so a dependency's C sources never reach the link).
 - [ ] **spawn retains its string arguments**: a task starts at `take()`,
