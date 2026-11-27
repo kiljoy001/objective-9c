@@ -1932,6 +1932,8 @@ srvproto(HXSrv *s, HCFeed **feeds, int nfeeds, char *err, int errlen)
 		if(pm_recv(&s->pm, s->plain, m) < 0 || s->bad)
 			break;
 	}
+	for(i = 0; i < nfeeds; i++)
+		hx_free(&s->link[i].core);
 	free(s->frame);
 	free(s->plain);
 	s->frame = nil;
@@ -2292,6 +2294,7 @@ hx_feeddial(char *addr, u8 *key, char *err, int errlen)
 fail:
 	if(c->fd > 0)
 		close(c->fd);
+	hx_free(&c->core);
 	free(c->frame);
 	free(c->plain);
 	free(c);

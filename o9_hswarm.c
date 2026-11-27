@@ -1003,6 +1003,8 @@ closeconn(Conn *c)
 	}
 	if(c->haspunch)
 		punch_close(&c->punch);
+	hx_free(&c->drive.meta);
+	hx_free(&c->drive.blob);
 }
 
 /* ---------- public API for the o9 runtime ---------- */
