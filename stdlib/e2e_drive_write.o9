@@ -49,4 +49,26 @@ main {
     old.close();
     sw.close();
     s.close();
+
+    // The same append path through an encrypted capability.
+    string em = cat(base, "-emeta");
+    string eb = cat(base, "-eblob");
+    string ekey = "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef";
+    print("epublish: ", hcpublishenc(srcdir, man, em, eb,
+        "7172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f90",
+        "9192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0",
+        ekey), "\n");
+    Seed es = new Seed();
+    print("eserve: ", es.serveDriveNet(em, eb), "\n");
+    Swarm ew = new Swarm();
+    print("eopen: ", ew.open(hccapability(em)), "\n");
+    print("ea0: ", ew.readText("/a.txt"), "\n");
+    DriveWriter ewriter = new DriveWriter(em, eb);
+    print("eput: ", ewriter.put("/b.txt", "bravo2\n"), "\n");
+    sleep(3000);
+    print("erefresh: ", ew.refresh(), "\n");
+    print("eb: ", ew.readText("/b.txt"), "\n");
+    print("ea1: ", ew.readText("/a.txt"), "\n");
+    ew.close();
+    es.close();
 }
