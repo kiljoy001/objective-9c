@@ -184,3 +184,58 @@
 (assert (> (+ b 45 len (* 50 n)) e))
 (check-sat)                               ; expect unsat
 (pop)
+
+; ---------------------------------------------------------------------------
+; o9_hdrive.c  hdv_readrange
+; n = min(len, byt-off) and chunk = min(chunk, n-m); the copy is out[m .. m+chunk)
+; into a buffer of len bytes supplied by the caller.
+; ---------------------------------------------------------------------------
+(push)
+(declare-const m Int)
+(declare-const chunk Int)
+(declare-const n Int)
+(declare-const len Int)
+(assert (>= m 0))
+(assert (>= len 0))
+(assert (<= n len))
+(assert (< m n))
+(assert (> chunk 0))
+(assert (<= chunk (- n m)))
+(assert (> (+ m chunk) len))
+(check-sat)                               ; expect unsat
+(pop)
+
+; ---------------------------------------------------------------------------
+; o9_udx9.c process
+; SACK pairs are at b[UdxHeader + 8*i .. +8*i+7] for i < nsack, where
+; nsack = (n - UdxHeader) / 8 (and doff == 0).
+; ---------------------------------------------------------------------------
+(declare-const Hdr Int)
+(declare-const n Int)
+(declare-const nsack Int)
+(assert (>= Hdr 0))
+(assert (>= n Hdr))
+(assert (= nsack (div (- n Hdr) 8)))
+(push)
+(assert (and (>= nsack 1) (> (+ Hdr (* 8 (- nsack 1)) 7) (- n 1))))
+(check-sat)                               ; expect unsat
+(pop)
+(push)
+(assert (> (+ Hdr (* 8 nsack)) n))
+(check-sat)                               ; expect unsat
+(pop)
+
+; ---------------------------------------------------------------------------
+; o9_protomux.c getbytes
+; Returns (p+m, l) with the guard l <= n-m; the slice must stay in [0, n).
+; ---------------------------------------------------------------------------
+(push)
+(declare-const m Int)
+(declare-const l Int)
+(declare-const n Int)
+(assert (>= m 0))
+(assert (>= l 0))
+(assert (<= (+ m l) n))
+(assert (> (+ m l) n))
+(check-sat)                               ; expect unsat
+(pop)

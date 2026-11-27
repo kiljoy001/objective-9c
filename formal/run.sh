@@ -10,9 +10,9 @@ note() { printf '%s\n' "$*"; }
 
 # ---- Z3 -------------------------------------------------------------------
 out=$(z3 -smt2 "$here/z3/bounds.smt2" | grep -E '^(sat|unsat)$' | tr '\n' ' ')
-want='unsat sat unsat sat unsat sat unsat sat unsat sat unsat unsat sat unsat '
+want='unsat sat unsat sat unsat sat unsat sat unsat sat unsat unsat sat unsat unsat unsat unsat unsat '
 if [ "$out" = "$want" ]; then
-	note 'z3: 8 proved, 6 expected counterexamples'
+	note 'z3: 12 proved, 6 expected counterexamples'
 else
 	note "z3: UNEXPECTED sequence: $out"
 	fail=1

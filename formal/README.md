@@ -36,6 +36,10 @@ unsat  decnoise:  count <= (n-o)/12 -> cursor stays in [0,n]
 unsat  srvnode:   p+50 <= end -> a 50-byte node stays inside
 sat    srvnode:   128 nodes into 40 bytes (old p+32-only check)
 unsat  srvblock:  reserve covers header + data + proof
+unsat  readrange: m < n and chunk <= n-m -> out[m..m+chunk) stays in len
+unsat  UDX sack:   last pair ends at or before n-1
+unsat  UDX sack:   Hdr + 8*nsack <= n
+unsat  getbytes:   l <= n-m -> the slice [m, m+l) stays in [0, n)
 ```
 
 ## TLA+ — `formal/tla/`
