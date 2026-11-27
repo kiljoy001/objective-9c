@@ -990,9 +990,6 @@ enum {
 
 typedef struct ParJob ParJob;
 struct ParJob {
-	void	*conn;
-	int	slot;
-	char	*path;
 	uvlong	off;
 	int	len;
 	uchar	*data;
@@ -1001,47 +998,98 @@ struct ParJob {
 	int	done;
 };
 
-static void
-parfetch(void *v)
-{
-	ParJob *j;
-	QLock *l;
+typedef struct ParPool ParPool;
+struct ParPool {
+	ParJob	*job;
+	int	nj;
+	char	*path;
+	uvlong	off;
+	int	len;
+	int	chunk;
+	int	next;
+	int	live;
+	int	failed;
+	Lock	lk;
+};
 
-	j = v;
-	qlock(&swarmlk);
-	l = swarmiolock(j->slot);
-	qunlock(&swarmlk);
-	j->data = mallocz(j->len > 0 ? j->len : 1, 1);
-	if(l == nil || j->data == nil){
-		j->failed = 1;
-		j->done = 1;
-		return;
-	}
-	qlock(l);
-	if(swarm_range(j->conn, j->path, j->off, j->len, j->data, &j->got) < 0)
-		j->failed = 1;
-	qunlock(l);
-	j->done = 1;
-}
+typedef struct ParWorker ParWorker;
+struct ParWorker {
+	ParPool	*p;
+	void	*conn;
+	int	slot;
+};
 
 /*
- * Read a range through every connection that shares the handle's key: the
- * range is split into contiguous slices, one per connection, each slice is
- * read in its own proc, and the pieces are returned in order.  This is the
- * parallel counterpart of o9_hx_swarmrange; with a single connection it is
- * just a plain read with a proc's worth of overhead.
+ * One worker per connection, each stealing the next piece.  A slow peer
+ * blocks only its own piece; the others keep taking work.  The pieces are
+ * assembled by index, so the output order is the range order.
  */
+static void
+parworker(void *v)
+{
+	ParWorker *w;
+	ParPool *p;
+	ParJob *j;
+	QLock *l;
+	int i, take;
+
+	w = v;
+	p = w->p;
+	for(;;){
+		lock(&p->lk);
+		if(p->failed || p->next >= p->nj){
+			unlock(&p->lk);
+			break;
+		}
+		i = p->next++;
+		unlock(&p->lk);
+		j = &p->job[i];
+		j->off = p->off + (uvlong)i * p->chunk;
+		take = p->len - (int)((uvlong)i * p->chunk);
+		if(take > p->chunk)
+			take = p->chunk;
+		j->len = take;
+		qlock(&swarmlk);
+		l = swarmiolock(w->slot);
+		qunlock(&swarmlk);
+		j->data = mallocz(j->len > 0 ? j->len : 1, 1);
+		if(l == nil || j->data == nil){
+			j->failed = 1;
+			j->done = 1;
+			lock(&p->lk);
+			p->failed = 1;
+			unlock(&p->lk);
+			continue;
+		}
+		qlock(l);
+		if(swarm_range(w->conn, p->path, j->off, j->len,
+			j->data, &j->got) < 0)
+			j->failed = 1;
+		qunlock(l);
+		if(j->failed){
+			lock(&p->lk);
+			p->failed = 1;
+			unlock(&p->lk);
+		}
+		j->done = 1;
+	}
+	lock(&p->lk);
+	p->live--;
+	unlock(&p->lk);
+}
+
 O9String*
 o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len, vlong chunk)
 {
-	ParJob job[MaxParJobs];
+	ParPool *pp;
+	ParJob *job;
+	ParWorker *wk;
 	int slot[MaxPar];
 	void *conn[MaxPar];
 	char canon[65];
 	char *out, *p;
 	static char digit[] = "0123456789abcdef";
-	int i, k, n, nj, total, done;
-	uvlong o;
+	int i, k, n, nj, total, failed;
 	O9String *r;
 	void *c;
 
@@ -1074,68 +1122,69 @@ o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len, vlong chunk)
 	qunlock(&swarmlk);
 
 	/*
-	 * chunk <= 0: one contiguous slice per connection (the fastest shape
-	 * when peers are comparable, one request each).
-	 * chunk > 0: jobs of `chunk` bytes handed round robin, so a slow peer
-	 * delays only its own pieces; each piece is a request, so the cost is
-	 * one round trip per piece.
+	 * chunk <= 0 keeps the old shape: one contiguous slice per
+	 * connection.  chunk > 0 cuts the range into pieces; the workers
+	 * steal them, so a fast peer does more of the work.
 	 */
-	memset(job, 0, sizeof job);
-	if(chunk <= 0){
-		nj = n;
-		total = ((int)len + n - 1) / n;
-		o = off;
-		for(i = 0; i < nj; i++){
-			int take;
-
-			take = (int)len - (int)(o - off);
-			if(take > total)
-				take = total;
-			job[i].off = o;
-			job[i].len = take;
-			o += take;
-		}
-	} else {
-		if((uvlong)chunk * MaxParJobs < len)
-			chunk = (len + MaxParJobs - 1) / MaxParJobs;
-		nj = (int)((len + chunk - 1) / chunk);
-		for(i = 0; i < nj; i++){
-			uvlong take;
-
-			take = len - (uvlong)i * chunk;
-			if(take > (uvlong)chunk)
-				take = chunk;
-			job[i].off = off + (uvlong)i * chunk;
-			job[i].len = (int)take;
-		}
+	if(chunk <= 0)
+		chunk = ((vlong)len + n - 1) / n;
+	if(chunk <= 0)
+		chunk = 1;
+	if((uvlong)chunk * MaxParJobs < len)
+		chunk = (len + MaxParJobs - 1) / MaxParJobs;
+	nj = (int)((len + chunk - 1) / chunk);
+	if(nj < 1)
+		nj = 1;
+	if(nj > MaxParJobs)
+		nj = MaxParJobs;
+	pp = mallocz(sizeof *pp, 1);
+	job = mallocz(nj * sizeof *job, 1);
+	wk = mallocz(n * sizeof *wk, 1);
+	if(pp == nil || job == nil || wk == nil){
+		free(pp);
+		free(job);
+		free(wk);
+		for(i = 0; i < n; i++)
+			swarmleave(slot[i]);
+		return nil;
 	}
-	for(i = 0; i < nj; i++){
-		job[i].conn = conn[i % n];
-		job[i].slot = slot[i % n];
-		job[i].path = o9_string_data(path);
-		if(hx_spawn(parfetch, &job[i], ParStack, nil) < 0){
-			job[i].failed = 1;
-			job[i].done = 1;
+	pp->job = job;
+	pp->nj = nj;
+	pp->path = o9_string_data(path);
+	pp->off = off;
+	pp->len = (int)len;
+	pp->chunk = (int)chunk;
+	for(i = 0; i < n; i++){
+		wk[i].p = pp;
+		wk[i].conn = conn[i];
+		wk[i].slot = slot[i];
+		lock(&pp->lk);
+		pp->live++;
+		unlock(&pp->lk);
+		if(hx_spawn(parworker, &wk[i], ParStack, nil) < 0){
+			lock(&pp->lk);
+			pp->live--;
+			pp->failed = 1;
+			unlock(&pp->lk);
 		}
 	}
 	for(;;){
-		done = 1;
-		for(i = 0; i < nj; i++)
-			if(!job[i].done)
-				done = 0;
-		if(done)
+		lock(&pp->lk);
+		i = pp->live;
+		unlock(&pp->lk);
+		if(i == 0)
 			break;
 		sleep(1);
 	}
 	total = 0;
-	done = 0;
+	failed = pp->failed;
 	for(i = 0; i < nj; i++){
 		if(job[i].failed)
-			done = 1;
+			failed = 1;
 		total += job[i].got;
 	}
 	r = nil;
-	if(!done){
+	if(!failed){
 		out = malloc(2*total + 1);
 		if(out != nil){
 			p = out;
@@ -1150,6 +1199,9 @@ o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len, vlong chunk)
 	}
 	for(i = 0; i < nj; i++)
 		free(job[i].data);
+	free(wk);
+	free(job);
+	free(pp);
 	for(i = 0; i < n; i++)
 		swarmleave(slot[i]);
 	return r;

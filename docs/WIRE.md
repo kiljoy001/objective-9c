@@ -438,11 +438,12 @@ off range same: 0
 - read-only: no writes or patch signatures yet
 - one peer answers a given read: `PeerPool` holds several connections and
   fails over, but a read is not split across peers (no block scheduler)
-- one connection keeps a per-feed block cache (`o9hxcachekb`, default
-  4 MiB, `0` disables) and prefetches up to `o9hxflight` blocks (default 8);
-  `parRange` still opens connections per slice and there is no cross-peer
-  block scheduler
-- the block cache is in memory and dies with the connection; there is no
+- the block store is shared by every connection to a feed (one LRU per
+  discovery key, `o9hxcachekb`, default 4 MiB, `0` disables), and each
+  connection prefetches up to `o9hxflight` blocks (default 8)
+- pool reads use work-stealing workers, one per connection: a fast peer
+  takes the next piece instead of being held to a fixed round-robin share
+- the block store is in memory and dies with the process; there is no
   persistent block/bitfield store (the stdlib `DriveCache`/`BlockStore`
   remain path/key-level file caches)
 - no encrypted drives or capability keys, no version checkout

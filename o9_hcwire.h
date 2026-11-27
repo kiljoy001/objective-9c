@@ -47,6 +47,8 @@ struct HXCache {
 	u8	*data;
 	int	len;
 	uvlong	used;		/* LRU tick */
+	int	gen;		/* store generation */
+	int	pin;		/* a reader is using it */
 };
 
 typedef struct HXPend HXPend;
@@ -54,6 +56,8 @@ struct HXPend {
 	uvlong	id;
 	uvlong	index;
 };
+
+typedef struct HXStore HXStore;
 
 typedef struct HXCore HXCore;
 struct HXCore {
@@ -69,11 +73,10 @@ struct HXCore {
 	int	failed;
 	int	dbg;
 	uvlong	wantId;
-	/* in-memory block store, keyed by block index */
-	HXCache	*cache;
-	int	ncache, ccache;
-	int	cachebytes, cachecap;
-	uvlong	cachetick, cachehits, cachemisses;
+	/* in-memory block store, shared by every connection to this feed */
+	HXStore	*store;
+	uvlong	pinnedIndex;
+	int	haspinned;
 	/* prefetch window */
 	HXPend	*pend;
 	int	npend, cpending, maxflight;

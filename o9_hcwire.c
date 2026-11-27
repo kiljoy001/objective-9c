@@ -591,6 +591,8 @@ verify_block(HXCore *h, uvlong index, u8 *value, int len, HXNode *nodes,
 	return -1;
 }
 
+static HXStore *hx_store_for(u8 discovery[32]);
+
 void
 hx_setup(HXCore *h, PM *pm, u8 *key, int initiator, u8 hash[64])
 {
@@ -598,18 +600,11 @@ hx_setup(HXCore *h, PM *pm, u8 *key, int initiator, u8 hash[64])
 
 	memset(h, 0, sizeof *h);
 	h->dbg = getenv("o9hxdebug") != nil;
-	h->cachecap = 4 * 1024 * 1024;
 	h->maxflight = 8;
 	{
 		char *v;
 		long k;
 
-		v = getenv("o9hxcachekb");
-		if(v != nil && v[0] != '\0'){
-			k = strtoll(v, nil, 10);
-			if(k >= 0 && k <= 262144)
-				h->cachecap = k * 1024;
-		}
 		v = getenv("o9hxflight");
 		if(v != nil && v[0] != '\0'){
 			k = strtoll(v, nil, 10);
@@ -622,6 +617,7 @@ hx_setup(HXCore *h, PM *pm, u8 *key, int initiator, u8 hash[64])
 	h->initiator = initiator;
 	memmove(h->key, key, 32);
 	crypto_blake2b_keyed(h->discovery, 32, key, 32, (u8*)"hypercore", 9);
+	h->store = hx_store_for(h->discovery);
 	memmove(h->hash, hash, 64);
 	capability(cp, initiator, key, hash);
 	h->hs[0] = 1;	/* seeks */
@@ -678,84 +674,221 @@ hx_onopen(void *ctx, PMChan *c, u8 *hs, int hslen)
 	return 0;
 }
 
-/* ---------- in-memory block store ---------- */
+/* ---------- shared block store ---------- */
+
+struct HXStore {
+	u8	discovery[32];
+	QLock	lk;
+	HXCache	*cache;
+	int	ncache, ccache;
+	int	cachebytes, cachecap;
+	uvlong	cachetick;
+	int	gen;
+	HXStore	*next;
+};
+
+static HXStore *stores;
+static QLock storeslk;
+
+static HXStore*
+hx_store_for(u8 discovery[32])
+{
+	HXStore *s;
+	char *v;
+	long k;
+
+	qlock(&storeslk);
+	for(s = stores; s != nil; s = s->next)
+		if(memcmp(s->discovery, discovery, 32) == 0){
+			qunlock(&storeslk);
+			return s;
+		}
+	s = mallocz(sizeof *s, 1);
+	if(s == nil)
+		sysfatal("hypercore: %r");
+	memmove(s->discovery, discovery, 32);
+	s->gen = 1;
+	s->cachecap = 4 * 1024 * 1024;
+	v = getenv("o9hxcachekb");
+	if(v != nil && v[0] != '\0'){
+		k = strtoll(v, nil, 10);
+		if(k >= 0 && k <= 262144)
+			s->cachecap = k * 1024;
+	}
+	werrstr("");	/* absent optional knob is not an error */
+	s->next = stores;
+	stores = s;
+	qunlock(&storeslk);
+	return s;
+}
 
 static void
-hx_cache_clear(HXCore *h)
+hx_cache_remove(HXStore *s, int i)
+{
+	s->cachebytes -= s->cache[i].len;
+	free(s->cache[i].data);
+	for(; i < s->ncache - 1; i++)
+		s->cache[i] = s->cache[i+1];
+	s->ncache--;
+}
+
+/* A new version invalidates lookups; pinned entries live until released. */
+static void
+hx_store_invalidate(HXStore *s)
 {
 	int i;
 
-	for(i = 0; i < h->ncache; i++)
-		free(h->cache[i].data);
-	free(h->cache);
-	h->cache = nil;
-	h->ncache = 0;
-	h->ccache = 0;
-	h->cachebytes = 0;
+	qlock(&s->lk);
+	s->gen++;
+	for(i = 0; i < s->ncache; ){
+		if(s->cache[i].gen != s->gen && !s->cache[i].pin)
+			hx_cache_remove(s, i);
+		else
+			i++;
+	}
+	qunlock(&s->lk);
 }
 
 static int
 hx_cache_peek(HXCore *h, uvlong index, u8 **data, int *len)
 {
+	HXStore *s;
+	int i, hit;
+
+	s = h->store;
+	hit = 0;
+	qlock(&s->lk);
+	for(i = 0; i < s->ncache; i++)
+		if(s->cache[i].gen == s->gen && s->cache[i].index == index){
+			s->cache[i].used = ++s->cachetick;
+			*data = s->cache[i].data;
+			*len = s->cache[i].len;
+			hit = 1;
+			break;
+		}
+	qunlock(&s->lk);
+	return hit;
+}
+
+/* Return a block and pin it so eviction cannot free it under the caller. */
+static int
+hx_cache_take(HXCore *h, uvlong index, u8 **data, int *len)
+{
+	HXStore *s;
+	int i, hit;
+
+	s = h->store;
+	hit = 0;
+	qlock(&s->lk);
+	if(h->haspinned){
+		for(i = 0; i < s->ncache; i++)
+			if(s->cache[i].pin && s->cache[i].index == h->pinnedIndex){
+				s->cache[i].pin = 0;
+				if(s->cache[i].gen != s->gen)
+					hx_cache_remove(s, i);
+				break;
+			}
+		h->haspinned = 0;
+	}
+	for(i = 0; i < s->ncache; i++)
+		if(s->cache[i].gen == s->gen && s->cache[i].index == index){
+			s->cache[i].used = ++s->cachetick;
+			s->cache[i].pin = 1;
+			h->pinnedIndex = index;
+			h->haspinned = 1;
+			*data = s->cache[i].data;
+			*len = s->cache[i].len;
+			hit = 1;
+			break;
+		}
+	qunlock(&s->lk);
+	return hit;
+}
+
+static void
+hx_unpin(HXCore *h)
+{
+	HXStore *s;
 	int i;
 
-	for(i = 0; i < h->ncache; i++)
-		if(h->cache[i].index == index){
-			h->cache[i].used = ++h->cachetick;
-			*data = h->cache[i].data;
-			*len = h->cache[i].len;
-			return 1;
+	if(!h->haspinned)
+		return;
+	s = h->store;
+	qlock(&s->lk);
+	for(i = 0; i < s->ncache; i++)
+		if(s->cache[i].pin && s->cache[i].index == h->pinnedIndex){
+			s->cache[i].pin = 0;
+			if(s->cache[i].gen != s->gen)
+				hx_cache_remove(s, i);
+			break;
 		}
-	return 0;
+	h->haspinned = 0;
+	qunlock(&s->lk);
 }
 
 static void
 hx_cache_put(HXCore *h, uvlong index, u8 *data, int len)
 {
+	HXStore *s;
 	HXCache *c;
 	u8 *copy;
 	int i, old, oldlen;
 
-	if(len <= 0 || h->cachecap <= 0 || len > h->cachecap)
+	s = h->store;
+	if(len <= 0 || s->cachecap <= 0 || len > s->cachecap)
 		return;
 	copy = mallocz(len, 1);
 	if(copy == nil)
 		return;
 	memmove(copy, data, len);
-	for(i = 0; i < h->ncache; i++)
-		if(h->cache[i].index == index){
-			oldlen = h->cache[i].len;
-			free(h->cache[i].data);
-			h->cache[i].data = copy;
-			h->cache[i].len = len;
-			h->cache[i].used = ++h->cachetick;
-			h->cachebytes += len - oldlen;
+	qlock(&s->lk);
+	for(i = 0; i < s->ncache; i++)
+		if(s->cache[i].gen == s->gen && s->cache[i].index == index){
+			if(s->cache[i].pin){
+				qunlock(&s->lk);
+				free(copy);
+				return;
+			}
+			oldlen = s->cache[i].len;
+			free(s->cache[i].data);
+			s->cache[i].data = copy;
+			s->cache[i].len = len;
+			s->cache[i].used = ++s->cachetick;
+			s->cachebytes += len - oldlen;
+			qunlock(&s->lk);
 			return;
 		}
-	while(h->cachebytes + len > h->cachecap && h->ncache > 0){
-		old = 0;
-		for(i = 1; i < h->ncache; i++)
-			if(h->cache[i].used < h->cache[old].used)
+	while(s->cachebytes + len > s->cachecap){
+		old = -1;
+		for(i = 0; i < s->ncache; i++)
+			if(!s->cache[i].pin
+			&& (old < 0 || s->cache[i].used < s->cache[old].used))
 				old = i;
-		h->cachebytes -= h->cache[old].len;
-		free(h->cache[old].data);
-		for(i = old; i < h->ncache - 1; i++)
-			h->cache[i] = h->cache[i+1];
-		h->ncache--;
+		if(old < 0)
+			break;
+		hx_cache_remove(s, old);
 	}
-	if(h->ncache == h->ccache){
-		h->ccache = h->ccache * 2 + 8;
-		c = realloc(h->cache, h->ccache * sizeof(HXCache));
+	if(s->cachebytes + len > s->cachecap){
+		qunlock(&s->lk);
+		free(copy);
+		return;
+	}
+	if(s->ncache == s->ccache){
+		s->ccache = s->ccache * 2 + 8;
+		c = realloc(s->cache, s->ccache * sizeof(HXCache));
 		if(c == nil)
 			sysfatal("hypercore: %r");
-		h->cache = c;
+		s->cache = c;
 	}
-	c = &h->cache[h->ncache++];
+	c = &s->cache[s->ncache++];
 	c->index = index;
 	c->data = copy;
 	c->len = len;
-	c->used = ++h->cachetick;
-	h->cachebytes += len;
+	c->used = ++s->cachetick;
+	c->gen = s->gen;
+	c->pin = 0;
+	s->cachebytes += len;
+	qunlock(&s->lk);
 }
 
 /* ---------- prefetch window ---------- */
@@ -864,14 +997,12 @@ hx_fetch(HXCore *h, uvlong index, int *len)
 	int attempt, l;
 
 	for(attempt = 0; attempt < 3; attempt++){
-		if(hx_cache_peek(h, index, &data, &l)){
-			h->cachehits++;
+		if(hx_cache_take(h, index, &data, &l)){
 			if(h->dbg)
 				fprint(2, "hypercore: cache hit %llud\n", index);
 			*len = l;
 			return data;
 		}
-		h->cachemisses++;
 		if(h->dbg)
 			fprint(2, "hypercore: cache miss %llud\n", index);
 		h->fetchIndex = index;
@@ -885,7 +1016,7 @@ hx_fetch(HXCore *h, uvlong index, int *len)
 				break;
 			}
 		}
-		if(hx_cache_peek(h, index, &data, &l)){
+		if(hx_cache_take(h, index, &data, &l)){
 			*len = l;
 			return data;
 		}
@@ -896,7 +1027,6 @@ hx_fetch(HXCore *h, uvlong index, int *len)
 		h->failed = 0;
 		h->verifyfail = 0;
 		hx_pend_clear(h);
-		hx_cache_clear(h);	/* the roots may have changed */
 		if(hx_upgrade(h) < 0)
 			return nil;
 	}
@@ -916,7 +1046,7 @@ hx_upgrade(HXCore *h)
 	 * A different root set can make cached blocks and in-flight
 	 * requests stale.  Drop both; the caller re-requests what it needs.
 	 */
-	hx_cache_clear(h);
+	hx_store_invalidate(h->store);
 	hx_pend_clear(h);
 	h->upgradeId = ++h->wantId;
 	h->upgradeDone = 0;
@@ -988,7 +1118,7 @@ hx_onmsg(void *ctx, PMChan *c, int type, u8 *buf, int len)
 		/* A new fork or length can rewrite block contents. */
 		if((h->remoteFork != 0 && h->remoteFork != fork)
 		|| (h->remoteLength != 0 && h->remoteLength != length)){
-			hx_cache_clear(h);
+			hx_store_invalidate(h->store);
 			hx_pend_clear(h);
 		}
 		h->remoteFork = fork;
@@ -1275,7 +1405,7 @@ hx_free(HXCore *h)
 {
 	int i;
 
-	hx_cache_clear(h);
+	hx_unpin(h);
 	free(h->pend);
 	h->pend = nil;
 	h->npend = 0;
