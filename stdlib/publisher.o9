@@ -74,6 +74,10 @@ class Publisher {
         string k;
         int64 r;
 
+        if(encKey != "") {
+            errmsg = "publisher is encrypted; use publishEnc";
+            return false;
+        }
         version = version + 1;
         m = dirFor("-meta-", version);
         b = dirFor("-blob-", version);

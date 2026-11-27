@@ -1168,7 +1168,7 @@ int
 hc_verify(HCFeed *f)
 {
 	uchar *data;
-	uvlong n, off, len;
+	uvlong off, len;
 	HCNode *node, *a, *b, calc;
 	char path[600];
 	int fd, i;

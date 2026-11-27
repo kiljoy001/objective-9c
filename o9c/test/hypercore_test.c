@@ -4,6 +4,30 @@
 
 static int fail;
 
+static int
+copyfile(char *from, char *to)
+{
+	int in, out, n;
+	char buf[8192];
+
+	in = open(from, OREAD);
+	if(in < 0)
+		return -1;
+	out = create(to, OWRITE, 0666);
+	if(out < 0){
+		close(in);
+		return -1;
+	}
+	while((n = read(in, buf, sizeof buf)) > 0)
+		if(write(out, buf, n) != n){
+			close(in); close(out);
+			return -1;
+		}
+	close(in);
+	close(out);
+	return n < 0 ? -1 : 0;
+}
+
 static void
 chk(char *what, char *got, char *want)
 {
@@ -138,6 +162,47 @@ main(void)
 					print("ok enc reopen\n");
 					free(plain);
 				}
+				hc_close(e);
+			}
+		}
+
+		/* A blind copy has the marker but not enckey: raw blocks and
+		 * verification still work, local plaintext reads do not. */
+		if(mkdir("/tmp/o9-hypercore-blind-c", 0777) < 0){
+			print("FAIL blind mkdir: %r\n");
+			fail = 1;
+		} else {
+			char *names[] = {"key", "data", "blocks", "tree",
+				"head.tab", "enc"};
+			char a[256], b[256];
+			int k, okc;
+
+			okc = 1;
+			for(k = 0; k < nelem(names); k++){
+				snprint(a, sizeof a, "/tmp/o9-hypercore-enc-c/%s",
+					names[k]);
+				snprint(b, sizeof b, "/tmp/o9-hypercore-blind-c/%s",
+					names[k]);
+				if(copyfile(a, b) < 0)
+					okc = 0;
+			}
+			if(!okc || hc_open(&e, "/tmp/o9-hypercore-blind-c") < 0){
+				print("FAIL blind open: %r\n");
+				fail = 1;
+			} else {
+				if(!e->enc || e->haskey
+				|| hc_get(e, 7, &plain, &pn) == 0
+				|| hc_getraw(e, 7, &raw, &rn) < 0 || rn != 14){
+					print("FAIL blind read gate\n");
+					fail = 1;
+				} else {
+					print("ok blind gate\n");
+					free(raw);
+				}
+				if(hc_verify(e) < 0){
+					print("FAIL blind verify\n");
+					fail = 1;
+				} else print("ok blind verify\n");
 				hc_close(e);
 			}
 		}

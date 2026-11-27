@@ -406,7 +406,7 @@ o9_hx_dial(O9String *addr, O9String *cap)
 	}
 	if(capability(cap, key, enc, &hasenc) < 0){
 		snprint(hyperrlast, sizeof hyperrlast,
-			"hyper: capability is not 32 (or 64) bytes of hex");
+			"hyper: capability is not 64 (or 128) hex chars");
 		return -1;
 	}
 	s = mallocz(sizeof *s, 1);
@@ -786,7 +786,7 @@ swarmopenat(O9String *cap, vlong first, int dedupe)
 
 	if(capability(cap, key, enc, &hasenc) < 0){
 		snprint(swarmerr, sizeof swarmerr,
-			"swarm: drive capability is not 32 (or 64) bytes of hex");
+			"swarm: capability is not 64 (or 128) hex chars");
 		return -1;
 	}
 	/* One spelling per capability, so case and duplicates share a drive. */
@@ -1507,7 +1507,7 @@ o9_hx_feed(O9String *addr, O9String *cap)
 	}
 	if(capability(cap, key, enc, &hasenc) < 0){
 		snprint(feederr, sizeof feederr,
-			"feed: capability is not 32 (or 64) bytes of hex");
+			"feed: capability is not 64 (or 128) hex chars");
 		return -1;
 	}
 	for(i = 0; i < MaxFeed; i++)

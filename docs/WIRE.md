@@ -158,8 +158,9 @@ the feed key and the 32-byte encryption key:
 
     blockKey   = BLAKE2b-256(DEFAULT_ENCRYPTION || feedKey || encryptionKey)
     blinding   = BLAKE2b-256(blockKey)
-    nonce      = uint64le(index) || blinded-fork || zeros
-    stored     = XSalsa20(blinding, uint64le(fork)) || XSalsa20(blockKey, payload)
+    pad        = uint64le(fork) xor stream(blinding, nonce = uint64le(index) || zeros)
+    stored     = pad || stream_xor(blockKey, nonce = uint64le(index) || pad || zeros,
+                                  payload)
 
 `DEFAULT_ENCRYPTION` is namespace 5 of `BLAKE2b("hypercore")`.  The Merkle
 leaf hash and the signed tree hash cover the stored ciphertext (including

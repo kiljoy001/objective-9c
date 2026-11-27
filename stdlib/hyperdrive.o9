@@ -25,8 +25,11 @@
 // Security model: the drive key (and its discovery key / topic) is the read
 // capability.  Anyone holding it can list the tree and fetch every file;
 // there is no per-peer ACL and no path-level secret.  Hand out a key only
-// if you would hand out the whole drive.  A private drive needs a
-// capability the seed checks, not an unguessable path.
+// if you would hand out the whole drive.  An encrypted drive splits the
+// capability: the drive key locates and verifies the log, and the 32-byte
+// encryption key is what turns blocks into plaintext (key || enckey, 128
+// hex chars, accepted by Swarm.open).  A private drive needs that
+// capability, not an unguessable path.
 
 import "hypercore.o9";
 import "bytes.o9";

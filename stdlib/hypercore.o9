@@ -1,7 +1,10 @@
 // hypercore.o9 — real Hypercore-compatible append-only feed.
 //
 // The feed key is the read capability: anyone with it can fetch and verify
-// every block.  The signing key stays local.
+// every block.  An encrypted feed adds a 32-byte encryption key; the tree
+// covers ciphertext, so the feed key still verifies and the pair is the
+// capability (capability() returns key || enckey).  The signing key and the
+// local enckey stay in the feed directory.
 //
 // The C core stores:
 //   key, secret, data, blocks, tree, head.tab
