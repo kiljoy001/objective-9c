@@ -441,6 +441,9 @@ off range same: 0
 - the block store is shared by every connection to a feed (one LRU per
   discovery key, `o9hxcachekb`, default 4 MiB, `0` disables), and each
   connection prefetches up to `o9hxflight` blocks (default 8)
+- a cached block is keyed by the verified root set (tree hash, fork and
+  length), and only verified reads populate it, so two connections at
+  different views never share a block
 - pool reads use work-stealing workers, one per connection: a fast peer
   takes the next piece instead of being held to a fixed round-robin share
 - the block store is in memory and dies with the process; there is no
