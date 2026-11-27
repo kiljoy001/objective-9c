@@ -27,7 +27,7 @@ main {
 
     // block 0 is the header, then /a.txt and /b.txt in key order.
     Swarm v3 = new Swarm();
-    print("open3: ", v3.openAt(key, 3), "\n");
+    print("open3: ", v3.openAt(key, 3), " err=", v3.err(), "\n");
     print("a3: ", v3.readText("/a.txt"), "\n");
     print("b3: ", v3.readText("/b.txt"), "\n");
     print("c3 nil: ", v3.readText("/c.txt") == nil, "\n");
@@ -36,22 +36,22 @@ main {
 
     // Just the header: a valid empty view.
     Swarm v1 = new Swarm();
-    print("open1: ", v1.openAt(key, 1), "\n");
+    print("open1: ", v1.openAt(key, 1), " err=", v1.err(), "\n");
     print("a1 nil: ", v1.readText("/a.txt") == nil, "\n");
     print("list1: ", v1.list("/"), "\n");
     v1.close();
 
     // The whole generation, including the index block.
     Swarm v5 = new Swarm();
-    print("open5: ", v5.openAt(key, 5), "\n");
-    print("a5: ", v5.readText("/a.txt"), "\n");
-    print("b5: ", v5.readText("/b.txt"), "\n");
-    print("c5: ", v5.readText("/c.txt"), "\n");
+    print("open4: ", v5.openAt(key, 4), " err=", v5.err(), "\n");
+    print("a4: ", v5.readText("/a.txt"), "\n");
+    print("b4: ", v5.readText("/b.txt"), "\n");
+    print("c4: ", v5.readText("/c.txt"), "\n");
     v5.close();
 
     // Past the end is not a version.
     Swarm v6 = new Swarm();
-    print("open6: ", v6.openAt(key, 6), "\n");
+    print("open5: ", v6.openAt(key, 5), " err=", v6.err(), "\n");
     v6.close();
 
     s.close();
