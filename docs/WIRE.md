@@ -358,6 +358,23 @@ instead of the read.  The client serialises calls, so this is load
 spreading and failover, not parallel bandwidth; splitting a single chunk's
 blocks across peers needs block-level requests.
 
+`stdlib/publisher.o9` adds `Publisher(base, mseed, bseed)`: `publish(srcdir,
+manifest)` writes the next generation into fresh meta/blob directories under
+the same two feed seeds, so the drive key does not change, stops the old
+seed and serves the new one.  Republishing, not append-and-replicate: a
+peer already connected keeps the generation it opened; a peer that opens the
+key again gets the new one.
+
+```
+pub1: 1
+key1: 18eb65134f567bdd350b3ee5472bcedbb6adb73198d349f864eae03da38df868
+open1: 1   read1: generation one
+pub2: 1
+same: 0                     (key unchanged)
+open2: 1   read2: generation two
+err:
+```
+
 `stdlib/drivecache.o9` adds `CachedSwarm(key, dir)`: a path-level cache under
 the drive key.  A miss goes to the network and fills it; a hit is answered
 from disk.  Constructing it without `open()` and reading gives offline access
@@ -410,8 +427,10 @@ off range same: 0
   procs, but a slice is not split per block across peers, and requests are
   not pipelined within a connection
 - no hypercore-level block/bitfield store (the cache is per drive path);
-  no request pipelining, no live replication of appends, no encrypted
-  drives or capability keys, no version checkout
+  no request pipelining, no encrypted drives or capability keys, no version
+  checkout
+- a drive is updated by republishing under the same key (`Publisher`); a
+  connected peer is not told, and appends are not replicated live
 - `hxdial` needs an address; `hxswarm` discovers by key
 - the drive sync waits on the peer's manifest; a slow or absent peer shows
   up as `swarm: giving up: no reachable peer`
