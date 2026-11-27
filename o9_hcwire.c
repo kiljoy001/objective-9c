@@ -1508,15 +1508,24 @@ enum {
 	SrvSessionLimitMs = 600000,
 };
 
+/*
+ * Milliseconds from the environment; 0 means "no limit", so a long transfer
+ * can disable the backstop without the zero-duration trap.
+ */
 static uvlong
 srvlimitms(char *name, uvlong def)
 {
 	char *v;
+	uvlong ms;
 
 	v = getenv(name);
 	if(v != nil && v[0] != '\0')
-		return strtoll(v, nil, 10);
-	return def;
+		ms = strtoll(v, nil, 10);
+	else
+		ms = def;
+	if(ms == 0)
+		return ~0ULL;
+	return ms * 1000000ULL;
 }
 
 /* The protocol proper, after the transport has set up tx/rx. */
@@ -1548,8 +1557,8 @@ srvproto(HXSrv *s, HCFeed **feeds, int nfeeds, char *err, int errlen)
 	for(i = 0; i < nfeeds; i++)
 		hx_open(&s->link[i].core);
 
-	idletmo = srvlimitms("o9hxidlems", SrvIdleLimitMs) * 1000000ULL;
-	sessiontmo = srvlimitms("o9hxsessionms", SrvSessionLimitMs) * 1000000ULL;
+	idletmo = srvlimitms("o9hxidlems", SrvIdleLimitMs);
+	sessiontmo = srvlimitms("o9hxsessionms", SrvSessionLimitMs);
 	start = nsec();
 	last = start;
 	for(;;){

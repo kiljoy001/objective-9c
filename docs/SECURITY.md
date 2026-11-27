@@ -61,7 +61,8 @@ Noise copy and secretstream state.  `MaxSessions` (8) bounds concurrency;
 `SeedSessions.tla`'s `Servers >= |Peers|` case is the model of that.
 
 The session deadline is the backstop: `srvproto` drops a session after 60 s
-with no frame (`o9hxidlems`) or 10 min total (`o9hxsessionms`).  The
+with no frame (`o9hxidlems`) or 10 min total (`o9hxsessionms`); setting
+either to `0` disables that limit.  The
 `Servers = 1, Deadline = TRUE` model still proves `request ~> served` for
 the degenerate case; the code instantiates both the slots and the deadline.
 `e2e_drive_conc` opens two `hxswarmat` connections (dedupe off) and reads
@@ -100,8 +101,8 @@ starve a packet.  The TLA+ models assume fair delivery.
 2. **Seed sessions are concurrent and bounded**: up to `MaxSessions` UDX
    peers each get their own `sessrun` proc, `Udx` and queue, routed by the
    per-session id from the handshake.  `srvproto` still drops a session
-   after 60 s idle or 10 min total (`o9hxidlems`, `o9hxsessionms`) as a
-   backstop.  The TCP listener already spawns one proc per connection.
+   after 60 s idle or 10 min total (`o9hxidlems`, `o9hxsessionms`; `0`
+   disables either) as a backstop.  The TCP listener already spawns one proc per connection.
 3. **Close is a join**: `udx_close` waits for `rdead`, the reader sets it
    under `u->lk`, and the holepunch receive path stops on `closed`.  The
    buffers are freed only after the reader has left.

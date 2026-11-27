@@ -488,7 +488,7 @@ Known limits, not vulnerabilities to fix here:
 - the seed serves up to `MaxSessions` UDX peers concurrently, one `sessrun`
   proc and one `Udx` each, routed by a per-session id from the handshake.
   `srvproto` still drops a session after 60 s idle or 10 min total
-  (`o9hxidlems`, `o9hxsessionms`) as a backstop.  See `docs/SECURITY.md`.
+  (`o9hxidlems`, `o9hxsessionms`; `0` disables either) as a backstop.  See `docs/SECURITY.md`.
 - a hostile drive can still cost the client time and memory: whole-file
   reads are capped at 1 GiB in the drive layer and the hex result doubles
   that; a parallel read is capped at `MaxSwarmRange`.  These are bounds, not
