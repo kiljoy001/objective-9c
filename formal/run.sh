@@ -46,12 +46,26 @@ check_violation() {
 	fi
 }
 
+check_temporal() {
+	name=$1; shift
+	if tlc "$@" | grep -q 'Temporal properties were violated'; then
+		note "tlc: $name violates liveness (as expected)"
+	else
+		note "tlc: $name did NOT violate liveness"
+		fail=1
+	fi
+}
+
 cd "$here/tla"
 check_ok Noise    -config Noise.cfg    Noise.tla
 check_ok Protomux -config Protomux.cfg Protomux.tla
 check_ok Udx      -config Udx.cfg      Udx.tla
+check_ok SeedSessions -config SeedSessions.cfg SeedSessions.tla
+check_ok P9Auth   -config P9Auth.cfg   P9Auth.tla
 check_violation ProtomuxBad IdBounded  -config ProtomuxBad.cfg Protomux.tla
 check_violation UdxBad      OOOBounded -config UdxBad.cfg      Udx.tla
+check_violation P9AuthShared FidHeld   -config P9AuthShared.cfg P9Auth.tla
+check_temporal  SeedSessionsBad        -config SeedSessionsBad.cfg SeedSessions.tla
 
 if [ "$fail" -ne 0 ]; then
 	note 'FAIL'

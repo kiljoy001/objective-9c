@@ -723,6 +723,11 @@ seednet_serve(HCFeed **feeds, int nfeeds, int *stop, int *ready,
 		*ready = 1;
 	seedrefresh(topic, n.pk, n.sk, n.addrs, n.naddrs, stop);
 
+	/*
+	 * One UDX session at a time: serveudx runs hx_serve_udx to completion,
+	 * so punch_recv is not called again until that peer closes.  A peer
+	 * that keeps the session open holds the seed; see docs/SECURITY.md.
+	 */
 	for(;;){
 		DHTAddr from;
 		int r;

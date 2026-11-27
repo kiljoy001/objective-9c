@@ -473,16 +473,23 @@ away from an unchecked copy:
   are read, and address-list counts are checked before the cursor advances.
 
 The arithmetic of the bounds above is machine-checked with Z3, and the
-handshake, protomux and UDX state machines are model-checked with TLC; see
-`formal/README.md` and `sh formal/run.sh`.
+handshake, protomux, UDX, seed-session and 9P state machines are
+model-checked with TLC; see `formal/README.md` and `sh formal/run.sh`.
+`docs/SECURITY.md` evaluates the authentication policy and liveness.
 
 Known limits, not vulnerabilities to fix here:
 
-- the read-only 9P server on a seeded drive has no authentication (`Tauth`
-  is refused).  Anyone who can reach the UDX connection can read the feed;
-  that is what seeding means, so do not seed a private drive.
+- the wire serves Hypercore sync, not 9P.  The read capability is the
+  discovery key: anyone who knows the topic and key can fetch the feed.
+  That is what seeding means, so do not seed a private drive.
+- `o9_hswarm.c` also contains a read-only 9P server (`serve`/`serve9p`),
+  but nothing calls it today.  If it is wired up it refuses `Tauth`,
+  attaches any client, refuses every mutation, and needs one `Fs` per
+  connection (a shared `Fs` lets one client's `Tversion` free another's
+  fids).  See `docs/SECURITY.md`.
 - the seed serves one UDX session at a time.  A peer that keeps the session
-  open keeps other peers out until it closes.
+  open keeps other peers out until it closes (proved as a liveness failure
+  with one slot in `SeedSessions.tla`).
 - a hostile drive can still cost the client time and memory: whole-file
   reads are capped at 1 GiB in the drive layer and the hex result doubles
   that; a parallel read is capped at `MaxSwarmRange`.  These are bounds, not

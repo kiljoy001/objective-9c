@@ -44,20 +44,30 @@ unsat  getbytes:   l <= n-m -> the slice [m, m+l) stays in [0, n)
 
 ## TLA+ — `formal/tla/`
 
-| module | model | invariant |
+| module | model | property |
 |---|---|---|
-| `Noise.tla` | M1/M2/M3 XX exchange; the code only reads at the expected step | steps ≤ 2, `isstep = rstep ∨ isstep = rstep+1`, one message in flight, responder never completes before M3 |
+| `Noise.tla` | M1/M2/M3 XX exchange; the code only reads at the expected step | steps ≤ 2, `istep = rstep ∨ istep = rstep+1`, one message in flight, responder never completes before M3 |
 | `Protomux.tla` | remote-id slots, open/close, `open` guard `k ≤ PMIDLen` | `IdBounded` (no occupied slot has an id over 32 bytes) |
 | `Udx.tla` | `sent`/`ack`, bounded out-of-order set, in-order delivery | `ack ≤ sent`, `delivered = 0..ack-1`, `ooo` inside the window, `Card(ooo) ≤ Bound` |
+| `SeedSessions.tla` | one vs many concurrent seed sessions, `request ~> served` | `AtMostServers`; liveness only when `Servers ≥ |Peers|` |
+| `P9Auth.tla` | 9P attach/version/clunk/read, mutating requests refused | `ReadOnly`, `NoAuth`, `FidHeld` (one `Fs` per connection) |
 
-The `*Bad.cfg` files set `Guard = FALSE` (the pre-fix condition) and TLC
-finds the violation, which is what makes the guard load-bearing rather than
-decorative:
+The `*Bad` / `*Shared` configs are the pre-fix or alternative condition; TLC
+finds the failure, which is what makes the guard or the isolation
+load-bearing rather than decorative:
 
 ```
-ProtomuxBad.cfg  ->  Invariant IdBounded is violated
-UdxBad.cfg       ->  Invariant OOOBounded is violated
+ProtomuxBad.cfg     ->  Invariant IdBounded is violated
+UdxBad.cfg          ->  Invariant OOOBounded is violated
+P9AuthShared.cfg    ->  Invariant FidHeld is violated
+SeedSessionsBad.cfg ->  Temporal properties were violated
 ```
+
+`SeedSessions.cfg` needs per-peer weak fairness
+(`\A p : WF_vars(Accept(p))`); fairness on the disjunction alone lets TLC
+starve one peer while another is accepted repeatedly.  That is the point:
+with `Servers = 1` no fairness can serve the second peer, because the slot
+is never free.
 
 `Noise.tla` has terminal states, so its run passes `-deadlock`; the safety
 invariants are unaffected.
@@ -70,5 +80,7 @@ invariants are unaffected.
 - The TLA+ modules are abstractions, checked for the finite constants in
   the `.cfg` files.  There is no machine-checked refinement from these
   models to the C implementation.
-- Liveness (a stalled peer is eventually dropped), cryptographic
-  correctness, and the 9P server's authentication policy are out of scope.
+- Liveness of UDX retransmission (a lossy path, fair delivery assumed) and
+  cryptographic correctness are out of scope.  `docs/SECURITY.md` evaluates
+  the seed-admission and 9P results.
+

@@ -1432,6 +1432,14 @@ writeall(int fd, u8 *p, int n)
 	return 0;
 }
 
+/*
+ * A read-only 9P server on fd 0/1.  Nothing calls this today: there is no
+ * hxserve builtin and no program that enters it.  If it is wired up, give
+ * every connection its own Fs -- Tversion frees the whole fid table and
+ * sets a single msize -- and remember that it refuses Tauth and attaches
+ * any client, so the transport must supply the access control.  See
+ * docs/SECURITY.md.
+ */
 static void
 serve9p(Fs *fs)
 {
