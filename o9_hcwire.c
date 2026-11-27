@@ -598,6 +598,9 @@ hx_setup(HXCore *h, PM *pm, u8 *key, int initiator, u8 hash[64])
 {
 	u8 cp[32];
 
+	/* A reused Conn must release its old pins/manifest before memset. */
+	if(h->store != nil)
+		hx_free(h);
 	memset(h, 0, sizeof *h);
 	h->dbg = getenv("o9hxdebug") != nil;
 	h->maxflight = 8;
