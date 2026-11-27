@@ -981,7 +981,12 @@ o9_hx_swarmrange(vlong h, O9String *path, vlong off, vlong len)
 	return r;
 }
 
-enum { MaxPar = 4, ParStack = 32768 };
+enum {
+	MaxPar = 4,		/* connections used by one parallel read */
+	ParChunk = 65536,	/* the drive's block size */
+	MaxParJobs = 32,
+	ParStack = 32768,
+};
 
 typedef struct ParJob ParJob;
 struct ParJob {
@@ -1029,14 +1034,13 @@ parfetch(void *v)
 O9String*
 o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len)
 {
-	ParJob job[MaxPar];
+	ParJob job[MaxParJobs];
 	int slot[MaxPar];
 	void *conn[MaxPar];
 	char canon[65];
 	char *out, *p;
 	static char digit[] = "0123456789abcdef";
-	int i, k, n, per, total, done;
-	uvlong o;
+	int i, k, n, nj, total, done;
 	O9String *r;
 	void *c;
 
@@ -1050,6 +1054,8 @@ o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len)
 	}
 	if(len > MaxSwarmRange)
 		len = MaxSwarmRange;
+	if(len > (vlong)MaxParJobs * ParChunk)
+		len = (vlong)MaxParJobs * ParChunk;
 	qlock(&swarmlk);
 	conn[0] = c;
 	n = 1;
@@ -1066,31 +1072,35 @@ o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len)
 	}
 	qunlock(&swarmlk);
 
+	/*
+	 * One job per block, each to the next connection: a slow peer then
+	 * delays only its own blocks instead of one long contiguous slice.
+	 * Jobs that share a connection serialise on that connection's lock;
+	 * different connections run in parallel.
+	 */
 	memset(job, 0, sizeof job);
-	per = ((int)len + n - 1) / n;
-	total = 0;
-	o = off;
-	for(i = 0; i < n; i++){
+	nj = ((int)len + ParChunk - 1) / ParChunk;
+	if(nj < 1)
+		nj = 1;
+	for(i = 0; i < nj; i++){
 		int take;
 
-		take = (int)len - total;
-		if(take > per)
-			take = per;
-		job[i].conn = conn[i];
-		job[i].slot = slot[i];
+		take = (int)len - i * ParChunk;
+		if(take > ParChunk)
+			take = ParChunk;
+		job[i].conn = conn[i % n];
+		job[i].slot = slot[i % n];
 		job[i].path = o9_string_data(path);
-		job[i].off = o;
+		job[i].off = off + (uvlong)i * ParChunk;
 		job[i].len = take;
 		if(hx_spawn(parfetch, &job[i], ParStack, nil) < 0){
 			job[i].failed = 1;
 			job[i].done = 1;
 		}
-		o += take;
-		total += take;
 	}
 	for(;;){
 		done = 1;
-		for(i = 0; i < n; i++)
+		for(i = 0; i < nj; i++)
 			if(!job[i].done)
 				done = 0;
 		if(done)
@@ -1099,7 +1109,7 @@ o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len)
 	}
 	total = 0;
 	done = 0;
-	for(i = 0; i < n; i++){
+	for(i = 0; i < nj; i++){
 		if(job[i].failed)
 			done = 1;
 		total += job[i].got;
@@ -1109,7 +1119,7 @@ o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len)
 		out = malloc(2*total + 1);
 		if(out != nil){
 			p = out;
-			for(i = 0; i < n; i++)
+			for(i = 0; i < nj; i++)
 				for(k = 0; k < job[i].got; k++){
 					*p++ = digit[(job[i].data[k] >> 4) & 0xf];
 					*p++ = digit[job[i].data[k] & 0xf];
@@ -1118,7 +1128,7 @@ o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len)
 			r = o9_string_take(out);
 		}
 	}
-	for(i = 0; i < n; i++)
+	for(i = 0; i < nj; i++)
 		free(job[i].data);
 	for(i = 0; i < n; i++)
 		swarmleave(slot[i]);
