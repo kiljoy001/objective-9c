@@ -98,6 +98,46 @@ nowms(void)
 	return nsec() / 1000000;
 }
 
+/*
+ * Node/libudx starts at a 1200-byte IPv4 packet and probes up in 32-byte
+ * steps to 1500.  o9hxmtu sets the ceiling (1200..1500), o9hxrwnd the
+ * receive window (default 4 MiB, as libudx).
+ */
+static void
+udx_mtuinit(Udx *u)
+{
+	char *v;
+	long ip, rw;
+
+	ip = UdxMtuMax;
+	v = getenv("o9hxmtu");
+	if(v != nil && v[0] != '\0'){
+		ip = strtoll(v, nil, 10);
+		if(ip < UdxMtuBase)
+			ip = UdxMtuBase;
+		if(ip > UdxMtuMax)
+			ip = UdxMtuMax;
+	}
+	rw = 4L * 1024 * 1024;
+	v = getenv("o9hxrwnd");
+	if(v != nil && v[0] != '\0'){
+		rw = strtoll(v, nil, 10);
+		if(rw < 65536)
+			rw = 65536;
+		if(rw > 16L * 1024 * 1024)
+			rw = 16L * 1024 * 1024;
+	}
+	u->mtu = UdxMtuBase;
+	u->mtu_max = (int)ip;
+	u->mtu_probe = u->mtu;
+	u->mtu_probes = 0;
+	u->mtu_state = u->mtu_max <= u->mtu ? UdxMtuComplete : UdxMtuBaseState;
+	u->mtu_want = 0;
+	u->rwnd = (uint)rw;
+	u->peerRwnd = (uint)rw;
+	werrstr("");	/* absent optional knobs are not errors */
+}
+
 static void
 put32(u8 *p, uint v)
 {
@@ -184,21 +224,44 @@ compactout(Udx *u)
 static void
 sendpkt(Udx *u, UdxPkt *p)
 {
-	u8 buf[UdxMtu + 64];
-	int n;
+	u8 buf[UdxPacketMax + 8];
+	int ip, n, pad, probe;
 
-	n = UdxHeader + p->len;
+	pad = 0;
+	probe = 0;
+	if(!p->sent && u->mtu_state == UdxMtuSearch && u->mtu_want
+	&& (p->flags & UdxData) && p->len > 0){
+		ip = UdxHeader + p->len + UdxIpOverhead;
+		pad = u->mtu_probe - ip;
+		if(pad >= 0 && pad <= 255)
+			probe = 1;
+		else
+			pad = 0;
+	}
+	n = UdxHeader + pad + p->len;
+	if(n > (int)sizeof buf)
+		return;
 	header(buf, p->flags, u->remoteid,
 		u->rwnd > (uint)u->rlen ? u->rwnd - u->rlen : 0, p->seq, u->ack);
+	if(probe)
+		buf[3] = pad;
+	if(pad > 0)
+		memset(buf + UdxHeader, 0, pad);
 	if(p->len > 0)
-		memmove(buf + UdxHeader, p->data, p->len);
+		memmove(buf + UdxHeader + pad, p->data, p->len);
 	if(getenv("o9hxdebug") != nil)
-		fprint(2, "udx send lid %ud seq %ud len %d\n",
-			u->localid, p->seq, p->len);
+		fprint(2, "udx send lid %ud seq %ud len %d pad %d\n",
+			u->localid, p->seq, p->len, pad);
 	if(xwrite(u, buf, n) != n)
 		return;
 	p->sent = 1;
 	p->sentms = nowms();
+	if(probe){
+		p->probe = 1;
+		p->probe_size = u->mtu_probe;
+		u->mtu_probes++;
+		u->mtu_want = 0;
+	}
 }
 
 static void
@@ -254,6 +317,33 @@ udx_probe(Udx *u)
 }
 
 static void
+ackpkt(Udx *u, UdxPkt *p)
+{
+	if(p->acked)
+		return;
+	p->acked = 1;
+	if(p->sent && u->inflightBytes >= (uvlong)p->len)
+		u->inflightBytes -= p->len;
+	if(p->probe && u->mtu_state == UdxMtuSearch){
+		u->mtu = p->probe_size;
+		u->mtu_probes = 0;
+		p->probe = 0;
+		if(u->mtu >= u->mtu_max)
+			u->mtu_state = UdxMtuComplete;
+		else {
+			u->mtu_probe = u->mtu + UdxMtuStep;
+			if(u->mtu_probe > u->mtu_max)
+				u->mtu_probe = u->mtu_max;
+			u->mtu_want = 1;
+		}
+	}
+	if(u->mtu_state == UdxMtuBaseState){
+		u->mtu_state = UdxMtuSearch;
+		u->mtu_want = 1;
+	}
+}
+
+static void
 process(Udx *u, u8 *b, int n)
 {
 	uint lid, rwnd, seq, ack, s, e;
@@ -281,26 +371,15 @@ process(Udx *u, u8 *b, int n)
 		nsack = hlen / 8;
 	else
 		nsack = 0;
-	for(i = 0; i < u->nout; i++){
-		UdxPkt *p = &u->out[i];
-
-		if(p->acked)
-			continue;
-		if(p->seq < ack){
-			p->acked = 1;
-			if(p->sent && u->inflightBytes >= (uvlong)p->len)
-				u->inflightBytes -= p->len;
-		}
-	}
+	for(i = 0; i < u->nout; i++)
+		if(u->out[i].seq < ack)
+			ackpkt(u, &u->out[i]);
 	for(i = 0; i < nsack; i++){
 		s = get32(b + UdxHeader + 8*i);
 		e = get32(b + UdxHeader + 8*i + 4);
 		for(j = 0; j < u->nout; j++)
-			if(!u->out[j].acked && u->out[j].seq >= s && u->out[j].seq < e){
-				u->out[j].acked = 1;
-				if(u->out[j].sent && u->inflightBytes >= (uvlong)u->out[j].len)
-					u->inflightBytes -= u->out[j].len;
-			}
+			if(u->out[j].seq >= s && u->out[j].seq < e)
+				ackpkt(u, &u->out[j]);
 	}
 	compactout(u);
 
@@ -385,6 +464,13 @@ flush(Udx *u)
 			u->inflightBytes += p->len;
 			sent++;
 		} else if(now - p->sentms >= p->rto){
+			if(p->probe){
+				p->probe = 0;
+				if(u->mtu_probes >= UdxMtuProbes)
+					u->mtu_state = UdxMtuComplete;
+				else
+					u->mtu_want = 1;
+			}
 			sendpkt(u, p);
 			if(p->rto < 2000)
 				p->rto *= 2;
@@ -427,14 +513,13 @@ udx_open(Udx *u, char *remote, char *local, uint localid, uint remoteid,
 	close(cfd);
 	u->localid = localid;
 	u->remoteid = remoteid;
+	udx_mtuinit(u);
 	if(hx_spawn(reader, u, 16384, &u->rpid) < 0){
 		snprint(err, errlen, "udx reader: %r");
 		close(u->fd);
 		u->fd = -1;
 		return -1;
 	}
-	u->rwnd = 1 << 20;
-	u->peerRwnd = 1 << 20;
 	u->startms = nowms();
 	return 0;
 }
@@ -448,14 +533,13 @@ udx_attach(Udx *u, int fd, uint localid, uint remoteid, char *err, int errlen)
 	u->fd = fd;
 	u->localid = localid;
 	u->remoteid = remoteid;
+	udx_mtuinit(u);
 	if(hx_spawn(reader, u, 16384, &u->rpid) < 0){
 		snprint(err, errlen, "udx reader: %r");
 		close(u->fd);
 		u->fd = -1;
 		return -1;
 	}
-	u->rwnd = 1 << 20;
-	u->peerRwnd = 1 << 20;
 	u->startms = nowms();
 	return 0;
 }
@@ -471,10 +555,9 @@ udx_attach_io(Udx *u, UdxXfer send, UdxXfer recv, void *ctx,
 	u->xctx = ctx;
 	u->localid = localid;
 	u->remoteid = remoteid;
+	udx_mtuinit(u);
 	if(hx_spawn(reader, u, 16384, &u->rpid) < 0)
 		u->rdead = 1;
-	u->rwnd = 1 << 20;
-	u->peerRwnd = 1 << 20;
 	u->startms = nowms();
 }
 
@@ -535,8 +618,10 @@ udx_write(Udx *u, u8 *data, int len)
 	off = 0;
 	while(off < len){
 		n = len - off;
-		if(n > UdxPayload)
-			n = UdxPayload;
+		if(n > u->mtu - UdxIpOverhead - UdxHeader)
+			n = u->mtu - UdxIpOverhead - UdxHeader;
+		if(n <= 0)
+			return -1;
 		if(u->nout == u->cout){
 			u->cout = u->cout * 2 + 16;
 			u->out = realloc(u->out, u->cout * sizeof(UdxPkt));

@@ -137,6 +137,16 @@ reported `closed 0 rdead 0 nrx 30 nprobe 33 seq 13 ack 11` — 30 frames had
 arrived and 33 probes had gone out, but none of the arrived frames was ever
 acknowledged.
 
+## MTU and receive window
+
+UDX follows Node's libudx model: a stream starts at a 1200-byte IPv4
+packet, pads data packets in 32-byte steps up to 1500, and stops after
+three lost probes at the current size.  `o9hxmtu` sets the ceiling (whole
+IPv4 packet, 1200..1500; default 1500); `o9hxrwnd` sets the advertised
+receive window (bytes; default 4 MiB, clamped 64 KiB..16 MiB).  A probe is
+a normal data packet whose header data-offset describes leading padding, so
+a libudx peer accepts it unchanged.
+
 ## Publishing a drive
 
 `hcpublish(srcdir, srcmanifest, metadir, blobdir, mseed, bseed)` turns a

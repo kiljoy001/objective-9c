@@ -12,9 +12,20 @@ enum {
 	UdxHeartbeat	= 0x20,
 
 	UdxHeader	= 20,
-	UdxMtu		= 1200,
-	UdxPayload	= UdxMtu - UdxHeader,
+	/* Node/libudx MTU is the whole IPv4 packet; our fd carries UDP payload. */
+	UdxMtuBase	= 1200,
+	UdxMtuMax	= 1500,
+	UdxMtuStep	= 32,
+	UdxMtuProbes	= 3,
+	UdxIpOverhead	= 20 + 8,
+	UdxPacketMax	= UdxMtuMax - UdxIpOverhead,
 	UdxMaxFlight	= 32,
+};
+
+enum {
+	UdxMtuBaseState	= 0,
+	UdxMtuSearch	= 1,
+	UdxMtuComplete	= 2,
 };
 
 typedef struct UdxPkt UdxPkt;
@@ -27,6 +38,8 @@ struct UdxPkt {
 	int	acked;
 	uvlong	sentms;
 	uvlong	rto;
+	int	probe;
+	int	probe_size;
 };
 
 typedef struct UdxOoo UdxOoo;
@@ -57,6 +70,12 @@ struct Udx {
 	uint	ack;
 	uint	rwnd;
 	uint	peerRwnd;
+	int	mtu;		/* current whole-packet MTU */
+	int	mtu_max;
+	int	mtu_probe;	/* next probe size */
+	int	mtu_probes;	/* attempts at this size */
+	int	mtu_state;
+	int	mtu_want;
 	uvlong	inflightBytes;
 
 	int	ended;
