@@ -472,6 +472,10 @@ away from an unchecked copy:
 - DHT: the fixed reply header is range-checked before the tid and address
   are read, and address-list counts are checked before the cursor advances.
 
+The arithmetic of the bounds above is machine-checked with Z3, and the
+handshake, protomux and UDX state machines are model-checked with TLC; see
+`formal/README.md` and `sh formal/run.sh`.
+
 Known limits, not vulnerabilities to fix here:
 
 - the read-only 9P server on a seeded drive has no authentication (`Tauth`

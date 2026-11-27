@@ -1,0 +1,70 @@
+# Machine-checked bounds and models for the wire stack
+
+Two kinds of evidence for the security pass in `557be65`:
+
+- **Z3** proves the arithmetic implication behind each length guard: if the
+  guard passes, the write stays inside the buffer (and the pre-fix form
+  admits a concrete overflow).
+- **TLC** exhaustively checks small state machines for the protocols whose
+  safety is a state invariant (handshake steps, protomux ids, UDX
+  ordering/backpressure).
+
+Run everything:
+
+```
+sh formal/run.sh
+```
+
+## Z3 — `formal/z3/bounds.smt2`
+
+`(check-sat)` returning `unsat` is the proof (the script asserts the guard
+and the negation of the claim).  `sat` blocks are the old-code witnesses.
+Expected line sequence:
+
+```
+unsat  hdv_list:  len+7 <= 600  ->  highest write index 6+len <= 599
+sat    hdv_list:  old len+1 < 600 admits len = 594 (write index 600)
+unsat  hdv_get:   guard -> total+blen <= 2^30 < INT_MAX
+sat    hdv_get:   total=2146435072, blen=1048576 wraps to -2^31
+unsat  noise:     ptlen <= cap -> write end <= buffer end
+sat    noise:     ctlen=8192 into cap=512 overflows
+unsat  protomux:  idlen <= 32 -> last write index <= 31
+sat    protomux:  idlen = 33 overflows PMChan.id[32]
+unsat  dht:       o+8 <= n -> reads stop at n-1
+sat    dht:       n=o=10 reads b[10..17]
+unsat  decnoise:  count <= (n-o)/12 -> cursor stays in [0,n]
+unsat  srvnode:   p+50 <= end -> a 50-byte node stays inside
+sat    srvnode:   128 nodes into 40 bytes (old p+32-only check)
+unsat  srvblock:  reserve covers header + data + proof
+```
+
+## TLA+ — `formal/tla/`
+
+| module | model | invariant |
+|---|---|---|
+| `Noise.tla` | M1/M2/M3 XX exchange; the code only reads at the expected step | steps ≤ 2, `isstep = rstep ∨ isstep = rstep+1`, one message in flight, responder never completes before M3 |
+| `Protomux.tla` | remote-id slots, open/close, `open` guard `k ≤ PMIDLen` | `IdBounded` (no occupied slot has an id over 32 bytes) |
+| `Udx.tla` | `sent`/`ack`, bounded out-of-order set, in-order delivery | `ack ≤ sent`, `delivered = 0..ack-1`, `ooo` inside the window, `Card(ooo) ≤ Bound` |
+
+The `*Bad.cfg` files set `Guard = FALSE` (the pre-fix condition) and TLC
+finds the violation, which is what makes the guard load-bearing rather than
+decorative:
+
+```
+ProtomuxBad.cfg  ->  Invariant IdBounded is violated
+UdxBad.cfg       ->  Invariant OOOBounded is violated
+```
+
+`Noise.tla` has terminal states, so its run passes `-deadlock`; the safety
+invariants are unaffected.
+
+## Scope — what is *not* proved
+
+- The Z3 lemmas prove the arithmetic of the guards, not that the C text is
+  the formula.  The mapping is by inspection (`len`, `total`, `cap`,
+  `idlen`, `n`, `o`, `count`), with C `int` taken as signed 32-bit.
+- The TLA+ modules are abstractions, checked for the finite constants in
+  the `.cfg` files.  There is no machine-checked refinement from these
+  models to the C implementation.
+- Liveness (a stalled peer is eventually dropped), cryptographic
+  correctness, and the 9P server's authentication policy are out of scope.
