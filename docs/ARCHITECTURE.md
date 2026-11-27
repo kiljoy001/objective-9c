@@ -250,8 +250,11 @@ the handshake therefore hangs the whole program.
       (dial, read, write, accept, announce, mount/unmount), so
       `stdlib/e2e_net_loopback.o9` -- which used to stop after `c1_write` --
       runs the whole transcript and matches its expected file.
-- [ ] **o9build: compile `deps.tab` `source=` files** (they are ignored
-      today, so a dependency's C sources never reach the link).
+- [x] **o9build: compile `deps.tab` `source=` files**: the compiler already
+      emitted `o9: source` hints; o9build now compiles each one with the
+      program's include flags and links the objects.  Verified with a
+      project whose `deps.tab` names `mydep.c`: `o9build app.o9` builds, and
+      the program prints the value its C helper returns (`value 65`).
 - [ ] **spawn retains its string arguments**: a task starts at `take()`,
       and spawn currently borrows the strings; disposing an argument
       between `spawn` and `take` hands the task freed memory.

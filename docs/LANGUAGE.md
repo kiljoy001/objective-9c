@@ -629,7 +629,20 @@ normal properties and methods.
 
 `use` names resolve through the built-in Plan 9 dependency registry and then
 optional project-root `deps.tab`. Project dependencies must stay under the
-project folder.
+project folder. A `deps.tab` entry may carry:
+
+```
+name=mydep
+	kind=project
+	header=mydep.h      # included in the generated C
+	include=.           # passed to the C compiler as -I
+	source=mydep.c      # compiled and linked by o9build
+	archive=/path/lib.a # added to the link
+```
+
+`o9build` reads the hints the compiler emits for each used dependency, so a
+project dependency's C sources are compiled with the same include flags and
+linked ahead of `libo9.a`.
 
 ### Assembly Sandwich (`asm`)
 
