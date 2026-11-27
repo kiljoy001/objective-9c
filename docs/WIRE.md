@@ -145,7 +145,9 @@ three lost probes at the current size.  `o9hxmtu` sets the ceiling (whole
 IPv4 packet, 1200..1500; default 1500); `o9hxrwnd` sets the advertised
 receive window (bytes; default 4 MiB, clamped 64 KiB..16 MiB).  A probe is
 a normal data packet whose header data-offset describes leading padding, so
-a libudx peer accepts it unchanged.
+a libudx peer accepts it unchanged.  On dev9p a 2 MB read climbed
+1200 -> 1424 in eight probe acks with no losses; `o9hxmtu=1200` disables
+probing and the read still passes.
 
 ## Publishing a drive
 
