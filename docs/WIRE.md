@@ -596,7 +596,7 @@ off range same: 0
 - writes are append-only: `hcdriveput` appends blobs, one metadata entry and
   a fresh flat index; there is no truncate/reorg yet, and multi-signer
   patch signatures are still rejected (`verify_multisig` accepts patch 0)
-- one writer at a time; a seed refreshes its open copy on the idle pass
+- the writer model assumes one writer at a time; a seed refreshes its open copy on the idle pass
   (`hc_refresh`, about two seconds) and a client should call
   `Swarm.refresh()` before reading a live append
 - the writer and the seed must share the feed files (same machine or
