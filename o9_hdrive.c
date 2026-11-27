@@ -124,6 +124,11 @@ hdv_get(HXDrive *d, char *path, u8 **data, int *len)
 	all = nil;
 	total = 0;
 	for(i = 0; i < bl; i++){
+		int ahead = (int)(bl - i);
+
+		if(ahead > 8)
+			ahead = 8;
+		hx_prefetch(&d->blob, bo + i, ahead);
 		blk = hx_fetch(&d->blob, bo + i, &blen);
 		if(blk == nil){
 			free(all);
@@ -192,6 +197,7 @@ hdv_readrange(HXDrive *d, char *path, uvlong off, int len, u8 *out, int *got)
 	inblock = off % 65536;
 	m = 0;
 	while(m < n){
+		hx_prefetch(&d->blob, block, 8);
 		blk = hx_fetch(&d->blob, block, &blen);
 		if(blk == nil)
 			return -1;

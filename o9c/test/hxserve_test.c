@@ -226,25 +226,22 @@ main(void)
 	print("remote length %llud\n", core.remoteLength);
 
 	for(i = 0; i < nelem(want); i++){
-		hx_request(&core, i);
-		for(tries = 0; !core.replied && !core.failed && tries < 500; tries++){
-			if(clpump(nil) < 0)
-				break;
-			sleep(10);
-		}
-		if(!core.replied){
+		u8 *blk;
+		int blen;
+
+		blk = hx_fetch(&core, i, &blen);
+		if(blk == nil){
 			print("block %d: no reply (%s)\n", i,
 				core.err[0] ? core.err : "no error");
 			continue;
 		}
-		if((uvlong)core.blockLen != want[i])
+		if((uvlong)blen != want[i])
 			print("block %d: len %d want %llud\n", i,
-				core.blockLen, want[i]);
-		else if(core.block[0] != 'a' + i
-		|| core.block[want[i]-1] != 'a' + i)
+				blen, want[i]);
+		else if(blk[0] != 'a' + i || blk[want[i]-1] != 'a' + i)
 			print("block %d: content mismatch\n", i);
 		else
-			print("block %d: ok (%d bytes)\n", i, core.blockLen);
+			print("block %d: ok (%d bytes)\n", i, blen);
 	}
 	close(cfd);
 	postnote(PNPROC, pid, "die");

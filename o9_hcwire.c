@@ -597,6 +597,27 @@ hx_setup(HXCore *h, PM *pm, u8 *key, int initiator, u8 hash[64])
 	u8 cp[32];
 
 	memset(h, 0, sizeof *h);
+	h->dbg = getenv("o9hxdebug") != nil;
+	h->cachecap = 4 * 1024 * 1024;
+	h->maxflight = 8;
+	{
+		char *v;
+		long k;
+
+		v = getenv("o9hxcachekb");
+		if(v != nil && v[0] != '\0'){
+			k = strtoll(v, nil, 10);
+			if(k >= 0 && k <= 262144)
+				h->cachecap = k * 1024;
+		}
+		v = getenv("o9hxflight");
+		if(v != nil && v[0] != '\0'){
+			k = strtoll(v, nil, 10);
+			if(k > 0)
+				h->maxflight = k > 64 ? 64 : k;
+		}
+	}
+	werrstr("");	/* absent optional knobs are not errors */
 	h->pm = pm;
 	h->initiator = initiator;
 	memmove(h->key, key, 32);
@@ -657,11 +678,132 @@ hx_onopen(void *ctx, PMChan *c, u8 *hs, int hslen)
 	return 0;
 }
 
-void
-hx_request(HXCore *h, uvlong index)
+/* ---------- in-memory block store ---------- */
+
+static void
+hx_cache_clear(HXCore *h)
+{
+	int i;
+
+	for(i = 0; i < h->ncache; i++)
+		free(h->cache[i].data);
+	free(h->cache);
+	h->cache = nil;
+	h->ncache = 0;
+	h->ccache = 0;
+	h->cachebytes = 0;
+}
+
+static int
+hx_cache_peek(HXCore *h, uvlong index, u8 **data, int *len)
+{
+	int i;
+
+	for(i = 0; i < h->ncache; i++)
+		if(h->cache[i].index == index){
+			h->cache[i].used = ++h->cachetick;
+			*data = h->cache[i].data;
+			*len = h->cache[i].len;
+			return 1;
+		}
+	return 0;
+}
+
+static void
+hx_cache_put(HXCore *h, uvlong index, u8 *data, int len)
+{
+	HXCache *c;
+	u8 *copy;
+	int i, old, oldlen;
+
+	if(len <= 0 || h->cachecap <= 0 || len > h->cachecap)
+		return;
+	copy = mallocz(len, 1);
+	if(copy == nil)
+		return;
+	memmove(copy, data, len);
+	for(i = 0; i < h->ncache; i++)
+		if(h->cache[i].index == index){
+			oldlen = h->cache[i].len;
+			free(h->cache[i].data);
+			h->cache[i].data = copy;
+			h->cache[i].len = len;
+			h->cache[i].used = ++h->cachetick;
+			h->cachebytes += len - oldlen;
+			return;
+		}
+	while(h->cachebytes + len > h->cachecap && h->ncache > 0){
+		old = 0;
+		for(i = 1; i < h->ncache; i++)
+			if(h->cache[i].used < h->cache[old].used)
+				old = i;
+		h->cachebytes -= h->cache[old].len;
+		free(h->cache[old].data);
+		for(i = old; i < h->ncache - 1; i++)
+			h->cache[i] = h->cache[i+1];
+		h->ncache--;
+	}
+	if(h->ncache == h->ccache){
+		h->ccache = h->ccache * 2 + 8;
+		c = realloc(h->cache, h->ccache * sizeof(HXCache));
+		if(c == nil)
+			sysfatal("hypercore: %r");
+		h->cache = c;
+	}
+	c = &h->cache[h->ncache++];
+	c->index = index;
+	c->data = copy;
+	c->len = len;
+	c->used = ++h->cachetick;
+	h->cachebytes += len;
+}
+
+/* ---------- prefetch window ---------- */
+
+static int
+hx_pend_find(HXCore *h, uvlong id, uvlong *index)
+{
+	int i;
+
+	for(i = 0; i < h->npend; i++)
+		if(h->pend[i].id == id){
+			*index = h->pend[i].index;
+			return i;
+		}
+	return -1;
+}
+
+static int
+hx_pend_index(HXCore *h, uvlong index)
+{
+	int i;
+
+	for(i = 0; i < h->npend; i++)
+		if(h->pend[i].index == index)
+			return 1;
+	return 0;
+}
+
+static void
+hx_pend_remove(HXCore *h, int i)
+{
+	for(; i < h->npend - 1; i++)
+		h->pend[i] = h->pend[i+1];
+	h->npend--;
+}
+
+static void
+hx_pend_clear(HXCore *h)
+{
+	h->npend = 0;
+}
+
+static void
+hx_sendreq(HXCore *h, uvlong index)
 {
 	u8 body[40];
 	int o;
+	uvlong id;
 
 	if(h->verify && h->nroots == 0){
 		if(hx_upgrade(h) < 0){
@@ -670,24 +812,92 @@ hx_request(HXCore *h, uvlong index)
 			return;
 		}
 	}
-	if(h->block != nil){
-		free(h->block);
-		h->block = nil;
-		h->blockLen = 0;
-	}
-	h->replied = 0;
-	h->done = 0;
-	h->verifyfail = 0;
-	h->wantId++;
-	h->wantIndex = index;
+	id = ++h->wantId;
 	o = 0;
 	o += putuint(body + o, HXBlock);
-	o += putuint(body + o, h->wantId);
+	o += putuint(body + o, id);
 	o += putuint(body + o, h->remoteFork);
 	o += putuint(body + o, index);
 	o += putuint(body + o, maxmissing(2*index, h->remoteLength));
 	pm_send(h->chan, 1, body, o);
+	if(h->npend == h->cpending){
+		h->cpending = h->cpending * 2 + 8;
+		h->pend = realloc(h->pend, h->cpending * sizeof(HXPend));
+		if(h->pend == nil)
+			sysfatal("hypercore: %r");
+	}
+	h->pend[h->npend].id = id;
+	h->pend[h->npend].index = index;
+	h->npend++;
 	h->requested = 1;
+}
+
+void
+hx_prefetch(HXCore *h, uvlong first, int count)
+{
+	u8 *data;
+	int i, len;
+	uvlong index;
+
+	if(h == nil || h->chan == nil || h->failed)
+		return;
+	if(count <= 0 || count > h->maxflight)
+		count = h->maxflight;
+	for(i = 0; i < count && h->npend < h->maxflight; i++){
+		index = first + i;
+		if(h->remoteLength > 0 && index >= h->remoteLength)
+			break;
+		if(hx_cache_peek(h, index, &data, &len))
+			continue;
+		if(hx_pend_index(h, index))
+			continue;
+		hx_sendreq(h, index);
+	}
+}
+
+u8*
+hx_fetch(HXCore *h, uvlong index, int *len)
+{
+	u8 *data;
+	int attempt, l;
+
+	for(attempt = 0; attempt < 3; attempt++){
+		if(hx_cache_peek(h, index, &data, &l)){
+			h->cachehits++;
+			if(h->dbg)
+				fprint(2, "hypercore: cache hit %llud\n", index);
+			*len = l;
+			return data;
+		}
+		h->cachemisses++;
+		if(h->dbg)
+			fprint(2, "hypercore: cache miss %llud\n", index);
+		h->fetchIndex = index;
+		while(!hx_cache_peek(h, index, &data, &l) && !h->failed){
+			if(!hx_pend_index(h, index) && h->npend < h->maxflight)
+				hx_sendreq(h, index);
+			if(h->pump == nil)
+				return nil;
+			if(h->pump(h->pumpctx) < 0){
+				h->failed = 1;
+				break;
+			}
+		}
+		if(hx_cache_peek(h, index, &data, &l)){
+			*len = l;
+			return data;
+		}
+		if(!h->verifyfail){
+			hx_pend_clear(h);
+			return nil;
+		}
+		h->failed = 0;
+		h->verifyfail = 0;
+		hx_pend_clear(h);
+		if(hx_upgrade(h) < 0)
+			return nil;
+	}
+	return nil;
 }
 
 int
@@ -748,34 +958,6 @@ hx_verify_compat(HXCore *h)
 	h->compat = 1;
 }
 
-u8*
-hx_fetch(HXCore *h, uvlong index, int *len)
-{
-	int attempt;
-
-	for(attempt = 0; attempt < 3; attempt++){
-		hx_request(h, index);
-		while(!h->replied && !h->failed){
-			if(h->pump == nil)
-				return nil;
-			if(h->pump(h->pumpctx) < 0)
-				break;
-		}
-		if(h->replied){
-			*len = h->blockLen;
-			return h->block;
-		}
-		if(!h->verifyfail)
-			return nil;
-		h->failed = 0;
-		h->replied = 0;
-		h->verifyfail = 0;
-		if(hx_upgrade(h) < 0)
-			return nil;
-	}
-	return nil;
-}
-
 int
 hx_onmsg(void *ctx, PMChan *c, int type, u8 *buf, int len)
 {
@@ -794,6 +976,10 @@ hx_onmsg(void *ctx, PMChan *c, int type, u8 *buf, int len)
 		if(rdu(&r, &flags) < 0 || rdu(&r, &fork) < 0
 		|| rdu(&r, &length) < 0 || rdu(&r, &remoteLength) < 0)
 			return -1;
+		/* A new fork or length can rewrite block contents. */
+		if((h->remoteFork != 0 && h->remoteFork != fork)
+		|| (h->remoteLength != 0 && h->remoteLength != length))
+			hx_cache_clear(h);
 		h->remoteFork = fork;
 		h->remoteLength = length;
 		h->remoteHasManifest = (flags & 8) != 0;
@@ -804,10 +990,14 @@ hx_onmsg(void *ctx, PMChan *c, int type, u8 *buf, int len)
 	case 3:	/* data */
 		if(rdu(&r, &flags) < 0 || rdu(&r, &req) < 0 || rdu(&r, &fork) < 0)
 			return -1;
-		if((flags & HXBlock) && req == h->wantId){
+		if(flags & HXBlock){
 			HXNode nodes[128];
-			uvlong nn, k;
+			uvlong nn, k, pidx;
+			int pi;
 
+			pi = hx_pend_find(h, req, &pidx);
+			if(pi < 0)
+				return 0;	/* late or duplicate reply */
 			if(rdu(&r, &index) < 0 || rdbuf(&r, &val, &vlen) < 0)
 				return -1;
 			if(rdu(&r, &nn) < 0 || nn > nelem(nodes))
@@ -815,21 +1005,19 @@ hx_onmsg(void *ctx, PMChan *c, int type, u8 *buf, int len)
 			for(k = 0; k < nn; k++)
 				if(rdnode(&r, &nodes[k]) < 0)
 					return -1;
+			if(index != pidx){
+				hx_pend_remove(h, pi);
+				h->failed = 1;
+				return -1;
+			}
 			if(verify_block(h, index, val, vlen, nodes, nn) < 0){
+				hx_pend_remove(h, pi);
 				h->failed = 1;
 				h->verifyfail = 1;
 				return -1;
 			}
-			if(h->block != nil)
-				free(h->block);
-			h->block = mallocz(vlen, 1);
-			if(h->block == nil)
-				sysfatal("hypercore: %r");
-			memmove(h->block, val, vlen);
-			h->blockLen = vlen;
-			h->blockIndex = index;
-			h->done = 1;
-			h->replied = 1;
+			hx_pend_remove(h, pi);
+			hx_cache_put(h, index, val, vlen);
 		}
 		if((flags & HXUpgrade) && req == h->upgradeId){
 			HXNode nodes[128], add[128];
@@ -887,9 +1075,20 @@ hx_onmsg(void *ctx, PMChan *c, int type, u8 *buf, int len)
 		reason = 0;
 		if(r.n > 0 && rdu(&r, &flags) >= 0 && (flags & 1))
 			rdu(&r, &reason);
-		if(req == h->wantId){
-			snprint(h->err, sizeof h->err, "no data: request %llud reason %llud", req, reason);
-			h->failed = 1;
+		{
+			uvlong pidx;
+			int pi;
+
+			pi = hx_pend_find(h, req, &pidx);
+			if(pi >= 0){
+				hx_pend_remove(h, pi);
+				if(pidx == h->fetchIndex){
+					snprint(h->err, sizeof h->err,
+						"no data: request %llud reason %llud",
+						req, reason);
+					h->failed = 1;
+				}
+			}
 		}
 		return 0;
 
@@ -1065,9 +1264,11 @@ hx_free(HXCore *h)
 {
 	int i;
 
-	if(h->block != nil)
-		free(h->block);
-	h->block = nil;
+	hx_cache_clear(h);
+	free(h->pend);
+	h->pend = nil;
+	h->npend = 0;
+	h->cpending = 0;
 	free(h->man.signers);
 	h->man.signers = nil;
 	if(h->ownvman && h->vman != nil){
@@ -1975,28 +2176,23 @@ int
 hx_feedblock(void *v, uvlong index, u8 **data, int *len)
 {
 	HXFed *c;
-	uvlong deadline;
+	u8 *blk;
+	int n;
 
 	c = v;
 	if(c == nil || data == nil || len == nil)
 		return -1;
 	*data = nil;
 	*len = 0;
-	hx_request(&c->core, index);
-	deadline = nsec() + 30000000000ULL;
-	while(!c->core.replied && !c->core.failed){
-		if(nsec() > deadline)
-			return -1;
-		if(fedpump(c) < 0)
-			return -1;
-	}
-	if(!c->core.replied)
+	blk = hx_fetch(&c->core, index, &n);
+	if(blk == nil)
 		return -1;
-	*data = mallocz(c->core.blockLen, 1);
-	if(*data == nil && c->core.blockLen > 0)
+	*data = mallocz(n, 1);
+	if(*data == nil && n > 0)
 		return -1;
-	memmove(*data, c->core.block, c->core.blockLen);
-	*len = c->core.blockLen;
+	if(n > 0)
+		memmove(*data, blk, n);
+	*len = n;
 	return 0;
 }
 

@@ -41,6 +41,20 @@ struct HXSnap {
 	int	nroots;
 };
 
+typedef struct HXCache HXCache;
+struct HXCache {
+	uvlong	index;
+	u8	*data;
+	int	len;
+	uvlong	used;		/* LRU tick */
+};
+
+typedef struct HXPend HXPend;
+struct HXPend {
+	uvlong	id;
+	uvlong	index;
+};
+
 typedef struct HXCore HXCore;
 struct HXCore {
 	PM	*pm;
@@ -52,11 +66,18 @@ struct HXCore {
 	int	initiator;
 	int	opened;
 	int	requested;
-	int	done;
 	int	failed;
-	int	replied;
+	int	dbg;
 	uvlong	wantId;
-	uvlong	wantIndex;
+	/* in-memory block store, keyed by block index */
+	HXCache	*cache;
+	int	ncache, ccache;
+	int	cachebytes, cachecap;
+	uvlong	cachetick, cachehits, cachemisses;
+	/* prefetch window */
+	HXPend	*pend;
+	int	npend, cpending, maxflight;
+	uvlong	fetchIndex;
 	int	(*pump)(void*);
 	void	*pumpctx;
 	uvlong	manId;
@@ -82,15 +103,12 @@ struct HXCore {
 	int	upgradeFailed;
 	uvlong	remoteFork;
 	uvlong	remoteLength;
-	uvlong	blockIndex;
-	u8	*block;
-	int	blockLen;
 	char	err[160];
 };
 
 void	hx_setup(HXCore*, PM*, u8 *key, int initiator, u8 hash[64]);
 void	hx_open(HXCore*);
-void	hx_request(HXCore*, uvlong index);
+void	hx_prefetch(HXCore*, uvlong first, int count);
 void	hx_request_manifest(HXCore*);
 int	hx_upgrade(HXCore*);
 void	hx_verify_use(HXCore*, HXManifest*, int own);
