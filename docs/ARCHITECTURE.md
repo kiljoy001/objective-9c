@@ -241,13 +241,15 @@ cannot move: raw C is only allowed in a `function` body, the generated
 hand to `iocall`/`proccreate`. A server that accepts TCP and then stalls on
 the handshake therefore hangs the whole program.
 
-- [ ] **proc-backed spawn**: a way to run O9 (or its own `function`) in a
-      separate proc, so blocking work does not stall the caller.
-      Reproduction on dev9p: `stdlib/e2e_net_loopback.o9` prints
-      `c1_dial 1` / `c1_write 1` and stops.  `NetConn.read` is
-      `spawn NetReadRaw` (a thread in the caller proc) around a blocking
-      `read`, so the server task sharing that proc never gets to write the
-      reply.
+- [x] **proc-backed spawn**: `spawn proc f(args)` starts the task's loop
+      with `proccreate` instead of `threadcreate` (`NFProcSpawn`; the
+      generated spawn helper takes an `int __proc`).  Verified with
+      `stdlib/e2e_spawn_proc.o9`: `spawn proc Slow(400)` returns in 0 ms and
+      the task still completes, while `spawn Slow(400)` costs the caller
+      400 ms.  The reproducing case for the original bug remains
+      `stdlib/e2e_net_loopback.o9`, which still stops after `c1_write`
+      because `NetConn.read` uses plain `spawn NetReadRaw`; moving those
+      calls to `spawn proc` is o9irc's side of the change.
 - [ ] **o9build: compile `deps.tab` `source=` files** (they are ignored
       today, so a dependency's C sources never reach the link).
 - [ ] **spawn retains its string arguments**: a task starts at `take()`,

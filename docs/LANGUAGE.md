@@ -476,7 +476,20 @@ main {
 }
 ```
 
-`spawn f(args)` returns immediately with `Task<T>`. `Task<T>.await()` waits for
+`spawn f(args)` returns immediately with `Task<T>`.  Inside a threaded
+program that task is a *thread in the caller's proc*: if `f` blocks in the
+kernel (a dial, a read, a sleep) the whole program waits with it.  Use
+`spawn proc f(args)` when `f` may block — the task's loop then runs in its
+own proc (libthread `proccreate`), so the caller keeps running:
+
+```o9
+Task<int64> t = spawn proc Slow(400);   // Slow's sleep() stays in its proc
+```
+
+Measured on dev9p: after `spawn proc Slow(400)` the caller's next clock read
+took 0 ms; after `spawn Slow(400)` it took 400 ms.  `spawn proc` needs a
+named function or class; a function *object* is already an instance whose
+loop lives where it was created, and the compiler rejects that form. `Task<T>.await()` waits for
 completion and returns the value or propagates the task error through `try`.
 For a one-time result, `t.take()` waits and releases the task handle. Do not
 use `t` after `take()`; use `await()` when the result must be read again.
