@@ -136,6 +136,16 @@ class Publisher {
         return serve();
     }
 
+    // Append a file to the current generation.  A running Seed refreshes
+    // on its next idle pass; clients should call Swarm.refresh().
+    method int64 append(string path, string content) {
+        if(!serving || mdir == "") {
+            errmsg = "publisher has no served generation";
+            return -1;
+        }
+        return hcdriveput(mdir, bdir, path, content);
+    }
+
     // key || encryption key, the string a client passes to Swarm.open().
     method string capability() {
         if(encKey == "") {

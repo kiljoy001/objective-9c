@@ -899,6 +899,29 @@ o9_hx_swarmversion(O9String *keyhex, vlong version)
 	return swarmopenat(keyhex, 0, 0, (uvlong)version);
 }
 
+vlong
+o9_hx_swarmpump(vlong h)
+{
+	void *c;
+	QLock *l;
+	int slot, r;
+
+	if((slot = swarmenter(h, &c)) < 0)
+		return -1;
+	qlock(&swarmlk);
+	l = swarmiolock(slot);
+	qunlock(&swarmlk);
+	if(l == nil){
+		swarmleave(slot);
+		return -1;
+	}
+	qlock(l);
+	r = swarm_pump(c);
+	qunlock(l);
+	swarmleave(slot);
+	return r;
+}
+
 O9String*
 o9_hx_swarmread(vlong h, O9String *path)
 {

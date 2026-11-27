@@ -20,6 +20,7 @@ int	swarm_stat(void *c, char *path, struct HXStat *st);
 char*	swarm_err(void *c);
 void	swarm_stats(void *c, char *buf, int len);
 void	swarm_tick(void *c);
+int	swarm_pump(void *c);
 void	swarm_setyield(void (*)(void*), void*);
 int	swarm_range(void *c, char *path, uvlong off, int len, uchar *out, int *got);
 int	swarm_list(void *c, char *path, void (*cb)(void*,char*,int), void *ctx);

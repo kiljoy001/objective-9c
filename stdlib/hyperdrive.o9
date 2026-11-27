@@ -414,6 +414,12 @@ class Swarm {
         return handle >= 0;
     }
 
+    // Process a queued sync/keepalive so a live append becomes visible to
+    // the next read.  Bounded; returns 0 even if nothing was queued.
+    method int64 refresh() {
+        return hxswarmpump(handle);
+    }
+
     method string read(string path) {
         return hxswarmread(handle, path);
     }
@@ -493,6 +499,23 @@ class Swarm {
  * Swarm and Remote, so application code does not care whether the bytes
  * came over the wire or from this machine's feed.
  */
+// Append to a published drive.  The metadata gets one entry block and a
+// new flat index under a single signed head; the seed picks it up on its
+// next idle refresh and connected clients can call Swarm.refresh().
+class DriveWriter {
+    prop string metadir;
+    prop string blobdir;
+
+    method DriveWriter(string meta, string blob) {
+        metadir = meta;
+        blobdir = blob;
+    }
+
+    method int64 put(string path, string content) {
+        return hcdriveput(metadir, blobdir, path, content);
+    }
+}
+
 class LocalDrive {
     prop string dir;
     prop string manifest;

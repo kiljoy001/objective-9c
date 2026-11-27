@@ -323,19 +323,19 @@ pmwrite(void *v, u8 *buf, int len)
 }
 
 static int
-hcpump(void *v)
+hcpump_to(Conn *c, int ms)
 {
-	Conn *c;
 	u8 hdr[3];
 	int n, m, tag;
 
-	c = v;
-	if(uxreadn(&c->u, hdr, 3, 5000) < 0)
+	if(c == nil)
+		return -1;
+	if(uxreadn(&c->u, hdr, 3, ms) < 0)
 		return -1;
 	n = get24(hdr);
 	if(n <= 0 || n > MaxFrame)
 		return -1;
-	if(uxreadn(&c->u, c->frame, n, 5000) < 0)
+	if(uxreadn(&c->u, c->frame, n, ms) < 0)
 		return -1;
 	m = ss_pull(&c->rx, c->plain, c->frame, n, &tag);
 	if(m < 0)
@@ -344,6 +344,39 @@ hcpump(void *v)
 	if(m == 0)
 		return 0;
 	return pm_recv(&c->pm, c->plain, m);
+}
+
+static int
+hcpump(void *v)
+{
+	return hcpump_to(v, 5000);
+}
+
+/*
+ * Drain already-queued frames for a short window so a live append's sync is
+ * processed before the next read.  Returns 0 on success or a short timeout,
+ * -1 only if the session is broken.
+ */
+int
+swarm_pump(void *v)
+{
+	Conn *c;
+	uvlong mlen, blen;
+	int i, r;
+
+	c = v;
+	if(c == nil)
+		return -1;
+	mlen = c->drive.meta.remoteLength;
+	blen = c->drive.blob.remoteLength;
+	for(i = 0; i < 8; i++){
+		r = hcpump_to(c, 250);
+		if(r < 0)
+			break;
+	}
+	USED(mlen);
+	USED(blen);
+	return c->u.closed ? -1 : 0;
 }
 
 static HXCore*

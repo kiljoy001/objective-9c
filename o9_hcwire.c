@@ -1406,8 +1406,9 @@ hx_fetch(HXCore *h, uvlong index, int *len)
 		h->failed = 1;
 		return nil;
 	}
-	/* Know the roots before the first cache/disk lookup. */
-	if(h->verify && h->nroots == 0 && h->remoteLength > 0){
+	/* Know the roots before the first cache/disk lookup, and refresh a
+	 * live view when the peer advertised a new length. */
+	if(h->verify && (h->nroots == 0 || h->needupgrade) && h->remoteLength > 0){
 		if(hx_upgrade(h) < 0)
 			return nil;
 	}
@@ -1905,6 +1906,8 @@ struct SLink {
 	HCFeed	*feed;
 	uvlong	remoteLength;	/* the peer's snapshot, 0 = its live length */
 	uvlong	remoteFork;
+	uvlong	sentLength;	/* last length/fork we put on this channel */
+	uvlong	sentFork;
 };
 
 typedef struct HXSrv HXSrv;
@@ -2036,20 +2039,29 @@ srvhsframe(HXSrv *s, u8 *buf, int max, int id)
 }
 
 static void
-srvsync(PMChan *chan, HCFeed *f)
+srvsync(PMChan *chan, HCFeed *f, SLink *l)
 {
 	u8 body[64];
+	uvlong length, fork;
 	int o;
 
 	if(chan == nil)
 		return;
+	hc_lock(f);
+	fork = f->fork;
+	length = f->length;
+	hc_unlock(f);
 	o = 0;
 	o += putuint(body + o, 1 | 2);	/* canUpgrade | uploading */
-	o += putuint(body + o, f->fork);
-	o += putuint(body + o, f->length);
+	o += putuint(body + o, fork);
+	o += putuint(body + o, length);
 	o += putuint(body + o, 0);
+	if(l != nil){
+		l->sentLength = length;
+		l->sentFork = fork;
+	}
 	if(srvdbg())
-		fprint(2, "serve: sync len %llud fork %llud\n", f->length, f->fork);
+		fprint(2, "serve: sync len %llud fork %llud\n", length, fork);
 	pm_send(chan, 0, body, o);
 }
 
@@ -2066,7 +2078,7 @@ srvnode(HCFeed *f, uvlong index)
 
 /* bottom-up sibling path from block index to the root that covers it */
 static int
-srvproof(HCFeed *f, uvlong target, uvlong index, HCNode *nodes, int max)
+srvproof0(HCFeed *f, uvlong target, uvlong index, HCNode *nodes, int max)
 {
 	HCNode cur, sib, par, *st, troots[64], *roots;
 	u8 *data;
@@ -2086,7 +2098,7 @@ srvproof(HCFeed *f, uvlong target, uvlong index, HCNode *nodes, int max)
 			return -1;
 		roots = troots;
 	}
-	if(hc_getraw(f, index, &data, &len) < 0)
+	if(hc_getraw_nolock(f, index, &data, &len) < 0)
 		return -1;
 	cur.index = 2*index;
 	cur.size = len;
@@ -2107,7 +2119,7 @@ srvproof(HCFeed *f, uvlong target, uvlong index, HCNode *nodes, int max)
 			bi = sib.index / 2;
 			if(bi >= target)
 				return -1;
-			if(hc_getraw(f, bi, &data, &len) < 0)
+			if(hc_getraw_nolock(f, bi, &data, &len) < 0)
 				return -1;
 			sib.size = len;
 			datahash(sib.hash, data, len);
@@ -2124,6 +2136,17 @@ srvproof(HCFeed *f, uvlong target, uvlong index, HCNode *nodes, int max)
 		cur = par;
 		idx = par.index;
 	}
+}
+
+static int
+srvproof(HCFeed *f, uvlong target, uvlong index, HCNode *nodes, int max)
+{
+	int r;
+
+	hc_lock(f);
+	r = srvproof0(f, target, index, nodes, max);
+	hc_unlock(f);
+	return r;
 }
 
 static void
@@ -2242,23 +2265,32 @@ srvupgrade(PMChan *chan, HCFeed *f, uvlong req, uvlong fork,
 	HCNode roots[64];
 	u8 th[32], sig[64];
 	int n, have;
+	uvlong signfork;
 
-	if(start != 0 || length > f->length)
+	hc_lock(f);
+	if(start != 0 || length > f->length){
+		hc_unlock(f);
 		return;
+	}
 	n = 0;
 	have = 0;
+	signfork = f->fork;
 	if(length == f->length && f->nroots > 0){
 		n = f->nroots;
-		if(n > nelem(roots))
+		if(n > nelem(roots)){
+			hc_unlock(f);
 			return;
+		}
 		memmove(roots, f->roots, n * sizeof(HCNode));
 		memmove(th, f->treehash, 32);
 		memmove(sig, f->signature, 64);
 		have = 1;
 	} else if(length > 0 && f->writable){
 		n = srvpeaks(f, length, roots, nelem(roots));
-		if(n <= 0)
+		if(n <= 0){
+			hc_unlock(f);
 			return;
+		}
 		treehash(th, (HXNode*)roots, n);
 		srvsignat(f, th, length, sig);
 		have = 1;
@@ -2270,7 +2302,7 @@ srvupgrade(PMChan *chan, HCFeed *f, uvlong req, uvlong fork,
 	end = body + 64 + 128*(n+1) + 64 - 8;
 	p += putuint(p, HXUpgrade);
 	p += putuint(p, req);
-	p += putuint(p, f->fork);
+	p += putuint(p, signfork);
 	p += putuint(p, start);
 	p += putuint(p, length);
 	srvnodearray(&p, end, roots, n);
@@ -2281,6 +2313,7 @@ srvupgrade(PMChan *chan, HCFeed *f, uvlong req, uvlong fork,
 		p += 64;
 	} else
 		p += putuint(p, 0);
+	hc_unlock(f);
 	pm_send(chan, 3, body, p - body);
 	free(body);
 }
@@ -2324,7 +2357,7 @@ srvmsg(void *v, PMChan *c, int type, u8 *buf, int len)
 			return;
 		l->remoteLength = length;
 		l->remoteFork = fork;
-		srvsync(c, l->feed);
+		srvsync(c, l->feed, l);
 		return;
 	case 1:	/* request */
 		if(rdu(&r, &flags) < 0 || rdu(&r, &req) < 0 || rdu(&r, &fork) < 0)
@@ -2364,7 +2397,7 @@ srvopen(void *v, PMChan *c, u8 *hs, int hslen)
 		return;
 	}
 	c->userdata = l;
-	srvsync(l->core.chan, l->feed);
+	srvsync(l->core.chan, l->feed, l);
 }
 
 /*
@@ -2399,6 +2432,20 @@ srvlimitms(char *name, uvlong def)
 }
 
 /* The protocol proper, after the transport has set up tx/rx. */
+/* Pick up appends from another writer and tell the peers on this session. */
+static void
+srvrefresh(HXSrv *s)
+{
+	SLink *l;
+	int i;
+
+	for(i = 0; i < s->nlink; i++){
+		l = &s->link[i];
+		if(hc_refresh(l->feed) > 0 && l->core.chan != nil)
+			srvsync(l->core.chan, l->feed, l);
+	}
+}
+
 static int
 srvproto(HXSrv *s, HCFeed **feeds, int nfeeds, char *err, int errlen)
 {
@@ -2444,8 +2491,10 @@ srvproto(HXSrv *s, HCFeed **feeds, int nfeeds, char *err, int errlen)
 			break;
 		}
 		n = srvframe(s);
-		if(n == SrvIdle)
+		if(n == SrvIdle){
+			srvrefresh(s);
 			continue;
+		}
 		if(n < 0)
 			break;
 		last = now;

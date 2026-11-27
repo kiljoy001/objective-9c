@@ -1157,6 +1157,296 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
  * feeds.  An empty key generates one; either way the key lands in each feed
  * directory, so hccapability(metadir) returns drive key || encryption key.
  */
+/*
+ * Append a file to an already published drive.  The metadata format is
+ * log-structured: append one entry block and one flat index block that
+ * names every live entry, deduplicated by key with the highest sequence
+ * winning.  hc_appendv publishes both blocks under one signed head, so a
+ * refreshing seed never sees the entry without its index.
+ */
+typedef struct Ent Ent;
+struct Ent {
+	uchar	*key;
+	int	klen;
+	uvlong	seq;
+};
+
+static int
+pbvarread(uchar *b, int n, int *o, uvlong *v)
+{
+	uvlong x;
+	int i, c;
+
+	x = 0;
+	for(i = 0; i < 10; i++){
+		if(*o >= n)
+			return -1;
+		c = b[(*o)++];
+		x |= (uvlong)(c & 0x7f) << (7*i);
+		if((c & 0x80) == 0){
+			*v = x;
+			return 0;
+		}
+	}
+	return -1;
+}
+
+static int
+entryfields(uchar *b, int n, uchar **key, int *kn, uchar **val, int *vn)
+{
+	uvlong tag, len, skip;
+	int o, f, wt, i;
+
+	*key = *val = nil;
+	*kn = *vn = 0;
+	o = 0;
+	while(o < n){
+		if(pbvarread(b, n, &o, &tag) < 0)
+			return -1;
+		f = tag >> 3;
+		wt = tag & 7;
+		if(wt == 2){
+			if(pbvarread(b, n, &o, &len) < 0 || len > (uvlong)(n - o))
+				return -1;
+			if(f == 2){ *key = b + o; *kn = len; }
+			else if(f == 3){ *val = b + o; *vn = len; }
+			o += len;
+		} else if(wt == 0){
+			if(pbvarread(b, n, &o, &skip) < 0)
+				return -1;
+		} else if(wt == 1 || wt == 5){
+			i = wt == 1 ? 8 : 4;
+			if(n - o < i)
+				return -1;
+			o += i;
+		} else
+			return -1;
+	}
+	return 0;
+}
+
+static int
+entkeycmp(const void *va, const void *vb)
+{
+	const Ent *a, *b;
+	int n, r;
+
+	a = va;
+	b = vb;
+	n = a->klen < b->klen ? a->klen : b->klen;
+	r = memcmp(a->key, b->key, n);
+	if(r != 0)
+		return r;
+	if(a->klen != b->klen)
+		return a->klen - b->klen;
+	if(a->seq < b->seq)
+		return -1;
+	return a->seq > b->seq;
+}
+
+static int
+entsame(Ent *a, Ent *b)
+{
+	return a->klen == b->klen && memcmp(a->key, b->key, a->klen) == 0;
+}
+
+static void
+entfreeall(Ent *e, int n)
+{
+	int i;
+
+	for(i = 0; i < n; i++)
+		free(e[i].key);
+	free(e);
+}
+
+static int
+collectentries(HCFeed *f, Ent **out, int *nout)
+{
+	Ent *e;
+	uchar *d, *k, *v;
+	uvlong i, dl;
+	int n, cap, kn, vn;
+
+	e = nil;
+	n = 0;
+	cap = 0;
+	for(i = 1; i < f->length; i++){
+		if(hc_get(f, i, &d, &dl) < 0)
+			goto fail;
+		if(entryfields(d, (int)dl, &k, &kn, &v, &vn) == 0 && kn > 0){
+			if(n == cap){
+				cap = cap * 2 + 8;
+				e = realloc(e, cap * sizeof *e);
+				if(e == nil){
+					free(d);
+					goto fail;
+				}
+			}
+			e[n].key = mallocz(kn, 1);
+			if(e[n].key == nil){
+				free(d);
+				goto fail;
+			}
+			memmove(e[n].key, k, kn);
+			e[n].klen = kn;
+			e[n].seq = i;
+			n++;
+		}
+		free(d);
+	}
+	*out = e;
+	*nout = n;
+	return 0;
+fail:
+	entfreeall(e, n);
+	return -1;
+}
+
+/* Keep the latest sequence for each key; qsort ordered by key then seq. */
+static int
+dedupentries(Ent *e, int n)
+{
+	int i, j, k, t;
+
+	qsort(e, n, sizeof *e, entkeycmp);
+	j = 0;
+	for(i = 0; i < n; ){
+		k = i;
+		while(i < n && entsame(&e[k], &e[i]))
+			i++;
+		for(t = k; t < i - 1; t++)
+			free(e[t].key);
+		if(j != i - 1)
+			e[j] = e[i - 1];
+		j++;
+	}
+	return j;
+}
+
+static int
+buildindex(Ent *e, int n, uchar **out, int *outlen)
+{
+	uchar *pk, *lev, *ix, *body;
+	int pl, ll, il, ol, i;
+
+	pk = mallocz(n * 10 + 1, 1);
+	if(pk == nil)
+		return -1;
+	pl = 0;
+	for(i = 0; i < n; i++)
+		pl += pbvar(pk + pl, e[i].seq);
+	lev = mallocz(pl + 16, 1);
+	if(lev == nil){ free(pk); return -1; }
+	ll = pbfield(lev, 1, pk, pl);
+	free(pk);
+	ix = mallocz(ll + 16, 1);
+	if(ix == nil){ free(lev); return -1; }
+	il = pbfield(ix, 1, lev, ll);
+	free(lev);
+	body = mallocz(il + 16, 1);
+	if(body == nil){ free(ix); return -1; }
+	ol = pbfield(body, 1, ix, il);
+	free(ix);
+	*out = body;
+	*outlen = ol;
+	return 0;
+}
+
+vlong
+o9_hc_drive_put(O9String *metadir, O9String *blobdir, O9String *path,
+	O9String *content)
+{
+	HCFeed *meta, *blob;
+	Ent *ents, *ne;
+	uchar *key, *val, *entry, *idx, *blocks[2];
+	uvlong lens[2], boff, bl, n, off, chunk, index;
+	int klen, elen, ilen, vlen, nent;
+	char pathbuf[600];
+
+	if(metadir == nil || blobdir == nil || path == nil || content == nil)
+		return -1;
+	if(o9_string_data(path)[0] != '/'
+	|| strlen(o9_string_data(path)) + 7 > sizeof pathbuf)
+		return -1;
+	if(hc_open(&meta, o9_string_data(metadir)) < 0)
+		return -1;
+	if(hc_open(&blob, o9_string_data(blobdir)) < 0){
+		hc_close(meta);
+		return -1;
+	}
+	ents = nil;
+	nent = 0;
+	entry = idx = nil;
+	n = o9_string_len(content);
+	boff = blob->length;
+	bl = (n + 65535) / 65536;
+	for(off = 0; off < n; off += chunk){
+		chunk = n - off;
+		if(chunk > 65536)
+			chunk = 65536;
+		if(hc_append(blob, (uchar*)o9_string_data(content) + off, chunk,
+			&index) < 0)
+			goto fail;
+	}
+
+	if(collectentries(meta, &ents, &nent) < 0)
+		goto fail;
+	USED(pathbuf);
+	klen = 6 + strlen(o9_string_data(path));
+	key = mallocz(klen, 1);
+	if(key == nil)
+		goto fail;
+	memmove(key, "files", 5);
+	key[5] = 0;
+	memmove(key + 6, o9_string_data(path), strlen(o9_string_data(path)));
+
+	ne = realloc(ents, (nent + 1) * sizeof *ents);
+	if(ne == nil){
+		free(key);
+		goto fail;
+	}
+	ents = ne;
+	ents[nent].key = key;
+	ents[nent].klen = klen;
+	ents[nent].seq = meta->length;	/* the entry is the next block */
+	nent++;
+	nent = dedupentries(ents, nent);
+
+	val = (uchar*)smprint("{\"blockOffset\":%llud,\"blockLength\":%llud,\"byteLength\":%llud}",
+		boff, bl, n);
+	if(val == nil)
+		goto fail;
+	vlen = strlen((char*)val);
+	elen = 32 + klen + vlen;
+	entry = mallocz(elen, 1);
+	if(entry == nil){ free(val); goto fail; }
+	elen = pbfield(entry, 2, key, klen);
+	elen += pbfield(entry + elen, 3, val, vlen);
+	free(val);
+	if(buildindex(ents, nent, &idx, &ilen) < 0)
+		goto fail;
+	blocks[0] = entry;
+	blocks[1] = idx;
+	lens[0] = elen;
+	lens[1] = ilen;
+	if(hc_appendv(meta, blocks, lens, 2, &index) < 0)
+		goto fail;
+	entfreeall(ents, nent);
+	free(entry);
+	free(idx);
+	hc_close(meta);
+	hc_close(blob);
+	return 0;
+fail:
+	entfreeall(ents, nent);
+	free(entry);
+	free(idx);
+	hc_close(meta);
+	hc_close(blob);
+	return -1;
+}
+
 vlong
 o9_hc_publish_enc(O9String *srcdir, O9String *srcman, O9String *metadir,
 	O9String *blobdir, O9String *mseed, O9String *bseed, O9String *ekey)

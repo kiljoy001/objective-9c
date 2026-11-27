@@ -11,6 +11,7 @@ struct HCNode {
 
 typedef struct HCFeed HCFeed;
 struct HCFeed {
+	QLock	lk;		/* protects the arrays during hc_refresh */
 	char	dir[512];
 	uchar	key[32];
 	uchar	seckey[64];
@@ -45,10 +46,17 @@ void	hc_close(HCFeed *f);
 
 /* feed operations */
 int	hc_append(HCFeed *f, uchar *data, uvlong n, uvlong *index);
+int	hc_appendv(HCFeed *f, uchar **data, uvlong *len, int n, uvlong *index);
 int	hc_get(HCFeed *f, uvlong index, uchar **data, uvlong *n);
 /* Stored bytes: ciphertext (+8-byte blinded fork padding) on an encrypted
  * feed, plaintext otherwise.  This is what goes on the wire. */
 int	hc_getraw(HCFeed *f, uvlong index, uchar **data, uvlong *n);
+int	hc_getraw_nolock(HCFeed *f, uvlong index, uchar **data, uvlong *n);
+void	hc_lock(HCFeed *f);
+void	hc_unlock(HCFeed *f);
+/* Reload an append-only feed after another writer commits.  Returns 1 if
+ * the view changed, 0 if it did not, -1 on a bad/incomplete head. */
+int	hc_refresh(HCFeed *f);
 int	hc_blocklen(HCFeed *f, uvlong index, uvlong *n);
 int	hc_blockhash(HCFeed *f, uvlong index, uchar out[32]);
 int	hc_verify(HCFeed *f);

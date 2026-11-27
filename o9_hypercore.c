@@ -986,18 +986,101 @@ hc_open(HCFeed **fp, char *dir)
 	return 0;
 }
 
+/*
+ * A seed opened the feed once; a writer in another handle may append (or
+ * truncate) it later.  Re-open into a private HCFeed and swap the view under
+ * the feed lock.  The head is the commit point: hc_append writes data,
+ * blocks and tree before head.tab, so an open never sees a half record.
+ */
+int
+hc_refresh(HCFeed *f)
+{
+	char path[600], *text, *v;
+	uchar *raw, th[32];
+	uvlong n, len, fork;
+	HCFeed *nf;
+
+	if(f == nil)
+		return -1;
+	pathjoin(path, sizeof path, f->dir, "head.tab");
+	if(readall(path, &raw, &n) < 0)
+		return -1;
+	text = (char*)raw;
+	v = getkv(text, "length");
+	if(v == nil){ free(raw); return -1; }
+	len = strtoull(v, nil, 10);
+	free(v);
+	v = getkv(text, "fork");
+	if(v == nil){ free(raw); return -1; }
+	fork = strtoull(v, nil, 10);
+	free(v);
+	v = getkv(text, "treeHash");
+	if(v == nil || fromhex(v, th, 32) < 0){
+		free(v);
+		free(raw);
+		return -1;
+	}
+	free(v);
+	free(raw);
+	if(len == f->length && fork == f->fork
+	&& memcmp(th, f->treehash, 32) == 0)
+		return 0;
+	if(hc_open(&nf, f->dir) < 0)
+		return -1;
+	hc_lock(f);
+	memmove(f->dir, nf->dir, sizeof f->dir);
+	memmove(f->key, nf->key, 32);
+	memmove(f->seckey, nf->seckey, 64);
+	memmove(f->discovery, nf->discovery, 32);
+	memmove(f->enckey, nf->enckey, 32);
+	f->enc = nf->enc;
+	f->haskey = nf->haskey;
+	memmove(f->treehash, nf->treehash, 32);
+	memmove(f->signature, nf->signature, 64);
+	f->length = nf->length;
+	f->bytelen = nf->bytelen;
+	f->fork = nf->fork;
+	f->writable = nf->writable;
+	free(f->boff);
+	free(f->blen);
+	free(f->nodes);
+	free(f->roots);
+	f->boff = nf->boff;
+	f->blen = nf->blen;
+	f->nodes = nf->nodes;
+	f->roots = nf->roots;
+	f->nnodes = nf->nnodes;
+	f->mnodes = nf->mnodes;
+	f->nroots = nf->nroots;
+	f->mroots = nf->mroots;
+	nf->boff = nil;
+	nf->blen = nil;
+	nf->nodes = nil;
+	nf->roots = nil;
+	hc_unlock(f);
+	free(nf);
+	return 1;
+}
+
 int
 hc_blocklen(HCFeed *f, uvlong index, uvlong *n)
 {
-	if(index >= f->length)
+	uvlong l;
+
+	hc_lock(f);
+	if(index >= f->length){
+		hc_unlock(f);
 		return -1;
+	}
+	l = f->blen[index];
+	hc_unlock(f);
 	if(n != nil){
 		if(f->enc){
-			if(f->blen[index] < EncPad)
+			if(l < EncPad)
 				return -1;
-			*n = f->blen[index] - EncPad;
+			*n = l - EncPad;
 		} else
-			*n = f->blen[index];
+			*n = l;
 	}
 	return 0;
 }
@@ -1006,14 +1089,22 @@ int
 hc_blockhash(HCFeed *f, uvlong index, uchar out[32])
 {
 	HCNode *node;
+	int r;
 
-	if(index >= f->length)
+	hc_lock(f);
+	if(index >= f->length){
+		hc_unlock(f);
 		return -1;
+	}
 	node = findnode(f, 2*index);
-	if(node == nil)
+	if(node == nil){
+		hc_unlock(f);
 		return -1;
+	}
 	memmove(out, node->hash, 32);
-	return 0;
+	r = 0;
+	hc_unlock(f);
+	return r;
 }
 
 void
@@ -1028,8 +1119,8 @@ hc_close(HCFeed *f)
 	free(f);
 }
 
-int
-hc_append(HCFeed *f, uchar *data, uvlong n, uvlong *index)
+static int
+hc_append1(HCFeed *f, uchar *data, uvlong n)
 {
 	char path[600];
 	uchar rec[16], nodes[48*65], *stored;
@@ -1037,14 +1128,6 @@ hc_append(HCFeed *f, uchar *data, uvlong n, uvlong *index)
 	HCNode leaf, p, a, b;
 	int nnew, start, i;
 
-	if(!f->writable){
-		werrstr("feed is read-only (missing secret)");
-		return -1;
-	}
-	if(f->enc && !f->haskey){
-		werrstr("feed is encrypted and its key is not here");
-		return -1;
-	}
 	off = f->bytelen;
 	if(encblock(f, f->length, data, n, &stored, &sn) < 0)
 		return -1;
@@ -1123,19 +1206,76 @@ hc_append(HCFeed *f, uchar *data, uvlong n, uvlong *index)
 	}
 	f->length++;
 	f->bytelen += sn;
+	return 0;
+}
+
+/*
+ * Append several blocks and publish one head.  The drive writer uses this
+ * to add an entry and its index together, so a refreshing seed never sees
+ * an entry as the last block without the index.
+ */
+int
+hc_appendv(HCFeed *f, uchar **data, uvlong *len, int n, uvlong *index)
+{
+	uvlong first;
+	int i;
+
+	if(!f->writable){
+		werrstr("feed is read-only (missing secret)");
+		return -1;
+	}
+	if(f->enc && !f->haskey){
+		werrstr("feed is encrypted and its key is not here");
+		return -1;
+	}
+	if(n <= 0)
+		return -1;
+	first = f->length;
+	for(i = 0; i < n; i++)
+		if(hc_append1(f, data[i], len[i]) < 0)
+			return -1;
 	treehash(f->roots, f->nroots, f->treehash);
 	signhead(f);
 	if(savehead(f) < 0)
 		return -1;
 	if(index != nil)
-		*index = f->length - 1;
+		*index = first;
 	return 0;
+}
+
+int
+hc_append(HCFeed *f, uchar *data, uvlong n, uvlong *index)
+{
+	return hc_appendv(f, &data, &n, 1, index);
+}
+
+void
+hc_lock(HCFeed *f)
+{
+	qlock(&f->lk);
+}
+
+void
+hc_unlock(HCFeed *f)
+{
+	qunlock(&f->lk);
+}
+
+int
+hc_getraw_nolock(HCFeed *f, uvlong index, uchar **data, uvlong *n)
+{
+	return readblock(f, index, data, n);
 }
 
 int
 hc_getraw(HCFeed *f, uvlong index, uchar **data, uvlong *n)
 {
-	return readblock(f, index, data, n);
+	int r;
+
+	hc_lock(f);
+	r = readblock(f, index, data, n);
+	hc_unlock(f);
+	return r;
 }
 
 int
@@ -1148,8 +1288,12 @@ hc_get(HCFeed *f, uvlong index, uchar **data, uvlong *n)
 		werrstr("feed is encrypted and its key is not here");
 		return -1;
 	}
-	if(readblock(f, index, &raw, &rn) < 0)
+	hc_lock(f);
+	if(readblock(f, index, &raw, &rn) < 0){
+		hc_unlock(f);
 		return -1;
+	}
+	hc_unlock(f);
 	if(!f->enc){
 		*data = raw;
 		if(n != nil)
@@ -1167,8 +1311,21 @@ hc_get(HCFeed *f, uvlong index, uchar **data, uvlong *n)
 	return 0;
 }
 
-int
-hc_verify(HCFeed *f)
+static char *hc_proof0(HCFeed*, uvlong, int*);
+
+char*
+hc_proof(HCFeed *f, uvlong index, int *err)
+{
+	char *p;
+
+	hc_lock(f);
+	p = hc_proof0(f, index, err);
+	hc_unlock(f);
+	return p;
+}
+
+static int
+hc_verify0(HCFeed *f)
 {
 	uchar *data;
 	uvlong off, len;
@@ -1229,6 +1386,17 @@ hc_verify(HCFeed *f)
 	if(memcmp(calc.hash, f->treehash, 32) != 0)
 		return -1;
 	return verifyhead(f->key, f->treehash, f->length, f->fork, f->signature);
+}
+
+int
+hc_verify(HCFeed *f)
+{
+	int r;
+
+	hc_lock(f);
+	r = hc_verify0(f);
+	hc_unlock(f);
+	return r;
 }
 
 char*
@@ -1293,8 +1461,8 @@ appendf(char **buf, int *len, int *cap, char *fmt, ...)
 	return 0;
 }
 
-char*
-hc_proof(HCFeed *f, uvlong index, int *err)
+static char*
+hc_proof0(HCFeed *f, uvlong index, int *err)
 {
 	uchar *data, *blocks;
 	char *hex;
