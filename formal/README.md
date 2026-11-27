@@ -88,3 +88,53 @@ invariants are unaffected.
   cryptographic correctness are out of scope.  `docs/SECURITY.md` evaluates
   the seed-admission and 9P results.
 
+
+## CI proof gate
+
+`.github/workflows/formal.yml` runs `formal/check_gate.py` on every push and
+pull request.  The gate fails when a changed `.tla`, `.cfg`, or `.smt2` file
+has no fresh retrieval evidence, then replays `formal/run.sh` and requires its
+final `PASS`.
+
+Evidence lives in `formal/proofgate/*.json`:
+
+```json
+{
+  "files": ["formal/tla/SeedSessions.tla"],
+  "queries": [
+    {"category": "proof_textbooks", "q": "inductive invariant preservation safety"},
+    {"category": "z3_tla_docs", "q": "SF_vars strong fairness TLA"},
+    {"category": "z3_tla_docs", "q": "TLC PROPERTY liveness configuration"}
+  ],
+  "hits": [
+    {"category": "z3_tla_docs", "title": "Specifying Systems: The TLA+ Language and Tools", "part": 256}
+  ],
+  "verified": ["formal/tla/SeedSessions.cfg"]
+}
+```
+
+Rules enforced by the gate:
+
+- At least three distinct queries, in `proof_textbooks` or `z3_tla_docs`.
+- At least one hit, or an explicit `{"none": "reason"}` when the corpus has no
+  direct match.
+- At least one `verified` config or file.
+- A proof change must add or modify a record under `formal/proofgate/` in the
+  same change.
+
+Specs that predate the gate are grandfathered by
+`formal/proofgate-baseline.json`, which stores each file's blob hash at gate
+introduction.  Any edit changes the hash, so the file then needs a record like
+any other.
+
+Local runs:
+
+```sh
+python3 formal/check_gate.py --all          # audit and replay
+python3 formal/check_gate.py --all --rag    # also resolve each hit in rag9p
+python3 formal/check_gate.py --base HEAD~1 --no-run
+```
+
+`--rag` needs the local rag9p OpenSearch endpoint; CI runs without it.
+`z3_tla_docs` holds the SMT-LIB 2.6 standard, *Programming Z3*, *The Z3
+Guide*, *Specifying Systems*, and *Learn TLA+*.
