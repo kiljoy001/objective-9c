@@ -11,6 +11,7 @@
 #include "o9_hypercore.h"
 
 static int srvdbg(void);
+static int srvpeaks(HCFeed*, uvlong, HCNode*, int);
 
 typedef struct Rd Rd;
 struct Rd {
@@ -730,13 +731,13 @@ hx_onopen(void *ctx, PMChan *c, u8 *hs, int hslen)
 	 * the feed length arrives.
 	 */
 	if(h->initiator){
-		u8 body[16];
+		u8 body[24];
 		int o;
 
 		o = 0;
 		o += putuint(body + o, 4);
 		o += putuint(body + o, 0);
-		o += putuint(body + o, 0);
+		o += putuint(body + o, h->wantlen);	/* 0 = live view */
 		o += putuint(body + o, 0);
 		pm_send(c, 0, body, o);
 	}
@@ -1902,6 +1903,8 @@ typedef struct SLink SLink;
 struct SLink {
 	HXCore	core;
 	HCFeed	*feed;
+	uvlong	remoteLength;	/* the peer's snapshot, 0 = its live length */
+	uvlong	remoteFork;
 };
 
 typedef struct HXSrv HXSrv;
@@ -2063,15 +2066,26 @@ srvnode(HCFeed *f, uvlong index)
 
 /* bottom-up sibling path from block index to the root that covers it */
 static int
-srvproof(HCFeed *f, uvlong index, HCNode *nodes, int max)
+srvproof(HCFeed *f, uvlong target, uvlong index, HCNode *nodes, int max)
 {
-	HCNode cur, sib, par, *st;
+	HCNode cur, sib, par, *st, troots[64], *roots;
 	u8 *data;
 	uvlong len, idx, bi;
-	int n, i;
+	int n, i, nr;
 
-	if(index >= f->length)
+	if(target == 0 || target > f->length)
+		target = f->length;
+	if(index >= target)
 		return -1;
+	if(target == f->length){
+		roots = f->roots;
+		nr = f->nroots;
+	} else {
+		nr = srvpeaks(f, target, troots, nelem(troots));
+		if(nr <= 0)
+			return -1;
+		roots = troots;
+	}
 	if(hc_getraw(f, index, &data, &len) < 0)
 		return -1;
 	cur.index = 2*index;
@@ -2081,17 +2095,17 @@ srvproof(HCFeed *f, uvlong index, HCNode *nodes, int max)
 	idx = cur.index;
 	n = 0;
 	for(;;){
-		for(i = 0; i < f->nroots; i++)
-			if(f->roots[i].index == cur.index
-			&& f->roots[i].size == cur.size
-			&& memcmp(f->roots[i].hash, cur.hash, 32) == 0)
+		for(i = 0; i < nr; i++)
+			if(roots[i].index == cur.index
+			&& roots[i].size == cur.size
+			&& memcmp(roots[i].hash, cur.hash, 32) == 0)
 				return n;
 		if(n >= max)
 			return -1;
 		sib.index = ftsibling(idx);
 		if(ftdepth(sib.index) == 0){
 			bi = sib.index / 2;
-			if(bi >= f->length)
+			if(bi >= target)
 				return -1;
 			if(hc_getraw(f, bi, &data, &len) < 0)
 				return -1;
@@ -2137,7 +2151,8 @@ srvnodearray(u8 **pp, u8 *end, HCNode *nodes, int n)
 }
 
 static void
-srvblock(PMChan *chan, HCFeed *f, uvlong req, uvlong fork, uvlong index)
+srvblock(PMChan *chan, HCFeed *f, uvlong req, uvlong fork, uvlong index,
+	uvlong target)
 {
 	HCNode nodes[128];
 	u8 *data, *body, *p, *end;
@@ -2147,13 +2162,15 @@ srvblock(PMChan *chan, HCFeed *f, uvlong req, uvlong fork, uvlong index)
 	body = mallocz(SMaxFrame, 1);
 	if(body == nil)
 		sysfatal("hypercore serve: %r");
-	if(index >= f->length || hc_getraw(f, index, &data, &len) < 0){
+	if(target == 0 || target > f->length)
+		target = f->length;
+	if(index >= target || hc_getraw(f, index, &data, &len) < 0){
 		o = putuint(body, req);
 		pm_send(chan, 4, body, o);	/* noData */
 		free(body);
 		return;
 	}
-	n = srvproof(f, index, nodes, nelem(nodes));
+	n = srvproof(f, target, index, nodes, nelem(nodes));
 	if(srvdbg())
 		fprint(2, "serve: proof block %llud -> %d nodes\n", index, n);
 	if(n < 0)
@@ -2305,6 +2322,8 @@ srvmsg(void *v, PMChan *c, int type, u8 *buf, int len)
 		if(rdu(&r, &flags) < 0 || rdu(&r, &fork) < 0
 		|| rdu(&r, &length) < 0 || rdu(&r, &flags) < 0)
 			return;
+		l->remoteLength = length;
+		l->remoteFork = fork;
 		srvsync(c, l->feed);
 		return;
 	case 1:	/* request */
@@ -2314,7 +2333,7 @@ srvmsg(void *v, PMChan *c, int type, u8 *buf, int len)
 			if(rdu(&r, &index) < 0)
 				return;
 			rdu(&r, &maxmissing);
-			srvblock(c, l->feed, req, fork, index);
+			srvblock(c, l->feed, req, fork, index, l->remoteLength);
 		} else if(flags & HXUpgrade){
 			if(rdu(&r, &start) < 0 || rdu(&r, &length) < 0)
 				return;
