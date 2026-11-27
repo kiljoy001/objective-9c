@@ -1,0 +1,49 @@
+// Two independent swarm connections read the same seeded drive at once.
+// hxswarm dedupes by key, so use hxswarmat (dedupe=0) for two real
+// connections.  Before the per-session UDX id, the seed handed both peers
+// the same id and served one at a time; this must finish both reads.
+import "format.o9";
+import "hyperdrive.o9";
+
+function fetchAt(string key, int64 first) int64 {
+    int64 h = hxswarmat(key, first);
+    if(h < 0) {
+        return -1;
+    }
+    string b = hxswarmread(h, "/big.txt");
+    int64 n = -1;
+    if(b != nil) {
+        n = len(b) / 2;
+    }
+    hxswarmclose(h);
+    return n;
+}
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-conc-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+    String chunk = new String("0123456789abcdef");
+    string big = chunk.repeat(37500);
+
+    print("new: ", hcnewseed(srcdir, "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf"), "\n");
+    print("add: ", hcdriveadd(srcdir, man, "/big.txt", big), "\n");
+    int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
+    print("publish: ", pub, "\n");
+    if(pub != 0) {
+        print("publish failed\n");
+    } else {
+        string mkey = hckey(metadir);
+        Seed s = new Seed();
+        print("serve: ", s.serveDriveNet(metadir, blobdir), "\n");
+        Task<int64> a = spawn proc fetchAt(mkey, 0);
+        Task<int64> b = spawn proc fetchAt(mkey, 1);
+        int64 ra = a.await();
+        int64 rb = b.await();
+        print("a: ", ra, " b: ", rb, "\n");
+        s.close();
+    }
+}

@@ -105,3 +105,13 @@ The gate now asks for the tool encoding under `z3_tla_docs` as well:
 
 These supplement, and do not replace, the `proof_textbooks` hits recorded
 above.  Both categories are now covered; empty results are still recorded.
+
+### 2026-11-27 — seed concurrency (no spec change)
+
+The seed now instantiates the `Servers >= |Peers|` case (`MaxSessions = 8`)
+and keeps `Deadline = TRUE` as a backstop; no `.tla`, `.cfg` or `.smt2`
+changed.  The existing `formal/proofgate/2026-11-27-seed-liveness.json`
+therefore still covers the specs, and
+`python3 formal/check_gate.py --all --no-run` passes.  The new
+`stdlib/e2e_drive_conc.o9` exercises two independent connections
+(`hxswarmat`, dedupe off) against one seed; both read 600 000 bytes.

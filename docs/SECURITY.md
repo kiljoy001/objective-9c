@@ -51,22 +51,21 @@ layer, and one `Fs` must serve exactly one connection: with
 
 ## 3. Liveness
 
-### Seed admission — bounded by a deadline
+### Seed admission — concurrent sessions, with a deadline
 
-`seednet_serve` reads one datagram and calls `serveudx`, which runs
-`hx_serve_udx`/`srvproto` to completion before returning to `punch_recv`.
-`SeedSessions.tla` shows the shape: with one slot and no deadline,
-`request ~> served` is violated (TLC's lasso: peer 2 holds the slot while
-peer 1 waits forever).
+`seednet_serve` used to read one datagram and run `serveudx` to completion,
+so one peer held the seed.  It now runs a dispatcher: the handshake reply
+carries a fresh per-session UDX id, the dispatcher routes each packet by
+that id, and every peer gets its own `sessrun` proc with its own `Udx`,
+Noise copy and secretstream state.  `MaxSessions` (8) bounds concurrency;
+`SeedSessions.tla`'s `Servers >= |Peers|` case is the model of that.
 
-The implemented fix is the deadline alternative.  `srvproto` now drops a
-session after 60 s with no frame (`o9hxidlems`) or 10 min total
-(`o9hxsessionms`); both are milliseconds and environment-overridable.  The
-model with `Servers = 1, Deadline = TRUE` proves `request ~> served` again,
-under strong fairness on admission and weak fairness on expiry.  Concurrent
-serving (one `serveudx` proc per peer) is still the only way to serve two
-peers at once; the deadline just bounds how long one peer can delay the
-next.
+The session deadline is the backstop: `srvproto` drops a session after 60 s
+with no frame (`o9hxidlems`) or 10 min total (`o9hxsessionms`).  The
+`Servers = 1, Deadline = TRUE` model still proves `request ~> served` for
+the degenerate case; the code instantiates both the slots and the deadline.
+`e2e_drive_conc` opens two `hxswarmat` connections (dedupe off) and reads
+the same 600 000-byte file from both.
 
 ### UDX retransmission
 
@@ -98,13 +97,11 @@ starve a packet.  The TLA+ models assume fair delivery.
    driver and feed server.  `P9Auth.tla` keeps the policy as the record of
    what would need to be true if it is ever reintroduced: one `Fs` per
    connection, never shared.
-2. **Seed sessions are bounded**: `srvproto` enforces a 60 s idle limit and
-   a 10 min total limit (`o9hxidlems`, `o9hxsessionms`) for a UDX session
-   (and between frames on a TCP connection).  The TCP listener already
-   spawns one proc per connection, so a silent TCP client only holds its
-   own proc; the deadline is what bounds the single UDX session.  A second
-   concurrent UDX peer still needs one `serveudx` proc each; the deadline
-   is containment, not concurrency.
+2. **Seed sessions are concurrent and bounded**: up to `MaxSessions` UDX
+   peers each get their own `sessrun` proc, `Udx` and queue, routed by the
+   per-session id from the handshake.  `srvproto` still drops a session
+   after 60 s idle or 10 min total (`o9hxidlems`, `o9hxsessionms`) as a
+   backstop.  The TCP listener already spawns one proc per connection.
 3. **Close is a join**: `udx_close` waits for `rdead`, the reader sets it
    under `u->lk`, and the holepunch receive path stops on `closed`.  The
    buffers are freed only after the reader has left.

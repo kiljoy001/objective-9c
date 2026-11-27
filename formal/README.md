@@ -49,7 +49,7 @@ unsat  getbytes:   l <= n-m -> the slice [m, m+l) stays in [0, n)
 | `Noise.tla` | M1/M2/M3 XX exchange; the code only reads at the expected step | steps ≤ 2, `istep = rstep ∨ istep = rstep+1`, one message in flight, responder never completes before M3 |
 | `Protomux.tla` | remote-id slots, open/close, `open` guard `k ≤ PMIDLen` | `IdBounded` (no occupied slot has an id over 32 bytes) |
 | `Udx.tla` | `sent`/`ack`, bounded out-of-order set, in-order delivery | `ack ≤ sent`, `delivered = 0..ack-1`, `ooo` inside the window, `Card(ooo) ≤ Bound` |
-| `SeedSessions.tla` | one vs many concurrent seed sessions, `request ~> served` | `AtMostServers`; liveness when `Servers ≥ |Peers|` or a deadline forces the holder out |
+| `SeedSessions.tla` | one vs many concurrent seed sessions, `request ~> served` | `AtMostServers`; liveness when `Servers ≥ |Peers|` (the code now uses `MaxSessions = 8`) or a deadline forces the holder out |
 | `P9Auth.tla` | 9P attach/version/clunk/read, mutating requests refused | `ReadOnly`, `NoAuth`, `FidHeld` (one `Fs` per connection) |
 
 The `*Bad` / `*Shared` configs are the pre-fix or alternative condition; TLC

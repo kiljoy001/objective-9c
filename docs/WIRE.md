@@ -485,10 +485,10 @@ Known limits, not vulnerabilities to fix here:
 - the read-only 9P server (`serve`/`serve9p`) was removed; nothing wired
   it.  `P9Auth.tla` keeps the policy as the record if it is ever
   reintroduced: one `Fs` per connection, never shared.
-- the seed serves one UDX session at a time.  `srvproto` now bounds it with
-  a 60 s idle and a 10 min total deadline (`o9hxidlems`, `o9hxsessionms`);
-  concurrent peers still need one `serveudx` proc each.  See
-  `docs/SECURITY.md`.
+- the seed serves up to `MaxSessions` UDX peers concurrently, one `sessrun`
+  proc and one `Udx` each, routed by a per-session id from the handshake.
+  `srvproto` still drops a session after 60 s idle or 10 min total
+  (`o9hxidlems`, `o9hxsessionms`) as a backstop.  See `docs/SECURITY.md`.
 - a hostile drive can still cost the client time and memory: whole-file
   reads are capped at 1 GiB in the drive layer and the hex result doubles
   that; a parallel read is capped at `MaxSwarmRange`.  These are bounds, not
