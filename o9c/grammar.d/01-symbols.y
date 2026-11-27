@@ -85,7 +85,7 @@ struct Builtin {
     char *runtime;
     int argc;
     char *ret;
-    char *args[6];
+    char *args[8];
 };
 static Builtin builtins[] = {
     {"len",       "o9_str_len",   1, "int64",  {"string", nil}},
