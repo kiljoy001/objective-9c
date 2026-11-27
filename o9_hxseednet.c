@@ -21,26 +21,56 @@
 enum {
 	MaxAddrs = 8,
 	SMaxFrame = 1 << 20,
+	MaxSessions = 8,
+	MaxHandshakes = 16,
+	HsLifeMs = 30000,
+	SessionStack = 65536,
 };
 
 typedef struct Net Net;
+typedef struct Sess Sess;
+typedef struct Hs Hs;
+
+/* A completed handshake waiting for its first UDX packet. */
+struct Hs {
+	int	used;
+	u32	lid;		/* our per-session UDX id */
+	u32	peerudx;	/* the client's UDX id */
+	DHTAddr	peer;
+	Noise	no;		/* completed IK responder state */
+	uvlong	when;
+};
+
+/* One live UDX session.  Its packets are queued by the dispatcher and
+ * drained by the Udx reader through sessrecv(). */
+struct Sess {
+	Net	*n;
+	DHTAddr	peer;
+	u32	lid, peerudx;
+	Noise	no;
+	SStream	tx, rx;
+	Udx	u;
+	Lock	lk;
+	UdxRaw	q[32];
+	int	qh, qt, qn;
+	int	done;
+	Sess	*next;
+};
+
 struct Net {
 	Punch	*punch;
 	HCFeed	*feeds[2];
 	int	nfeeds;
 	u8	seed[32];
 	u8	pk[32], sk[64];
-	u32	udxid;
 	DHTAddr	addrs[MaxAddrs];
 	int	naddrs;
 	Noise	no;
-	SStream	tx, rx;
-	u32	peerudx;
-	DHTAddr	peeraddr;
-	int	havepeer;
-	int	hspending;
+	u32	udxid;
 	int	*stop;		/* the seed's close() flag */
-	char	err[160];
+	Lock	lk;		/* protects sess */
+	Sess	*sess;
+	Hs	hs[MaxHandshakes];
 };
 
 static int
@@ -401,92 +431,273 @@ readn2(Udx *u, u8 *b, int n)
 	return 0;
 }
 
-static int
-serveudx(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
+static u32
+rd32(u8 *p)
 {
-	Udx *u;
-	u8 hdr[3], body[64], txhdr[24], txid[32], rxid[32];
-	int r;
+	return p[0] | p[1] << 8 | p[2] << 16 | p[3] << 24;
+}
 
-	/*
-	 * On the heap, not the stack: the reader is a proc of this process,
-	 * and RFMEM shares the data segment but gives every proc its own
-	 * stack segment.  A stack Udx meant the reader queued the client's
-	 * datagrams into its private copy of u->raw while the parent drained
-	 * its own; only the manually injected header was ever processed.
-	 */
-	u = mallocz(sizeof *u, 1);
-	if(u == nil){
-		snprint(err, errlen, "seed: %r");
-		return -1;
-	}
-	/* the UDX socket is not the handshake socket: use its own source */
-	n->punch->peer = *src;
-	n->punch->haspeer = 1;
-	if(getenv("o9hxdebug") != nil)
-		fprint(2, "seed: udx from %d.%d.%d.%d:%d len %d\n",
-			src->ip[0], src->ip[1], src->ip[2], src->ip[3],
-			src->port, len);
-	if(getenv("o9hxdebug") != nil && len >= 20)
-		fprint(2, "seed: attach local %ud remote %ud pkt lid %ud type %d seq %ud ack %ud\n",
-			n->udxid, n->peerudx,
-			(uint)(pkt[4] | pkt[5] << 8 | pkt[6] << 16 | pkt[7] << 24),
-			pkt[2],
-			(uint)(pkt[12] | pkt[13] << 8 | pkt[14] << 16 | pkt[15] << 24),
-			(uint)(pkt[16] | pkt[17] << 8 | pkt[18] << 16 | pkt[19] << 24));
-	punch_attach_udx(n->punch, u, n->udxid, n->peerudx);
-	udx_inject(u, pkt, len);
-	if(readn2(u, hdr, 3) < 0 || (hdr[0] | hdr[1] << 8 | hdr[2] << 16) != 56){
-		if(getenv("o9hxdebug") != nil)
-			fprint(2, "seed: hdr read: %r (%d %d %d)\n",
-				hdr[0], hdr[1], hdr[2]);
-		snprint(err, errlen, "seed: secretstream header");
-		goto out;
-	}
-	if(readn2(u, body, 56) < 0){
-		snprint(err, errlen, "seed: secretstream body");
-		goto out;
-	}
-	ns_streamid(rxid, n->no.h, 1);
-	if(memcmp(body, rxid, 32) != 0){
-		if(getenv("o9hxdebug") != nil)
-			fprint(2, "seed: stream id mismatch\n");
-		snprint(err, errlen, "seed: stream id");
-		goto out;
-	}
-	/* the client's header keys our rx */
-	ss_init(&n->rx, body + 32, n->no.rx);
-	ns_streamid(txid, n->no.h, 0);
-	randombytes(txhdr, sizeof txhdr);
-	ss_init(&n->tx, txhdr, n->no.tx);
-	{
-		u8 frame[3+32+24];
-		int o;
+static uvlong
+nowms(void)
+{
+	return nsec() / 1000000;
+}
 
-		o = 0;
-		frame[o++] = 56;
-		frame[o++] = 0;
-		frame[o++] = 0;
-		memmove(frame + o, txid, 32);
-		o += 32;
-		memmove(frame + o, txhdr, 24);
-		o += 24;
-		if(udx_write(u, frame, o) < 0){
-			snprint(err, errlen, "seed: secretstream write");
-			goto out;
+/* A free handshake slot, or the oldest one (expired entries first). */
+static Hs*
+hsslot(Net *n)
+{
+	int i, old;
+	uvlong now;
+
+	now = nowms();
+	old = 0;
+	for(i = 0; i < MaxHandshakes; i++){
+		if(!n->hs[i].used)
+			return &n->hs[i];
+		if(n->hs[i].when < n->hs[old].when)
+			old = i;
+		if(now - n->hs[i].when > HsLifeMs)
+			return &n->hs[i];
+	}
+	return &n->hs[old];
+}
+
+/* The handshake whose reply carried this UDX id, if it is still fresh. */
+static Hs*
+hsfind(Net *n, u32 lid)
+{
+	int i;
+
+	for(i = 0; i < MaxHandshakes; i++){
+		if(!n->hs[i].used || n->hs[i].lid != lid)
+			continue;
+		if(nowms() - n->hs[i].when > HsLifeMs){
+			n->hs[i].used = 0;
+			return nil;
 		}
-		if(getenv("o9hxdebug") != nil)
-			fprint(2, "seed: sent tx header %d\n", o);
+		return &n->hs[i];
 	}
-	r = hx_serve_udx(u, &n->tx, &n->rx, n->no.h, n->feeds, n->nfeeds,
-		n->stop, err, errlen);
+	return nil;
+}
+
+static Sess*
+sessfind(Net *n, u32 lid)
+{
+	Sess *s;
+
+	lock(&n->lk);
+	for(s = n->sess; s != nil; s = s->next)
+		if(!s->done && s->lid == lid)
+			break;
+	unlock(&n->lk);
+	return s;
+}
+
+static int
+sesscount(Net *n)
+{
+	Sess *s;
+	int i;
+
+	i = 0;
+	lock(&n->lk);
+	for(s = n->sess; s != nil; s = s->next)
+		if(!s->done)
+			i++;
+	unlock(&n->lk);
+	return i;
+}
+
+static Sess*
+sessnew(Net *n, Hs *h, DHTAddr *from)
+{
+	Sess *s;
+
+	s = mallocz(sizeof *s, 1);
+	if(s == nil)
+		return nil;
+	s->n = n;
+	s->peer = *from;
+	s->lid = h->lid;
+	s->peerudx = h->peerudx;
+	s->no = h->no;
+	h->used = 0;
+	lock(&n->lk);
+	s->next = n->sess;
+	n->sess = s;
+	unlock(&n->lk);
+	return s;
+}
+
+static void
+sessdrop(Net *n, Sess *s)
+{
+	Sess **pp;
+
+	lock(&n->lk);
+	for(pp = &n->sess; *pp != nil; pp = &(*pp)->next)
+		if(*pp == s){
+			*pp = s->next;
+			break;
+		}
+	unlock(&n->lk);
+	free(s);
+}
+
+static void
+sessenqueue(Sess *s, u8 *pkt, int len)
+{
+	int next;
+
+	if(len <= 0 || len > (int)sizeof s->q[0].data)
+		return;
+	lock(&s->lk);
+	if(s->qn < nelem(s->q)){
+		next = (s->qh + 1) % nelem(s->q);
+		memmove(s->q[s->qh].data, pkt, len);
+		s->q[s->qh].len = len;
+		s->qh = next;
+		s->qn++;
+	}
+	unlock(&s->lk);
+}
+
+static int
+sesssend(void *v, u8 *buf, int len)
+{
+	Sess *s;
+
+	s = v;
+	return punch_send(s->n->punch, &s->peer, buf, len);
+}
+
+static int
+sessrecv(void *v, u8 *buf, int cap)
+{
+	Sess *s;
+	int n;
+
+	s = v;
+	for(;;){
+		lock(&s->lk);
+		if(s->u.closed){
+			unlock(&s->lk);
+			return -1;
+		}
+		if(s->qn > 0){
+			n = s->q[s->qt].len;
+			if(n > cap)
+				n = cap;
+			memmove(buf, s->q[s->qt].data, n);
+			s->qt = (s->qt + 1) % nelem(s->q);
+			s->qn--;
+			unlock(&s->lk);
+			return n;
+		}
+		unlock(&s->lk);
+		sleep(1);
+	}
+}
+
+/* One session proc: the secretstream header, then the sync protocol. */
+static void
+sessrun(void *v)
+{
+	Sess *s;
+	u8 hdr[3], body[64], txhdr[24], txid[32], rxid[32];
+	u8 frame[3+32+24];
+	char err[160];
+	int r, o;
+
+	s = v;
+	if(readn2(&s->u, hdr, 3) < 0
+	|| (hdr[0] | hdr[1] << 8 | hdr[2] << 16) != 56)
+		goto out;
+	if(readn2(&s->u, body, 56) < 0)
+		goto out;
+	ns_streamid(rxid, s->no.h, 1);
+	if(memcmp(body, rxid, 32) != 0)
+		goto out;
+	/* the client's header keys our rx */
+	ss_init(&s->rx, body + 32, s->no.rx);
+	ns_streamid(txid, s->no.h, 0);
+	randombytes(txhdr, sizeof txhdr);
+	ss_init(&s->tx, txhdr, s->no.tx);
+	o = 0;
+	frame[o++] = 56;
+	frame[o++] = 0;
+	frame[o++] = 0;
+	memmove(frame + o, txid, 32);
+	o += 32;
+	memmove(frame + o, txhdr, 24);
+	o += 24;
+	if(udx_write(&s->u, frame, o) < 0)
+		goto out;
+	r = hx_serve_udx(&s->u, &s->tx, &s->rx, s->no.h, s->n->feeds,
+		s->n->nfeeds, s->n->stop, err, sizeof err);
 	if(r < 0)
 		fprint(2, "seed: udx serve: %s\n", err);
 out:
-	udx_close(u);
-	/* udx_close joins the reader before returning. */
-	free(u);
-	return 0;
+	udx_close(&s->u);
+	lock(&s->n->lk);
+	s->done = 1;
+	unlock(&s->n->lk);
+}
+
+/* Free sessions whose proc has finished.  Only the dispatcher frees. */
+static void
+sessreap(Net *n)
+{
+	Sess *s, **pp;
+
+	for(;;){
+		lock(&n->lk);
+		for(s = n->sess; s != nil && !s->done; s = s->next)
+			;
+		if(s == nil){
+			unlock(&n->lk);
+			break;
+		}
+		for(pp = &n->sess; *pp != nil; pp = &(*pp)->next)
+			if(*pp == s){
+				*pp = s->next;
+				break;
+			}
+		unlock(&n->lk);
+		free(s);
+	}
+}
+
+/* Route one UDX packet to its session, creating it from a handshake. */
+static void
+sessstart(Net *n, DHTAddr *from, u8 *pkt, int len)
+{
+	Hs *h;
+	Sess *s;
+	u32 lid;
+
+	lid = rd32(pkt + 4);
+	s = sessfind(n, lid);
+	if(s == nil){
+		h = hsfind(n, lid);
+		if(h == nil)
+			return;
+		if(sesscount(n) >= MaxSessions){
+			h->used = 0;
+			return;
+		}
+		s = sessnew(n, h, from);
+		if(s == nil)
+			return;
+		udx_attach_io(&s->u, sesssend, sessrecv, s, lid, s->peerudx);
+		if(hx_spawn(sessrun, s, SessionStack, nil) < 0){
+			udx_close(&s->u);
+			sessdrop(n, s);
+			return;
+		}
+	}
+	sessenqueue(s, pkt, len);
 }
 
 static int
@@ -536,17 +747,38 @@ handleq(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 			return -1;
 		if(!haveudx)
 			return -1;
-		n->peerudx = udxid;
-		n->peeraddr = *src;
-		n->havepeer = 1;
+		/*
+		 * A fresh UDX id per handshake: the reply carries it and the
+		 * client stamps its packets with it, so the dispatcher can
+		 * route each session without one shared peer address.
+		 */
+		do {
+			randombytes((u8*)&n->udxid, sizeof n->udxid);
+		} while(n->udxid == 0 || hsfind(n, n->udxid) != nil
+			|| sessfind(n, n->udxid) != nil);
 		if(getenv("o9hxdebug") != nil)
-			fprint(2, "seed: handshake ok, client udx %ud\n", udxid);
+			fprint(2, "seed: handshake ok, client udx %ud -> lid %ud\n",
+				udxid, n->udxid);
 		olen = encnoise(n, out, sizeof out);
 		if(olen < 0)
 			return -1;
 		if(noise_ik_write(&n->no, out, olen, rep + 64, &rlen) < 0){
 			snprint(err, errlen, "seed: ik write");
 			return -1;
+		}
+		/*
+		 * Keep the completed responder state for the session proc.  A
+		 * new handshake can reuse n->no as soon as this is copied.
+		 */
+		{
+			Hs *h = hsslot(n);
+
+			h->used = 1;
+			h->lid = n->udxid;
+			h->peerudx = udxid;
+			h->peer = *src;
+			h->no = n->no;
+			h->when = nowms();
 		}
 		/* handshake reply: flags=0, mode=REPLY(4), noise buffer */
 		o = 0;
@@ -662,85 +894,107 @@ int
 seednet_serve(HCFeed **feeds, int nfeeds, int *stop, int *ready,
 	char *err, int errlen)
 {
-	Net n;
+	Net *n;
 	DHT *d;
 	u8 topic[32], big[2048];
 	int i;
 
-	memset(&n, 0, sizeof n);
-	n.stop = stop;
+	n = mallocz(sizeof *n, 1);
+	if(n == nil){
+		snprint(err, errlen, "seed: %r");
+		return -1;
+	}
+	n->stop = stop;
 	if(nfeeds <= 0 || nfeeds > 2){
 		snprint(err, errlen, "seed: bad feed count");
+		free(n);
 		return -1;
 	}
 	for(i = 0; i < nfeeds; i++)
-		n.feeds[i] = feeds[i];
-	n.nfeeds = nfeeds;
-	randombytes(n.seed, 32);
-	crypto_sign_seed_keypair(n.pk, n.sk, n.seed);
-	randombytes((u8*)&n.udxid, 4);
-	if(n.udxid == 0)
-		n.udxid = 1;
-	n.punch = punch_open("udp!*!0", err, errlen);
-	if(n.punch == nil)
+		n->feeds[i] = feeds[i];
+	n->nfeeds = nfeeds;
+	randombytes(n->seed, 32);
+	crypto_sign_seed_keypair(n->pk, n->sk, n->seed);
+	n->punch = punch_open("udp!*!0", err, errlen);
+	if(n->punch == nil){
+		free(n);
 		return -1;
-	if(netlocal(&n) < 0){
+	}
+	if(netlocal(n) < 0){
 		snprint(err, errlen, "seed: no local address: %r");
+		punch_close(n->punch);
+		free(n->punch);
+		free(n);
 		return -1;
 	}
 	if(getenv("o9hxdebug") != nil){
-		for(i = 0; i < n.naddrs; i++)
+		for(i = 0; i < n->naddrs; i++)
 			fprint(2, "seed: addr %d.%d.%d.%d:%d\n",
-				n.addrs[i].ip[0], n.addrs[i].ip[1],
-				n.addrs[i].ip[2], n.addrs[i].ip[3],
-				n.addrs[i].port);
+				n->addrs[i].ip[0], n->addrs[i].ip[1],
+				n->addrs[i].ip[2], n->addrs[i].ip[3],
+				n->addrs[i].port);
 	}
 	memmove(topic, feeds[0]->discovery, 32);
 
 	d = mallocz(sizeof *d, 1);
 	if(d == nil){
 		snprint(err, errlen, "seed: %r");
+		punch_close(n->punch);
+		free(n->punch);
+		free(n);
 		return -1;
 	}
 	dht_init(d);
 	for(i = 0; i < 2; i++){
 		char e[160];
 
-		if(dht_announce_topic(d, topic, n.pk, n.sk, n.addrs, n.naddrs,
+		if(dht_announce_topic(d, topic, n->pk, n->sk, n->addrs, n->naddrs,
 			e, sizeof e) > 0)
 			break;
 		sleep(1000);
 	}
+	free(d);
 	if(i == 2){
 		snprint(err, errlen, "seed: announce failed");
+		punch_close(n->punch);
+		free(n->punch);
+		free(n);
 		return -1;
 	}
 	fprint(2, "seed: announced\n");
 	/* The topic is live: the caller may start looking for it now. */
 	if(ready != nil)
 		*ready = 1;
-	seedrefresh(topic, n.pk, n.sk, n.addrs, n.naddrs, stop);
+	seedrefresh(topic, n->pk, n->sk, n->addrs, n->naddrs, stop);
 
 	/*
-	 * One UDX session at a time: serveudx runs hx_serve_udx to completion,
-	 * so punch_recv is not called again until that peer closes.  A peer
-	 * that keeps the session open holds the seed; see docs/SECURITY.md.
+	 * One dispatcher reads the announced socket; each peer gets its own
+	 * session proc, Udx and queue, so a slow or stalled peer does not
+	 * hold up the others.  The handshake reply carried the per-session
+	 * UDX id, which is how a packet is routed here.
 	 */
 	for(;;){
 		DHTAddr from;
 		int r;
 
+		sessreap(n);
 		if(stop != nil && *stop)
-			return 0;
-		r = punch_recv(n.punch, &from, big, sizeof big, 1000);
+			break;
+		r = punch_recv(n->punch, &from, big, sizeof big, 1000);
 		if(r <= 0)
 			continue;
 		if(big[0] == DHTRequest)
-			handleq(&n, &from, big, r, err, errlen);
-		else if(r >= 20 && big[0] == 0xff && big[1] == 1 && n.havepeer){
-			if(getenv("o9hxdebug") != nil)
-				fprint(2, "seed: first udx packet\n");
-			serveudx(&n, &from, big, r, err, errlen);
-		}
+			handleq(n, &from, big, r, err, errlen);
+		else if(r >= 20 && big[0] == 0xff && big[1] == 1)
+			sessstart(n, &from, big, r);
 	}
+	/* Let every session proc see stop and leave before n goes away. */
+	while(sesscount(n) > 0){
+		sessreap(n);
+		sleep(10);
+	}
+	punch_close(n->punch);
+	free(n->punch);
+	free(n);
+	return 0;
 }
