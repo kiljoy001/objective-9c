@@ -13,6 +13,8 @@ struct O9Msg {
     void *replyc;		/* Channel* */
     void *task;			/* O9Task* for direct spawn replies; nil otherwise */
     void *sync;			/* O9SyncWait* for direct synchronous replies; nil otherwise */
+    void *retained;		/* O9String** kept alive for a task's arguments */
+    int nretained;
     char *caller;		/* authenticated/request user, copied by actor */
     int blessed;		/* caller completed factotum-backed auth */
 };

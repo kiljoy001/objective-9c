@@ -1,0 +1,18 @@
+// A spawned task keeps its string arguments alive: the caller may dispose
+// what it passed between spawn and take.
+function Echo(string s) int64 {
+    sleep(200);
+    print("task: ", s, "\n");
+    return len(s);
+}
+
+main {
+    string a = cat("original", "-payload");
+    Task<int64> t = spawn proc Echo(a);
+    a.dispose();
+
+    // Reuse the freed block, if the task had not retained the string.
+    string b = cat("REPLACED", "-xxxxxxxxxxxxxxxxxxxx");
+    print("len: ", t.await(), "\n");
+    print("b: ", b, "\n");
+}

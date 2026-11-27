@@ -4581,6 +4581,7 @@ gen_class_dispatch_loop(Node *c)
     cprint("\t\tdefault: if(m->replyc != nil){ O9Reply *r;\n\tr = mallocz(sizeof(O9Reply), 1); r->err = \"bad selector\"; o9_msg_reply(m, r); } break;\n");
     cprint("\t\t}\n");
     cprint("\t\tif(m->task != nil && m->args != nil) free(m->args);\n");
+    cprint("\t\tif(m->retained != nil){\n\t\t\tint __ri;\n\t\t\tfor(__ri = 0; __ri < m->nretained; __ri++)\n\t\t\t\to9_string_release(((O9String**)m->retained)[__ri]);\n\t\t\tfree(m->retained);\n\t\t}\n");
     /* A one-shot function actor answers exactly one run and then reaps
      * itself. Persistent actors keep their dispatch loop. */
     if((c->flags & NFFunction) != 0){
@@ -5088,12 +5089,27 @@ static void
 gen_spawn_arg_pack(Node *rm, int np)
 {
     Node *pn;
-    int pi;
+    int pi, nstr;
 
+    /* A task may run after the caller returns, so string arguments are
+     * retained here and released when the task's message is retired. */
+    nstr = 0;
+    for(pn = (rm ? rm->right : nil); pn; pn = pn->next)
+        if(type_is_string(pn->typeinfo))
+            nstr++;
+    cprint("\tO9String **__ret;\n\tint __nret;\n");
+    if(nstr > 0)
+        cprint("\t__ret = malloc(%d*sizeof(O9String*));\n", nstr);
+    else
+        cprint("\t__ret = nil;\n");
+    cprint("\t__nret = 0;\n");
     if(np > 0){
         cprint("\tvlong *__args;\n\t__args = malloc(%d*sizeof(vlong));\n", np);
         for(pn = (rm ? rm->right : nil), pi = 0; pn; pn = pn->next, pi++){
-            if(type_is_double(pn->typeinfo))
+            if(type_is_string(pn->typeinfo))
+                cprint("\t__ret[__nret++] = o9_string_retain((O9String*)__a%d);\n\t__args[%d] = (vlong)__a%d;\n",
+                    pi, pi, pi);
+            else if(type_is_double(pn->typeinfo))
                 cprint("\t__args[%d] = o9_double_pack(__a%d);\n", pi, pi);
             else if(type_is_class_ref(pn->typeinfo) || type_storage_pointerish(pn->typeinfo))
                 cprint("\t__args[%d] = (vlong)(uintptr)__a%d;\n", pi, pi);
@@ -5109,6 +5125,7 @@ gen_spawn_run_send(int np)
     cprint("\tO9Msg *__wm;\n\t__wm = mallocz(sizeof(O9Msg), 1);\n");
     cprint("\t  __wm->sel = 0x%lux; __wm->args = %s; __wm->nargs = %d; __wm->replyc = __replyc; __wm->task = __task;\n",
         o9_hash("run"), np > 0 ? "__args" : "nil", np);
+    cprint("\t  __wm->retained = __ret; __wm->nretained = __nret;\n");
     cprint("\t  __wm->caller = o9_current_user_c();\n");
     cprint("\t  __wm->blessed = o9_current_user_blessed();\n");
     cprint("\tsendp(__inst->dispatch_chan, __wm);\n");
@@ -5138,6 +5155,7 @@ gen_spawn_call_body(Node *c, Node *rm, int np)
     cprint("\tO9Msg *__wm;\n\t__wm = mallocz(sizeof(O9Msg), 1);\n");
     cprint("\t  __wm->sel = 0x%lux; __wm->args = %s; __wm->nargs = %d; __wm->replyc = __replyc; __wm->task = __task;\n",
         o9_hash("run"), np > 0 ? "__args" : "nil", np);
+    cprint("\t  __wm->retained = __ret; __wm->nretained = __nret;\n");
     cprint("\t  __wm->caller = o9_current_user_c();\n");
     cprint("\t  __wm->blessed = o9_current_user_blessed();\n");
     cprint("\tif(o9_pending_register(0, __replyc, __fn->dispatch_chan, nil, 0, __task, nil) < 0)\n");
