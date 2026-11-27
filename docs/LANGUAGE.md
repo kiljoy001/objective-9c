@@ -487,7 +487,11 @@ Task<int64> t = spawn proc Slow(400);   // Slow's sleep() stays in its proc
 ```
 
 Measured on dev9p: after `spawn proc Slow(400)` the caller's next clock read
-took 0 ms; after `spawn Slow(400)` it took 400 ms.  `spawn proc` needs a
+took 0 ms; after `spawn Slow(400)` it took 400 ms.
+
+String arguments are retained by the spawn and released once the task's
+message has been dispatched, so a caller may dispose a string between
+`spawn` and `take()` without handing the task freed memory.  `spawn proc` needs a
 named function or class; a function *object* is already an instance whose
 loop lives where it was created, and the compiler rejects that form. `Task<T>.await()` waits for
 completion and returns the value or propagates the task error through `try`.

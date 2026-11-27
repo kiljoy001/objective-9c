@@ -255,9 +255,12 @@ the handshake therefore hangs the whole program.
       program's include flags and links the objects.  Verified with a
       project whose `deps.tab` names `mydep.c`: `o9build app.o9` builds, and
       the program prints the value its C helper returns (`value 65`).
-- [ ] **spawn retains its string arguments**: a task starts at `take()`,
-      and spawn currently borrows the strings; disposing an argument
-      between `spawn` and `take` hands the task freed memory.
+- [x] **spawn retains its string arguments**: the spawn wrappers retain each
+      string argument into a small array on the `O9Msg`, and the class loop
+      releases them after the dispatch.  Verified with
+      `stdlib/e2e_spawn_args.o9`: the caller disposes its string right after
+      the spawn and reuses the heap, and the task still prints
+      `original-payload`.
 - [ ] **`NetReadRaw` leaks one empty string per call** (`stdlib/net.o9`):
       the placeholder `o9_string_new("", 0)` is overwritten with the result
       without being disposed.
