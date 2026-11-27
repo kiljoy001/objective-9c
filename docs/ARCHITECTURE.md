@@ -261,6 +261,7 @@ the handshake therefore hangs the whole program.
       `stdlib/e2e_spawn_args.o9`: the caller disposes its string right after
       the spawn and reuses the heap, and the task still prints
       `original-payload`.
-- [ ] **`NetReadRaw` leaks one empty string per call** (`stdlib/net.o9`):
-      the placeholder `o9_string_new("", 0)` is overwritten with the result
-      without being disposed.
+- [x] **`NetReadRaw` leaks one empty string per call** (`stdlib/net.o9`):
+      the placeholder `o9_string_new("", 0)` was overwritten with the result
+      without being disposed; it now allocates only what it returns.
+      Checked with empty and invalid tokens (`empty: 0 badfd: 0`).
