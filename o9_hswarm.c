@@ -960,9 +960,7 @@ opendrive(Conn *c, u8 *drivekey, char *err, int errlen)
 		}
 		hx_manifest_key(blobkey, &cm);
 	}
-	hx_setup(&c->drive.blob, &c->pm, blobkey, 1, c->no.h);
-	if(c->drive.enc)
-		hx_set_encryption(&c->drive.blob, c->drive.enckey);
+	hdv_setupblob(&c->drive, &c->pm, blobkey, c->no.h);
 	c->drive.blob.pump = hcpump;
 	c->drive.blob.pumpctx = c;
 	if(compat)

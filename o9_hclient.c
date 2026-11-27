@@ -219,9 +219,7 @@ hcx_attach_enc(HXHyper *h, u8 *drivekey, u8 *enckey)
 		memmove(h->contentkey, blobkey, 32);
 	}
 
-	hx_setup(&h->drive.blob, &h->pm, blobkey, 1, h->ns.hash);
-	if(h->drive.enc)
-		hx_set_encryption(&h->drive.blob, h->drive.enckey);
+	hdv_setupblob(&h->drive, &h->pm, blobkey, h->ns.hash);
 	h->drive.blob.pump = pumpcb;
 	h->drive.blob.pumpctx = h;
 	pc = pm_pending(&h->pm, h->drive.blob.discovery, 32);

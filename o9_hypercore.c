@@ -936,6 +936,7 @@ hc_open(HCFeed **fp, char *dir)
 		return -1;
 	}
 	free(key);
+	key = nil;
 	pathjoin(path, sizeof path, f->dir, "enckey");
 	f->enc = 0;
 	f->haskey = 0;
@@ -949,11 +950,13 @@ hc_open(HCFeed **fp, char *dir)
 		f->enc = 1;
 		f->haskey = 1;
 		free(key);
+		key = nil;
 	}
 	pathjoin(path, sizeof path, f->dir, "enc");
 	if(readall(path, &key, &n) == 0){
 		f->enc = 1;
 		free(key);
+		key = nil;
 	}
 	pathjoin(path, sizeof path, f->dir, "secret");
 	f->writable = 0;
