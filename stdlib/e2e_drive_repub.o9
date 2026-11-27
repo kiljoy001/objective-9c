@@ -1,0 +1,40 @@
+// Publish the same kind of drive twice with fixed feed seeds: the drive key
+// must not change, and a client opening that key gets the second content.
+import "format.o9";
+import "hyperdrive.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-repub-", t.await());
+    string src1 = cat(base, "-src1");
+    string src2 = cat(base, "-src2");
+    string man1 = cat(src1, "/drive.tab");
+    string man2 = cat(src2, "/drive.tab");
+    string m1 = cat(base, "-meta1");
+    string b1 = cat(base, "-blob1");
+    string m2 = cat(base, "-meta2");
+    string b2 = cat(base, "-blob2");
+    string mseed = "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf";
+    string bseed = "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf";
+
+    print("new1: ", hcnewseed(src1, "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"), "\n");
+    print("add1: ", hcdriveadd(src1, man1, "/hello.txt", "version one\n"), "\n");
+    print("pub1: ", hcpublish(src1, man1, m1, b1, mseed, bseed), "\n");
+    print("new2: ", hcnewseed(src2, "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"), "\n");
+    print("add2: ", hcdriveadd(src2, man2, "/hello.txt", "version two\n"), "\n");
+    print("pub2: ", hcpublish(src2, man2, m2, b2, mseed, bseed), "\n");
+
+    string k1 = hckey(m1);
+    string k2 = hckey(m2);
+    print("key1: ", k1, "\n");
+    print("key2: ", k2, "\n");
+    print("same: ", cmp(k1, k2), "\n");
+
+    Seed s = new Seed();
+    print("serve: ", s.serveDriveNet(m2, b2), "\n");
+    Swarm sw = new Swarm();
+    print("open: ", sw.open(k1), "\n");
+    print("hello: ", sw.readText("/hello.txt"), "\n");
+    sw.close();
+    s.close();
+}
