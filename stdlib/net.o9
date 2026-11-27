@@ -434,7 +434,7 @@ class NetConn {
     }
 
     method bool dial() {
-        Task<string> t = spawn NetDialRaw(address);
+        Task<string> t = spawn proc NetDialRaw(address);
         token = t.await();
         return len(token) > 0;
     }
@@ -444,7 +444,7 @@ class NetConn {
     }
 
     method string read(int64 max) {
-        Task<string> t = spawn NetReadRaw(token, max);
+        Task<string> t = spawn proc NetReadRaw(token, max);
         return t.await();
     }
 
@@ -484,7 +484,7 @@ class NetConn {
     }
 
     method int64 write(string data) {
-        Task<int64> t = spawn NetWriteRaw(token, data);
+        Task<int64> t = spawn proc NetWriteRaw(token, data);
         return t.await();
     }
 
@@ -518,7 +518,7 @@ class NetConn {
         if(!isOpen()) {
             return false;
         }
-        Task<int64> t = spawn NetMountRaw(token, dest, flag, aname);
+        Task<int64> t = spawn proc NetMountRaw(token, dest, flag, aname);
         int64 res = t.await();
         token = "";
         if(res == 0) {
@@ -548,7 +548,7 @@ class NetConn {
     }
 
     method bool unmount(string dest) {
-        Task<int64> t = spawn NetUnmountRaw(dest);
+        Task<int64> t = spawn proc NetUnmountRaw(dest);
         return t.await() == 0;
     }
 
@@ -571,7 +571,7 @@ class NetListener {
     }
 
     method bool listen() {
-        Task<string> t = spawn NetAnnounceRaw(address);
+        Task<string> t = spawn proc NetAnnounceRaw(address);
         token = t.await();
         return len(token) > 0;
     }
@@ -587,13 +587,13 @@ class NetListener {
     }
 
     method bool accept() {
-        Task<string> t = spawn NetAcceptRaw(token);
+        Task<string> t = spawn proc NetAcceptRaw(token);
         accepted = t.await();
         return len(accepted) > 0;
     }
 
     method NetConn acceptConn() {
-        Task<string> t = spawn NetAcceptRaw(token);
+        Task<string> t = spawn proc NetAcceptRaw(token);
         string connToken = t.await();
         NetConn c = new NetConn(address);
         if(len(connToken) > 0) {
@@ -603,12 +603,12 @@ class NetListener {
     }
 
     method string read(int64 max) {
-        Task<string> t = spawn NetReadRaw(accepted, max);
+        Task<string> t = spawn proc NetReadRaw(accepted, max);
         return t.await();
     }
 
     method int64 write(string data) {
-        Task<int64> t = spawn NetWriteRaw(accepted, data);
+        Task<int64> t = spawn proc NetWriteRaw(accepted, data);
         return t.await();
     }
 
