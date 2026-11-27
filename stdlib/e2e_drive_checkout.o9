@@ -30,14 +30,14 @@ main {
     print("open3: ", v3.openAt(key, 3), " err=", v3.err(), "\n");
     print("a3: ", v3.readText("/a.txt"), "\n");
     print("b3: ", v3.readText("/b.txt"), "\n");
-    print("c3 nil: ", v3.readText("/c.txt") == nil, "\n");
+    print("c3 nil: ", v3.read("/c.txt") == nil, "\n");
     print("list3: ", v3.list("/"), "\n");
     v3.close();
 
     // Just the header: a valid empty view.
     Swarm v1 = new Swarm();
     print("open1: ", v1.openAt(key, 1), " err=", v1.err(), "\n");
-    print("a1 nil: ", v1.readText("/a.txt") == nil, "\n");
+    print("a1 nil: ", v1.read("/a.txt") == nil, "\n");
     print("list1: ", v1.list("/"), "\n");
     v1.close();
 
