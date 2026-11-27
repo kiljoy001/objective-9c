@@ -4,6 +4,7 @@
 #include <u.h>
 #include <libc.h>
 #include "monocypher.h"
+#include "tweetnacl_p9.h"
 #include "o9_hcwire.h"
 #include "o9_nstream.h"
 #include "o9_udx9.h"
@@ -136,6 +137,48 @@ put64(u8 *p, uvlong v)
 
 	for(i = 0; i < 8; i++)
 		p[i] = v >> (8*i);
+}
+
+static void
+hx_feedkey(HXCore *h, u8 block[32])
+{
+	u8 ns[32];
+	crypto_blake2b_ctx c;
+
+	namespace(ns, "hypercore", 5);
+	crypto_blake2b_init(&c, 32);
+	crypto_blake2b_update(&c, ns, 32);
+	crypto_blake2b_update(&c, h->key, 32);
+	crypto_blake2b_update(&c, h->enckey, 32);
+	crypto_blake2b_final(&c, block);
+}
+
+/*
+ * Hypercore default encryption: the first eight bytes are the blinded fork
+ * (used only as nonce material), the rest is XSalsa20 under a per-feed key.
+ * The Merkle tree is over the stored (ciphertext) bytes, so this runs only
+ * after verification.
+ */
+static u8*
+hx_decrypt(HXCore *h, uvlong index, u8 *cipher, int len, int *outlen)
+{
+	u8 block[32], nonce[24], *plain;
+
+	if(len < 8){
+		snprint(h->err, sizeof h->err, "encrypted block is shorter than its padding");
+		return nil;
+	}
+	hx_feedkey(h, block);
+	memset(nonce, 0, sizeof nonce);
+	put64(nonce, index);
+	memmove(nonce + 8, cipher, 8);
+	plain = mallocz(len - 8 + 1, 1);
+	if(plain == nil)
+		return nil;
+	if(len > 8)
+		crypto_stream_xor(plain, cipher + 8, len - 8, nonce, block);
+	*outlen = len - 8;
+	return plain;
 }
 
 static uvlong
@@ -628,6 +671,18 @@ hx_setup(HXCore *h, PM *pm, u8 *key, int initiator, u8 hash[64])
 }
 
 void
+hx_set_encryption(HXCore *h, u8 *enckey)
+{
+	if(enckey == nil){
+		h->enc = 0;
+		memset(h->enckey, 0, sizeof h->enckey);
+		return;
+	}
+	memmove(h->enckey, enckey, 32);
+	h->enc = 1;
+}
+
+void
 hx_open(HXCore *h)
 {
 	h->chan = pm_open(h->pm, "hypercore/alpha", h->discovery, 32,
@@ -1025,8 +1080,7 @@ hx_cache_peek(HXCore *h, uvlong index, u8 **data, int *len)
 
 /* Return a block and pin it so eviction cannot free it under the caller. */
 static int
-hx_cache_take(HXCore *h, uvlong index, u8 **data, int *len)
-{
+hx_cache_take(HXCore *h, uvlong index, u8 **data, int *len){
 	HXStore *s;
 	u8 root[32], *d;
 	uvlong fork, length;
@@ -1086,6 +1140,30 @@ hx_cache_take(HXCore *h, uvlong index, u8 **data, int *len)
 		qunlock(&s->lk);
 	}
 	return hit;
+}
+
+/* Cache take + decrypt.  The caller gets a buffer owned by the core (freed
+ * by the next fetch or hx_free), so the pinned ciphertext can be released. */
+static int
+hx_take(HXCore *h, uvlong index, u8 **data, int *len)
+{
+	u8 *raw;
+	int l;
+
+	if(!hx_cache_take(h, index, &raw, &l))
+		return 0;
+	if(!h->enc){
+		*data = raw;
+		*len = l;
+		return 1;
+	}
+	*data = hx_decrypt(h, index, raw, l, len);
+	hx_unpin(h);
+	if(*data == nil){
+		h->failed = 1;
+		return -1;
+	}
+	return 1;
 }
 
 static void
@@ -1304,17 +1382,27 @@ u8*
 hx_fetch(HXCore *h, uvlong index, int *len)
 {
 	u8 *data;
-	int attempt, l;
+	int attempt, l, r;
 
+	free(h->plain);
+	h->plain = nil;
+	h->plainlen = 0;
 	/* Know the roots before the first cache/disk lookup. */
 	if(h->verify && h->nroots == 0 && h->remoteLength > 0){
 		if(hx_upgrade(h) < 0)
 			return nil;
 	}
 	for(attempt = 0; attempt < 3; attempt++){
-		if(hx_cache_take(h, index, &data, &l)){
+		r = hx_take(h, index, &data, &l);
+		if(r < 0)
+			return nil;
+		if(r > 0){
 			if(h->dbg)
 				fprint(2, "hypercore: cache hit %llud\n", index);
+			if(h->enc){
+				h->plain = data;
+				h->plainlen = l;
+			}
 			*len = l;
 			return data;
 		}
@@ -1331,7 +1419,14 @@ hx_fetch(HXCore *h, uvlong index, int *len)
 				break;
 			}
 		}
-		if(hx_cache_take(h, index, &data, &l)){
+		r = hx_take(h, index, &data, &l);
+		if(r < 0)
+			return nil;
+		if(r > 0){
+			if(h->enc){
+				h->plain = data;
+				h->plainlen = l;
+			}
 			*len = l;
 			return data;
 		}
@@ -1721,6 +1816,9 @@ hx_free(HXCore *h)
 	int i;
 
 	hx_unpin(h);
+	free(h->plain);
+	h->plain = nil;
+	h->plainlen = 0;
 	free(h->pend);
 	h->pend = nil;
 	h->npend = 0;
@@ -1943,7 +2041,7 @@ srvproof(HCFeed *f, uvlong index, HCNode *nodes, int max)
 
 	if(index >= f->length)
 		return -1;
-	if(hc_get(f, index, &data, &len) < 0)
+	if(hc_getraw(f, index, &data, &len) < 0)
 		return -1;
 	cur.index = 2*index;
 	cur.size = len;
@@ -1964,7 +2062,7 @@ srvproof(HCFeed *f, uvlong index, HCNode *nodes, int max)
 			bi = sib.index / 2;
 			if(bi >= f->length)
 				return -1;
-			if(hc_get(f, bi, &data, &len) < 0)
+			if(hc_getraw(f, bi, &data, &len) < 0)
 				return -1;
 			sib.size = len;
 			datahash(sib.hash, data, len);
@@ -2018,7 +2116,7 @@ srvblock(PMChan *chan, HCFeed *f, uvlong req, uvlong fork, uvlong index)
 	body = mallocz(SMaxFrame, 1);
 	if(body == nil)
 		sysfatal("hypercore serve: %r");
-	if(index >= f->length || hc_get(f, index, &data, &len) < 0){
+	if(index >= f->length || hc_getraw(f, index, &data, &len) < 0){
 		o = putuint(body, req);
 		pm_send(chan, 4, body, o);	/* noData */
 		free(body);
@@ -2549,6 +2647,12 @@ fedhs(int fd, u8 *buf, int max, NStream *ns, int id)
 void*
 hx_feeddial(char *addr, u8 *key, char *err, int errlen)
 {
+	return hx_feeddial_enc(addr, key, nil, err, errlen);
+}
+
+void*
+hx_feeddial_enc(char *addr, u8 *key, u8 *enckey, char *err, int errlen)
+{
 	HXFed *c;
 	u8 seed[32], buf[1024];
 	uvlong deadline;
@@ -2581,6 +2685,8 @@ hx_feeddial(char *addr, u8 *key, char *err, int errlen)
 		goto fail;
 	}
 	hx_setup(&c->core, &c->pm, key, 1, c->ns.hash);
+	if(enckey != nil)
+		hx_set_encryption(&c->core, enckey);
 	pm_init(&c->pm, fedpmwrite, c, fedopen, fedmsg, nil);
 	hx_open(&c->core);
 	c->core.pump = fedpump;

@@ -24,6 +24,7 @@ class Publisher {
     prop string bseed;
     prop int64 version;
     prop string key;
+    prop string encKey;
     prop string mdir;
     prop string bdir;
     prop Seed seed;
@@ -36,6 +37,7 @@ class Publisher {
         bseed = bseedhex;
         version = 0;
         key = "";
+        encKey = "";
         mdir = "";
         bdir = "";
         serving = false;
@@ -89,6 +91,53 @@ class Publisher {
         mdir = m;
         bdir = b;
         return serve();
+    }
+
+    // Publish the next generation with Hypercore default encryption.  The
+    // first call generates the encryption key; later calls keep it, because
+    // the drive capability (key || encryption key) must stay stable.
+    method bool publishEnc(string srcdir, string manifest) {
+        string m;
+        string b;
+        string k;
+        string e;
+        int64 r;
+
+        version = version + 1;
+        m = dirFor("-meta-", version);
+        b = dirFor("-blob-", version);
+        r = hcpublishenc(srcdir, manifest, m, b, mseed, bseed, encKey);
+        if(r != 0) {
+            errmsg = "encrypted publish failed";
+            return false;
+        }
+        k = hckey(m);
+        e = hcencryptionkey(m);
+        if(e == nil || len(e) != 64) {
+            errmsg = "encrypted publish lost its encryption key";
+            return false;
+        }
+        if(key != "" && cmp(k, key) != 0) {
+            errmsg = "publish changed the drive key";
+            return false;
+        }
+        if(encKey != "" && cmp(e, encKey) != 0) {
+            errmsg = "publish changed the encryption key";
+            return false;
+        }
+        key = k;
+        encKey = e;
+        mdir = m;
+        bdir = b;
+        return serve();
+    }
+
+    // key || encryption key, the string a client passes to Swarm.open().
+    method string capability() {
+        if(encKey == "") {
+            return key;
+        }
+        return cat(key, encKey);
     }
 
     internal method bool serve() {

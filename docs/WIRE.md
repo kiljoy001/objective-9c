@@ -149,6 +149,38 @@ a libudx peer accepts it unchanged.  On dev9p a 2 MB read climbed
 1200 -> 1424 in eight probe acks with no losses; `o9hxmtu=1200` disables
 probing and the read still passes.
 
+## Encrypted drives
+
+An encrypted feed stores and replicates exactly what Node's default
+encryption produces.  Each stored block is eight bytes of blinded fork
+followed by the payload encrypted with XSalsa20.  The keys are derived from
+the feed key and the 32-byte encryption key:
+
+    blockKey   = BLAKE2b-256(DEFAULT_ENCRYPTION || feedKey || encryptionKey)
+    blinding   = BLAKE2b-256(blockKey)
+    nonce      = uint64le(index) || blinded-fork || zeros
+    stored     = XSalsa20(blinding, uint64le(fork)) || XSalsa20(blockKey, payload)
+
+`DEFAULT_ENCRYPTION` is namespace 5 of `BLAKE2b("hypercore")`.  The Merkle
+leaf hash and the signed tree hash cover the stored ciphertext (including
+the eight-byte prefix), so a peer with the feed key but not the encryption
+key can verify the whole log and cannot read one block.  Local caches and
+the persistent store hold ciphertext; plaintext exists only while a reader
+holds it, and `hc_get` allocates that copy.
+
+A **capability** is `feedKey || encryptionKey` (128 hex chars) for an
+encrypted drive, or the 64-char feed key for a public one.  `Swarm.open`,
+`hxdial`, `hxfeed`, and the swarm helper all accept either spelling.  The
+publisher keeps the encryption key in `enckey` (mode 0600) beside the feed
+secret, so appends and seeds load it without the caller repeating it;
+`hccapability(dir)` returns the string to hand to clients.
+
+Create/publish it with `hcnewenc(dir)` and
+`hcpublishenc(srcdir, man, metadir, blobdir, mseed, bseed, ekey)` (an empty
+`ekey` generates one), or `Publisher.publishEnc` in the stdlib.  Opening an
+encrypted directory with `hc_open` is enough for a seed: it reads `enckey`
+and serves ciphertext unchanged.
+
 ## Publishing a drive
 
 `hcpublish(srcdir, srcmanifest, metadir, blobdir, mseed, bseed)` turns a

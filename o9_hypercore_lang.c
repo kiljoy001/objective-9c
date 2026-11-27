@@ -176,6 +176,56 @@ o9_hc_create_seed(O9String *dir, O9String *seedhex)
 }
 
 vlong
+o9_hc_create_enc(O9String *dir)
+{
+	HCFeed *f;
+
+	if(dir == nil)
+		return -1;
+	if(hc_create_enc(&f, feeddir(dir)) < 0)
+		return -1;
+	hc_close(f);
+	return 0;
+}
+
+/* The capability is key || encryption key (64 or 128 hex chars). */
+O9String*
+o9_hc_capability(O9String *dir)
+{
+	HCFeed *f;
+	char hex[129];
+	int n;
+
+	if(dir == nil || hc_open(&f, feeddir(dir)) < 0)
+		return nil;
+	hexify(f->key, 32, hex);
+	n = 64;
+	if(f->enc){
+		hexify(f->enckey, 32, hex + 64);
+		n = 128;
+	}
+	hc_close(f);
+	return o9_string_new(hex, n);
+}
+
+O9String*
+o9_hc_encryptionkey(O9String *dir)
+{
+	HCFeed *f;
+	char hex[65];
+
+	if(dir == nil || hc_open(&f, feeddir(dir)) < 0)
+		return nil;
+	if(!f->enc){
+		hc_close(f);
+		return nil;
+	}
+	hexify(f->enckey, 32, hex);
+	hc_close(f);
+	return o9_string_new(hex, 64);
+}
+
+vlong
 o9_hc_open_verify(O9String *dir)
 {
 	HCFeed *f;
@@ -241,6 +291,8 @@ o9_hc_bytelen(O9String *dir)
 	if(hc_open(&f, feeddir(dir)) < 0)
 		return -1;
 	n = f->bytelen;
+	if(f->enc && (uvlong)8 * f->length <= f->bytelen)
+		n -= (vlong)(8 * f->length);
 	hc_close(f);
 	return n;
 }
@@ -860,9 +912,17 @@ entfree(PubEntry *ents, int n)
 	free(ents);
 }
 
-vlong
-o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
-	O9String *blobdir, O9String *mseed, O9String *bseed)
+static int
+mkfeed(HCFeed **f, char *dir, uchar seed[32], uchar *enckey)
+{
+	if(enckey == nil)
+		return hc_create_seed(f, dir, seed);
+	return hc_create_seed_enc(f, dir, seed, enckey);
+}
+
+static vlong
+publish(O9String *srcdir, O9String *srcman, O9String *metadir,
+	O9String *blobdir, O9String *mseed, O9String *bseed, uchar *enckey)
 {
 	HCFeed *src, *meta, *blob;
 	PubEntry *ents;
@@ -898,12 +958,12 @@ o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 		fprint(2, "publish: manifest %d bytes: [%.*s]\n",
 			(int)strlen(m), (int)(strlen(m) < 120 ? strlen(m) : 120), m);
 
-	if(mkseed(seed, bseed) < 0 || hc_create_seed(&blob, feeddir(blobdir), seed) < 0){
+	if(mkseed(seed, bseed) < 0 || mkfeed(&blob, feeddir(blobdir), seed, enckey) < 0){
 		free(m);
 		hc_close(src);
 		return -1;
 	}
-	if(mkseed(seed, mseed) < 0 || hc_create_seed(&meta, feeddir(metadir), seed) < 0){
+	if(mkseed(seed, mseed) < 0 || mkfeed(&meta, feeddir(metadir), seed, enckey) < 0){
 		hc_close(blob);
 		free(m);
 		hc_close(src);
@@ -1083,4 +1143,32 @@ out:
 	hc_close(blob);
 	hc_close(src);
 	return ok ? 0 : -1;
+}
+
+vlong
+o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
+	O9String *blobdir, O9String *mseed, O9String *bseed)
+{
+	return publish(srcdir, srcman, metadir, blobdir, mseed, bseed, nil);
+}
+
+/*
+ * Publish with Hypercore default encryption on both the metadata and blob
+ * feeds.  An empty key generates one; either way the key lands in each feed
+ * directory, so hccapability(metadir) returns drive key || encryption key.
+ */
+vlong
+o9_hc_publish_enc(O9String *srcdir, O9String *srcman, O9String *metadir,
+	O9String *blobdir, O9String *mseed, O9String *bseed, O9String *ekey)
+{
+	uchar enckey[32];
+
+	if(ekey == nil || o9_string_len(ekey) == 0)
+		randombytes(enckey, 32);
+	else if(o9_string_len(ekey) != 64
+	|| hexparse(o9_string_data(ekey), enckey, 32) < 0){
+		werrstr("publish: encryption key is not 32 bytes of hex");
+		return -1;
+	}
+	return publish(srcdir, srcman, metadir, blobdir, mseed, bseed, enckey);
 }

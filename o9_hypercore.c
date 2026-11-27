@@ -34,6 +34,20 @@
 
 static uchar treens[32];
 static int treensready;
+static uchar defencns[32];
+static int defencready;
+
+/*
+ * Hypercore's default block encryption (lib/default-encryption.js):
+ * a per-feed key derived from (namespace, feed key, encryption key), an
+ * 8-byte blinded-fork prefix, and XSalsa20 with nonce = index || blinded
+ * fork.  A peer that has the feed key but not the encryption key can still
+ * verify the tree (the hash covers the ciphertext) and cannot read a block.
+ */
+enum {
+	EncPad = 8,
+	EncNonce = 24,
+};
 
 static void
 put64le(uchar *p, uvlong v)
@@ -133,6 +147,107 @@ inittreens(void)
 	buf[32] = 0;
 	crypto_blake2b(treens, 32, buf, 33);
 	treensready = 1;
+}
+
+static void
+initdefenc(void)
+{
+	uchar base[32], buf[33];
+
+	if(defencready)
+		return;
+	crypto_blake2b(base, 32, (uchar*)"hypercore", 9);
+	memmove(buf, base, 32);
+	buf[32] = 5;	/* DEFAULT_ENCRYPTION in caps.namespace('hypercore', 6) */
+	crypto_blake2b(defencns, 32, buf, 33);
+	defencready = 1;
+}
+
+static void
+feedkeys(HCFeed *f, uchar block[32], uchar blind[32])
+{
+	crypto_blake2b_ctx c;
+
+	if(!f->enc)
+		return;
+	initdefenc();
+	crypto_blake2b_init(&c, 32);
+	crypto_blake2b_update(&c, defencns, 32);
+	crypto_blake2b_update(&c, f->key, 32);
+	crypto_blake2b_update(&c, f->enckey, 32);
+	crypto_blake2b_final(&c, block);
+	crypto_blake2b(blind, 32, block, 32);
+}
+
+static int
+encblock(HCFeed *f, uvlong index, uchar *plain, uvlong n,
+	uchar **out, uvlong *outn)
+{
+	uchar block[32], blind[32], nonce[EncNonce], pad[EncPad], *b;
+
+	if(!f->enc){
+		b = mallocz(n + 1, 1);
+		if(b == nil && n != 0)
+			return -1;
+		if(n > 0)
+			memmove(b, plain, n);
+		*out = b;
+		*outn = n;
+		return 0;
+	}
+	feedkeys(f, block, blind);
+	put64le(pad, f->fork);
+	memset(nonce, 0, sizeof nonce);
+	put64le(nonce, index);
+	crypto_stream_xor(pad, pad, EncPad, nonce, blind);
+	memmove(nonce + EncPad, pad, EncPad);
+
+	b = mallocz(EncPad + n + 1, 1);
+	if(b == nil)
+		return -1;
+	memmove(b, pad, EncPad);
+	if(n > 0){
+		memmove(b + EncPad, plain, n);
+		crypto_stream_xor(b + EncPad, b + EncPad, n, nonce, block);
+	}
+	*out = b;
+	*outn = n + EncPad;
+	return 0;
+}
+
+static int
+decblock(HCFeed *f, uvlong index, uchar *cipher, uvlong n,
+	uchar **out, uvlong *outn)
+{
+	uchar block[32], blind[32], nonce[EncNonce], *b;
+
+	if(!f->enc){
+		b = mallocz(n + 1, 1);
+		if(b == nil && n != 0)
+			return -1;
+		if(n > 0)
+			memmove(b, cipher, n);
+		*out = b;
+		*outn = n;
+		return 0;
+	}
+	if(n < EncPad){
+		werrstr("encrypted block is shorter than its padding");
+		return -1;
+	}
+	feedkeys(f, block, blind);
+	USED(blind);
+	memset(nonce, 0, sizeof nonce);
+	put64le(nonce, index);
+	memmove(nonce + EncPad, cipher, EncPad);
+	b = mallocz(n - EncPad + 1, 1);
+	if(b == nil)
+		return -1;
+	if(n > EncPad)
+		crypto_stream_xor(b, cipher + EncPad, n - EncPad, nonce, block);
+	*out = b;
+	*outn = n - EncPad;
+	return 0;
 }
 
 static void
@@ -686,6 +801,51 @@ hc_create(HCFeed **fp, char *dir)
 	return hc_create_seed(fp, dir, seed);
 }
 
+static int
+writeenckey(HCFeed *f)
+{
+	char path[600], hex[65];
+
+	tohex(f->enckey, 32, hex);
+	pathjoin(path, sizeof path, f->dir, "enckey");
+	return writeallmode(path, (uchar*)hex, 64, 0600);
+}
+
+int
+hc_create_seed_enc(HCFeed **fp, char *dir, uchar seed[32], uchar enckey[32])
+{
+	HCFeed *f;
+
+	*fp = nil;
+	if(hc_create_seed(&f, dir, seed) < 0)
+		return -1;
+	f->enc = 1;
+	memmove(f->enckey, enckey, 32);
+	if(writeenckey(f) < 0){
+		hc_close(f);
+		return -1;
+	}
+	*fp = f;
+	return 0;
+}
+
+/*
+ * Create a feed whose stored blocks are Hypercore default-encrypted.  The
+ * encryption key is generated here and kept next to the secret: opening the
+ * directory later loads it, so the same publisher can append without being
+ * handed the key again.  Peers need it separately; it is the other half of
+ * the drive's read capability.
+ */
+int
+hc_create_enc(HCFeed **fp, char *dir)
+{
+	uchar seed[32], ek[32];
+
+	randombytes(seed, 32);
+	randombytes(ek, 32);
+	return hc_create_seed_enc(fp, dir, seed, ek);
+}
+
 int
 hc_create_seed(HCFeed **fp, char *dir, uchar seed[32])
 {
@@ -696,8 +856,7 @@ hc_create_seed(HCFeed **fp, char *dir, uchar seed[32])
 	if(access(dir, AEXIST) == 0){
 		werrstr("feed already exists: %s", dir);
 		return -1;
-	}
-	{
+	}	{
 		int dfd = create(dir, OREAD, DMDIR|0777);
 		if(dfd < 0)
 			return -1;
@@ -768,6 +927,18 @@ hc_open(HCFeed **fp, char *dir)
 		return -1;
 	}
 	free(key);
+	pathjoin(path, sizeof path, f->dir, "enckey");
+	f->enc = 0;
+	if(readall(path, &key, &n) == 0){
+		if(n < 64 || fromhex((char*)key, f->enckey, 32) < 0){
+			free(key);
+			free(f);
+			werrstr("feed encryption key is malformed");
+			return -1;
+		}
+		f->enc = 1;
+		free(key);
+	}
 	pathjoin(path, sizeof path, f->dir, "secret");
 	f->writable = 0;
 	if(readall(path, &sec, &n) == 0){
@@ -801,8 +972,14 @@ hc_blocklen(HCFeed *f, uvlong index, uvlong *n)
 {
 	if(index >= f->length)
 		return -1;
-	if(n != nil)
-		*n = f->blen[index];
+	if(n != nil){
+		if(f->enc){
+			if(f->blen[index] < EncPad)
+				return -1;
+			*n = f->blen[index] - EncPad;
+		} else
+			*n = f->blen[index];
+	}
 	return 0;
 }
 
@@ -836,29 +1013,35 @@ int
 hc_append(HCFeed *f, uchar *data, uvlong n, uvlong *index)
 {
 	char path[600];
+	uchar rec[16], nodes[48*65], *stored;
+	uvlong off, depth, offset, sib, sn;
+	HCNode leaf, p, a, b;
+	int nnew, start, i;
 
 	if(!f->writable){
 		werrstr("feed is read-only (missing secret)");
 		return -1;
 	}
-	uchar rec[16], nodes[48*65];
-	uvlong off, depth, offset, sib;
-	HCNode leaf, p, a, b;
-	int nnew, start, i;
-
 	off = f->bytelen;
+	if(encblock(f, f->length, data, n, &stored, &sn) < 0)
+		return -1;
 	pathjoin(path, sizeof path, f->dir, "data");
-	if(appendall(path, data, n) < 0)
+	if(appendall(path, stored, sn) < 0){
+		free(stored);
 		return -1;
+	}
 	put64le(rec, off);
-	put64le(rec + 8, n);
+	put64le(rec + 8, sn);
 	pathjoin(path, sizeof path, f->dir, "blocks");
-	if(appendall(path, rec, 16) < 0)
+	if(appendall(path, rec, 16) < 0){
+		free(stored);
 		return -1;
+	}
 
 	leaf.index = 2 * f->length;
-	leaf.size = n;
-	leafhash(data, n, leaf.hash);
+	leaf.size = sn;
+	leafhash(stored, sn, leaf.hash);
+	free(stored);
 	if(addnode(f, &leaf) == nil)
 		return -1;
 	if(addroot(f, &leaf) < 0)
@@ -913,10 +1096,10 @@ hc_append(HCFeed *f, uchar *data, uvlong n, uvlong *index)
 		f->boff = bo;
 		f->blen = bl;
 		f->boff[f->length] = off;
-		f->blen[f->length] = n;
+		f->blen[f->length] = sn;
 	}
 	f->length++;
-	f->bytelen += n;
+	f->bytelen += sn;
 	treehash(f->roots, f->nroots, f->treehash);
 	signhead(f);
 	if(savehead(f) < 0)
@@ -927,9 +1110,28 @@ hc_append(HCFeed *f, uchar *data, uvlong n, uvlong *index)
 }
 
 int
-hc_get(HCFeed *f, uvlong index, uchar **data, uvlong *n)
+hc_getraw(HCFeed *f, uvlong index, uchar **data, uvlong *n)
 {
 	return readblock(f, index, data, n);
+}
+
+int
+hc_get(HCFeed *f, uvlong index, uchar **data, uvlong *n)
+{
+	uchar *raw, *plain;
+	uvlong rn, pn;
+
+	if(readblock(f, index, &raw, &rn) < 0)
+		return -1;
+	if(decblock(f, index, raw, rn, &plain, &pn) < 0){
+		free(raw);
+		return -1;
+	}
+	free(raw);
+	*data = plain;
+	if(n != nil)
+		*n = pn;
+	return 0;
 }
 
 int

@@ -27,6 +27,8 @@
 
 enum { MaxStream = 64 };
 
+static int capability(O9String*, uchar*, uchar*, int*);
+
 static NStream *streams[MaxStream];
 
 static int
@@ -392,18 +394,19 @@ gethyper(vlong h)
 
 /* hxdial(addr, drivekeyhex) -> handle, or -1 with hxerr(). */
 vlong
-o9_hx_dial(O9String *addr, O9String *keyhex)
+o9_hx_dial(O9String *addr, O9String *cap)
 {
-	uchar key[32];
+	uchar key[32], enc[32];
 	HXHyper *s;
-	int i;
+	int i, hasenc;
 
-	if(addr == nil || keyhex == nil){
+	if(addr == nil || cap == nil){
 		snprint(hyperrlast, sizeof hyperrlast, "hyper: missing address or key");
 		return -1;
 	}
-	if(fromhex(o9_string_data(keyhex), key, sizeof key) != 32){
-		snprint(hyperrlast, sizeof hyperrlast, "hyper: drive key is not 32 bytes of hex");
+	if(capability(cap, key, enc, &hasenc) < 0){
+		snprint(hyperrlast, sizeof hyperrlast,
+			"hyper: capability is not 32 (or 64) bytes of hex");
 		return -1;
 	}
 	s = mallocz(sizeof *s, 1);
@@ -414,7 +417,7 @@ o9_hx_dial(O9String *addr, O9String *keyhex)
 		free(s);
 		return -1;
 	}
-	if(hcx_attach(s, key) < 0){
+	if(hcx_attach_enc(s, key, hasenc ? enc : nil) < 0){
 		snprint(hyperrlast, sizeof hyperrlast, "%s", s->err);
 		hcx_close(s);
 		free(s);
@@ -562,7 +565,7 @@ static void **swarms;		/* Conn *, nil is free */
 static QLock **swarmio;		/* per-slot I/O lock (never moved) */
 static int *swarmuse;		/* in flight, table lock */
 static int *swarmclosing;	/* close asked, users remain */
-static char (*swarmkey)[65];
+static char (*swarmkey)[129];
 static int *swarmref;
 static int nswarm, cswarm;
 static char swarmerr[256];
@@ -583,7 +586,7 @@ swarmroom(void)
 {
 	void **s;
 	QLock **io;
-	char (*k)[65];
+	char (*k)[129];
 	int *r, *u, *cl;
 	int i, n;
 
@@ -743,26 +746,59 @@ swarmstartticker(void)
  * dedupe=0 always makes a new one, starting from peer `first` in the DHT
  * result, which is what a peer pool needs.
  */
-static vlong
-swarmopenat(O9String *keyhex, vlong first, int dedupe)
+/*
+ * A capability is the 32-byte drive key, optionally followed by the
+ * 32-byte default-encryption key.  The same spelling is accepted everywhere
+ * a drive key is: 64 hex chars for a public drive, 128 for an encrypted one.
+ */
+static int
+capability(O9String *cap, uchar key[32], uchar enc[32], int *hasenc)
 {
-	uchar key[32];
-	char canon[65], err[256];
-	void *conn;
-	int i;
+	char *h;
+	int n;
 
-	if(keyhex == nil){
-		snprint(swarmerr, sizeof swarmerr, "swarm: no drive key");
+	*hasenc = 0;
+	if(cap == nil)
+		return -1;
+	h = o9_string_data(cap);
+	n = o9_string_len(cap);
+	if(n == 64){
+		if(fromhex(h, key, 32) != 32)
+			return -1;
+		return 0;
+	}
+	if(n == 128){
+		if(fromhex(h, key, 32) != 32 || fromhex(h + 64, enc, 32) != 32)
+			return -1;
+		*hasenc = 1;
+		return 0;
+	}
+	return -1;
+}
+
+static vlong
+swarmopenat(O9String *cap, vlong first, int dedupe)
+{
+	uchar key[32], enc[32];
+	char canon[129], err[256];
+	void *conn;
+	int i, hasenc, n;
+
+	if(capability(cap, key, enc, &hasenc) < 0){
+		snprint(swarmerr, sizeof swarmerr,
+			"swarm: drive capability is not 32 (or 64) bytes of hex");
 		return -1;
 	}
-	if(fromhex(o9_string_data(keyhex), key, sizeof key) != 32){
-		snprint(swarmerr, sizeof swarmerr, "swarm: drive key is not 32 bytes of hex");
-		return -1;
-	}
-	/* One spelling per key, so "AB.." and "ab.." share a drive. */
+	/* One spelling per capability, so case and duplicates share a drive. */
 	for(i = 0; i < 32; i++)
 		snprint(canon + 2*i, 3, "%02x", key[i]);
-	canon[64] = 0;
+	n = 64;
+	if(hasenc){
+		for(i = 0; i < 32; i++)
+			snprint(canon + 64 + 2*i, 3, "%02x", enc[i]);
+		n = 128;
+	}
+	canon[n] = 0;
 
 	qlock(&swarmopen);
 	qlock(&swarmlk);
@@ -792,7 +828,9 @@ swarmopenat(O9String *keyhex, vlong first, int dedupe)
 
 	err[0] = 0;
 	swarm_setyield(swarmyielddrives, nil);
-	if(first != 0)
+	if(hasenc)
+		conn = swarm_connect_at_enc(key, enc, (int)first, err, sizeof err);
+	else if(first != 0)
 		conn = swarm_connect_at(key, (int)first, err, sizeof err);
 	else
 		conn = swarm_connect(key, err, sizeof err);
@@ -1457,18 +1495,19 @@ o9_hx_seederr(void)
 }
 
 vlong
-o9_hx_feed(O9String *addr, O9String *keyhex)
+o9_hx_feed(O9String *addr, O9String *cap)
 {
-	uchar key[32];
+	uchar key[32], enc[32];
 	void *c;
-	int i;
+	int i, hasenc;
 
-	if(addr == nil || keyhex == nil){
+	if(addr == nil || cap == nil){
 		snprint(feederr, sizeof feederr, "feed: missing address or key");
 		return -1;
 	}
-	if(fromhex(o9_string_data(keyhex), key, sizeof key) != 32){
-		snprint(feederr, sizeof feederr, "feed: key is not 32 bytes of hex");
+	if(capability(cap, key, enc, &hasenc) < 0){
+		snprint(feederr, sizeof feederr,
+			"feed: capability is not 32 (or 64) bytes of hex");
 		return -1;
 	}
 	for(i = 0; i < MaxFeed; i++)
@@ -1478,7 +1517,8 @@ o9_hx_feed(O9String *addr, O9String *keyhex)
 		snprint(feederr, sizeof feederr, "feed: too many open feeds");
 		return -1;
 	}
-	c = hx_feeddial(o9_string_data(addr), key, feederr, sizeof feederr);
+	c = hx_feeddial_enc(o9_string_data(addr), key, hasenc ? enc : nil,
+		feederr, sizeof feederr);
 	if(c == nil)
 		return -1;
 	feeds[i] = c;

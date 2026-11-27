@@ -42,6 +42,23 @@ unsat  UDX sack:   Hdr + 8*nsack <= n
 unsat  getbytes:   l <= n-m -> the slice [m, m+l) stays in [0, n)
 ```
 
+## Z3 — `formal/z3/encryption.smt2`
+
+The default-encryption nonce is `uint64le(index) || blinded-fork`.  Every
+block of a feed uses the same block key, so the prefix must be unique for
+every block:
+
+```
+unsat  different index -> different nonce, for any fork bytes
+unsat  same index, different fork -> different blinded fork
+unsat  XOR with the blinding key is injective on 64 bits
+sat    index-only nonce: a reorg rewriting the index reuses it
+```
+
+The last block is the counterexample that makes the eight-byte fork blinding
+load-bearing.  The proof says nothing about XSalsa20 or BLAKE2b themselves;
+it proves the uniqueness precondition those primitives need.
+
 ## TLA+ — `formal/tla/`
 
 | module | model | property |
@@ -51,6 +68,7 @@ unsat  getbytes:   l <= n-m -> the slice [m, m+l) stays in [0, n)
 | `Udx.tla` | `sent`/`ack`, bounded out-of-order set, in-order delivery | `ack ≤ sent`, `delivered = 0..ack-1`, `ooo` inside the window, `Card(ooo) ≤ Bound` |
 | `SeedSessions.tla` | one vs many concurrent seed sessions, `request ~> served` | `AtMostServers`; liveness when `Servers ≥ |Peers|` (the code defaults to 8, `o9hxmaxsessions`, max 64) or a deadline forces the holder out |
 | `P9Auth.tla` | 9P attach/version/clunk/read, mutating requests refused | `ReadOnly`, `NoAuth`, `FidHeld` (one `Fs` per connection) |
+| `EncryptedDrive.tla` | public feed key syncs ciphertext; decryption gated by the encryption key | `NoPlainWithoutKey`, `NoPlainBeforeSync` |
 
 The `*Bad` / `*Shared` configs are the pre-fix or alternative condition; TLC
 finds the failure, which is what makes the guard or the isolation
@@ -60,6 +78,7 @@ load-bearing rather than decorative:
 ProtomuxBad.cfg     ->  Invariant IdBounded is violated
 UdxBad.cfg          ->  Invariant OOOBounded is violated
 P9AuthShared.cfg    ->  Invariant FidHeld is violated
+EncryptedDriveBad.cfg -> Invariant NoPlainWithoutKey is violated
 SeedSessionsBad.cfg ->  Temporal properties were violated
 ```
 
@@ -84,9 +103,11 @@ invariants are unaffected.
 - The TLA+ modules are abstractions, checked for the finite constants in
   the `.cfg` files.  There is no machine-checked refinement from these
   models to the C implementation.
-- Liveness of UDX retransmission (a lossy path, fair delivery assumed) and
-  cryptographic correctness are out of scope.  `docs/SECURITY.md` evaluates
-  the seed-admission and 9P results.
+- Liveness of UDX retransmission (a lossy path, fair delivery assumed) is
+  out of scope.  The encryption proof covers nonce uniqueness, not the
+  secrecy of XSalsa20/BLAKE2b; those remain assumptions, as does the
+  correctness of the C calls into libsodium-compatible primitives.
+  `docs/SECURITY.md` evaluates the seed-admission and 9P results.
 
 
 ## CI proof gate

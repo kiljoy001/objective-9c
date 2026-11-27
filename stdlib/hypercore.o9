@@ -51,6 +51,20 @@ class Feed {
         return hcnewseed(dir, seedHex);
     }
 
+    // A feed whose stored blocks are Hypercore default-encrypted.
+    method int64 createEncrypted() {
+        return hcnewenc(dir);
+    }
+
+    // key || encryption key for an encrypted feed; key alone otherwise.
+    method string capability() {
+        return hccapability(dir);
+    }
+
+    method string encryptionKey() {
+        return hcencryptionkey(dir);
+    }
+
     method int64 open() {
         return hcopen(dir);
     }

@@ -193,6 +193,7 @@ static Builtin builtins[] = {
     {"hxswarmrange","o9_hx_swarmrange",   4, "string", {"int64", "string", "int64", "int64"}},
     {"hxswarmpar", "o9_hx_swarmpar",      5, "string", {"int64", "string", "int64", "int64", "int64"}},
     {"hcpublish", "o9_hc_publish",        6, "int64",  {"string", "string", "string", "string", "string", "string"}},
+    {"hcpublishenc", "o9_hc_publish_enc", 7, "int64",  {"string", "string", "string", "string", "string", "string", "string"}},
     {"hxseedserve","o9_hx_seedserve",     2, "int64",  {"string", "string"}},
     {"hxseeddrive","o9_hx_seeddrive",     3, "int64",  {"string", "string", "string"}},
     {"hxseednet", "o9_hx_seednet",        2, "int64",  {"string", "string"}},
@@ -212,6 +213,9 @@ static Builtin builtins[] = {
     /* Hypercore feed + Tabula drive */
     {"hcnew",     "o9_hc_create",       1, "int64",  {"string", nil}},
     {"hcnewseed", "o9_hc_create_seed",  2, "int64",  {"string", "string"}},
+    {"hcnewenc",  "o9_hc_create_enc",   1, "int64",  {"string", nil}},
+    {"hccapability","o9_hc_capability", 1, "string", {"string", nil}},
+    {"hcencryptionkey","o9_hc_encryptionkey", 1, "string", {"string", nil}},
     {"hcopen",    "o9_hc_open_verify",  1, "int64",  {"string", nil}},
     {"hcappend",  "o9_hc_append",       2, "int64",  {"string", "string"}},
     {"hcget",     "o9_hc_get",          2, "string", {"string", "int64"}},

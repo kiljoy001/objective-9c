@@ -172,12 +172,18 @@ fail:
 int
 hcx_attach(HXHyper *h, u8 *drivekey)
 {
+	return hcx_attach_enc(h, drivekey, nil);
+}
+
+int
+hcx_attach_enc(HXHyper *h, u8 *drivekey, u8 *enckey)
+{
 	u8 blobkey[32], mk[32];
 	PMChan *pc;
 	int tries;
 
 	memmove(h->drivekey, drivekey, 32);
-	hdv_setup(&h->drive, &h->pm, drivekey, nil, h->ns.hash);
+	hdv_setup_enc(&h->drive, &h->pm, drivekey, nil, h->ns.hash, enckey);
 	h->drive.meta.pump = pumpcb;
 	h->drive.meta.pumpctx = h;
 	hx_open(&h->drive.meta);
@@ -214,6 +220,8 @@ hcx_attach(HXHyper *h, u8 *drivekey)
 	}
 
 	hx_setup(&h->drive.blob, &h->pm, blobkey, 1, h->ns.hash);
+	if(h->drive.enc)
+		hx_set_encryption(&h->drive.blob, h->drive.enckey);
 	h->drive.blob.pump = pumpcb;
 	h->drive.blob.pumpctx = h;
 	pc = pm_pending(&h->pm, h->drive.blob.discovery, 32);

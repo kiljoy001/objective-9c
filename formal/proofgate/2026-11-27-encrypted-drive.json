@@ -1,0 +1,27 @@
+{
+  "files": [
+    "formal/z3/encryption.smt2",
+    "formal/tla/EncryptedDrive.tla",
+    "formal/tla/EncryptedDrive.cfg",
+    "formal/tla/EncryptedDriveBad.cfg"
+  ],
+  "queries": [
+    {"category": "proof_textbooks", "q": "nonce reuse two-time pad stream cipher"},
+    {"category": "proof_textbooks", "q": "injective function XOR bijection"},
+    {"category": "z3_tla_docs", "q": "bitvector distinct concat equality"},
+    {"category": "z3_tla_docs", "q": "invariant definition always true every step"}
+  ],
+  "hits": [
+    {"category": "proof_textbooks", "title": "Discrete Mathematics: An Open Introduction (4th ed.) - Oscar Levin", "part": 179},
+    {"category": "z3_tla_docs", "title": "The Z3 Guide - Microsoft Research", "part": 527},
+    {"category": "z3_tla_docs", "title": "Specifying Systems: The TLA+ Language and Tools - Leslie Lamport", "part": 604}
+  ],
+  "none": [
+    {"category": "proof_textbooks", "q": "nonce reuse two-time pad stream cipher", "reason": "the corpus has no direct stream-cipher nonce-reuse lemma; the uniqueness obligation is encoded in bit-vectors instead"}
+  ],
+  "verified": [
+    "formal/z3/encryption.smt2",
+    "formal/tla/EncryptedDrive.cfg",
+    "formal/tla/EncryptedDriveBad.cfg"
+  ]
+}

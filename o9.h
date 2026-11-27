@@ -378,6 +378,9 @@ extern O9String* o9_digest(O9String *msg);
 /* Hypercore feed + Tabula drive */
 extern vlong     o9_hc_create(O9String *dir);
 extern vlong     o9_hc_create_seed(O9String *dir, O9String *seedhex);
+extern vlong     o9_hc_create_enc(O9String *dir);
+extern O9String* o9_hc_capability(O9String *dir);
+extern O9String* o9_hc_encryptionkey(O9String *dir);
 extern vlong     o9_hc_open_verify(O9String *dir);
 extern vlong     o9_hc_append(O9String *dir, O9String *data);
 extern O9String* o9_hc_get(O9String *dir, vlong index);
@@ -437,6 +440,9 @@ extern O9String* o9_hx_swarmrange(vlong h, O9String *path, vlong off, vlong len)
 extern O9String* o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len, vlong chunk);
 extern vlong o9_hc_publish(O9String *srcdir, O9String *srcman,
 	O9String *metadir, O9String *blobdir, O9String *mseed, O9String *bseed);
+extern vlong o9_hc_publish_enc(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *mseed, O9String *bseed,
+	O9String *ekey);
 extern vlong o9_hx_seedserve(O9String *dir, O9String *addr);
 extern vlong o9_hx_seeddrive(O9String *metadir, O9String *blobdir, O9String *addr);
 extern vlong o9_hx_seednet(O9String *metadir, O9String *blobdir);
@@ -450,6 +456,9 @@ extern O9String* o9_hx_feederr(vlong h);
 extern vlong o9_hx_feedclose(vlong h);
 extern vlong o9_hc_publish(O9String *srcdir, O9String *srcman,
 	O9String *metadir, O9String *blobdir, O9String *mseed, O9String *bseed);
+extern vlong o9_hc_publish_enc(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *mseed, O9String *bseed,
+	O9String *ekey);
 extern vlong o9_hx_seedserve(O9String *dir, O9String *addr);
 extern vlong o9_hx_seeddrive(O9String *metadir, O9String *blobdir, O9String *addr);
 extern vlong o9_hx_seednet(O9String *metadir, O9String *blobdir);

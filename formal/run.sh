@@ -18,6 +18,15 @@ else
 	fail=1
 fi
 
+out=$(z3 -smt2 "$here/z3/encryption.smt2" | grep -E '^(sat|unsat)$' | tr '\n' ' ')
+want='unsat unsat unsat sat '
+if [ "$out" = "$want" ]; then
+	note 'z3: encryption nonce uniqueness 3 proved, 1 expected collision'
+else
+	note "z3: UNEXPECTED encryption sequence: $out"
+	fail=1
+fi
+
 # ---- TLC -------------------------------------------------------------------
 if [ ! -f "$jar" ]; then
 	note "tlc: missing $jar (set TLA2TOOLS_JAR)"
@@ -63,9 +72,11 @@ check_ok Udx      -config Udx.cfg      Udx.tla
 check_ok SeedSessions -config SeedSessions.cfg SeedSessions.tla
 check_ok SeedSessionsDeadline -config SeedSessionsDeadline.cfg SeedSessions.tla
 check_ok P9Auth   -config P9Auth.cfg   P9Auth.tla
+check_ok EncryptedDrive -config EncryptedDrive.cfg EncryptedDrive.tla
 check_violation ProtomuxBad IdBounded  -config ProtomuxBad.cfg Protomux.tla
 check_violation UdxBad      OOOBounded -config UdxBad.cfg      Udx.tla
 check_violation P9AuthShared FidHeld   -config P9AuthShared.cfg P9Auth.tla
+check_violation EncryptedDriveBad NoPlainWithoutKey -config EncryptedDriveBad.cfg EncryptedDrive.tla
 check_temporal  SeedSessionsBad        -config SeedSessionsBad.cfg SeedSessions.tla
 
 if [ "$fail" -ne 0 ]; then

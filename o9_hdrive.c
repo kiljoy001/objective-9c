@@ -80,9 +80,32 @@ jint(u8 *b, int n, char *name, long long *v)
 void
 hdv_setup(HXDrive *d, PM *pm, u8 *key, u8 *blobkey, u8 hash[64])
 {
+	hdv_setup_enc(d, pm, key, blobkey, hash, nil);
+}
+
+void
+hdv_setup_enc(HXDrive *d, PM *pm, u8 *key, u8 *blobkey, u8 hash[64],
+	u8 *enckey)
+{
+	d->enc = 0;
+	memset(d->enckey, 0, sizeof d->enckey);
+	if(enckey != nil){
+		memmove(d->enckey, enckey, 32);
+		d->enc = 1;
+	}
 	hx_setup(&d->meta, pm, key, 1, hash);
+	if(d->enc)
+		hx_set_encryption(&d->meta, d->enckey);
 	if(blobkey != nil)
-		hx_setup(&d->blob, pm, blobkey, 1, hash);
+		hdv_setupblob(d, pm, blobkey, hash);
+}
+
+void
+hdv_setupblob(HXDrive *d, PM *pm, u8 *blobkey, u8 hash[64])
+{
+	hx_setup(&d->blob, pm, blobkey, 1, hash);
+	if(d->enc)
+		hx_set_encryption(&d->blob, d->enckey);
 }
 
 void

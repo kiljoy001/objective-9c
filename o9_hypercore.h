@@ -15,6 +15,8 @@ struct HCFeed {
 	uchar	key[32];
 	uchar	seckey[64];
 	uchar	discovery[32];
+	uchar	enckey[32];	/* default-encryption capability, if enc */
+	int	enc;
 	uchar	treehash[32];
 	uchar	signature[64];
 	uvlong	length;
@@ -34,12 +36,18 @@ struct HCFeed {
 /* create/load/close */
 int	hc_create(HCFeed **f, char *dir);
 int	hc_create_seed(HCFeed **f, char *dir, uchar seed[32]);
+int	hc_create_seed_enc(HCFeed **f, char *dir, uchar seed[32],
+		uchar enckey[32]);
+int	hc_create_enc(HCFeed **f, char *dir);
 int	hc_open(HCFeed **f, char *dir);
 void	hc_close(HCFeed *f);
 
 /* feed operations */
 int	hc_append(HCFeed *f, uchar *data, uvlong n, uvlong *index);
 int	hc_get(HCFeed *f, uvlong index, uchar **data, uvlong *n);
+/* Stored bytes: ciphertext (+8-byte blinded fork padding) on an encrypted
+ * feed, plaintext otherwise.  This is what goes on the wire. */
+int	hc_getraw(HCFeed *f, uvlong index, uchar **data, uvlong *n);
 int	hc_blocklen(HCFeed *f, uvlong index, uvlong *n);
 int	hc_blockhash(HCFeed *f, uvlong index, uchar out[32]);
 int	hc_verify(HCFeed *f);

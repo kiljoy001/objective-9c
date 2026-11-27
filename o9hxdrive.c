@@ -270,19 +270,22 @@ openfail(int fd, char *msg)
 }
 
 static int
-openslot(int fd, char *keyhex)
+openslot(int fd, char *caphex)
 {
-	uchar key[32];
+	uchar key[32], enc[32];
 	char err[256];
 	void *conn;
-	int i;
+	int i, hasenc, n;
 
-	if(hex2bin(keyhex, key, 32) < 0){
-		openfail(fd, "bad drive key");
+	n = caphex != nil ? strlen(caphex) : 0;
+	hasenc = n == 128;
+	if((n != 64 && n != 128) || hex2bin(caphex, key, 32) < 0
+	|| (hasenc && hex2bin(caphex + 64, enc, 32) < 0)){
+		openfail(fd, "bad drive capability");
 		return -1;
 	}
 	swarm_setyield(yielddrives, nil);
-	conn = swarm_connect(key, err, sizeof err);
+	conn = swarm_connect_enc(key, hasenc ? enc : nil, err, sizeof err);
 	swarm_setyield(nil, nil);
 	if(conn == nil){
 		openfail(fd, err[0] != 0 ? err : "no reachable peer");
@@ -486,9 +489,17 @@ main(int argc, char **argv)
 		exits("write");
 	if(argc == 2){
 		/* For hand testing: connect now, then answer on slot 0. */
-		if(hex2bin(argv[1], key, 32) < 0)
-			exits("bad drive key");
-		conn = swarm_connect(key, err, sizeof err);
+		{
+			int hn = strlen(argv[1]);
+			uchar enc[32];
+
+			if((hn != 64 && hn != 128)
+			|| hex2bin(argv[1], key, 32) < 0
+			|| (hn == 128 && hex2bin(argv[1] + 64, enc, 32) < 0))
+				exits("bad drive capability");
+			conn = swarm_connect_enc(key, hn == 128 ? enc : nil,
+				err, sizeof err);
+		}
 		if(conn == nil){
 			n = strlen(err);
 			if(put32(1, n) == 0)

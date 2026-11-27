@@ -62,6 +62,8 @@ struct Conn {
 	PM	pm;
 	HXDrive	drive;
 	Punch	punch;
+	u8	enckey[32];
+	int	enc;
 	int	haspunch;
 	uvlong	peerudx;
 	uint	localid;
@@ -898,7 +900,8 @@ opendrive(Conn *c, u8 *drivekey, char *err, int errlen)
 	int tries, compat;
 	uvlong deadline;
 
-	hdv_setup(&c->drive, &c->pm, drivekey, nil, c->no.h);
+	hdv_setup_enc(&c->drive, &c->pm, drivekey, nil, c->no.h,
+		c->enc ? c->enckey : nil);
 	c->drive.meta.pump = hcpump;
 	c->drive.meta.pumpctx = c;
 	hx_open(&c->drive.meta);
@@ -958,6 +961,8 @@ opendrive(Conn *c, u8 *drivekey, char *err, int errlen)
 		hx_manifest_key(blobkey, &cm);
 	}
 	hx_setup(&c->drive.blob, &c->pm, blobkey, 1, c->no.h);
+	if(c->drive.enc)
+		hx_set_encryption(&c->drive.blob, c->drive.enckey);
 	c->drive.blob.pump = hcpump;
 	c->drive.blob.pumpctx = c;
 	if(compat)
@@ -1016,7 +1021,19 @@ swarm_connect(u8 *drivekey, char *err, int errlen)
 }
 
 void*
+swarm_connect_enc(u8 *drivekey, u8 *enckey, char *err, int errlen)
+{
+	return swarm_connect_at_enc(drivekey, enckey, 0, err, errlen);
+}
+
+void*
 swarm_connect_at(u8 *drivekey, int first, char *err, int errlen)
+{
+	return swarm_connect_at_enc(drivekey, nil, first, err, errlen);
+}
+
+void*
+swarm_connect_at_enc(u8 *drivekey, u8 *enckey, int first, char *err, int errlen)
 {
 	Conn *c;
 	Punch *p;
@@ -1032,6 +1049,10 @@ swarm_connect_at(u8 *drivekey, int first, char *err, int errlen)
 	if(c == nil){
 		snprint(err, errlen, "swarm: %r");
 		return nil;
+	}
+	if(enckey != nil){
+		memmove(c->enckey, enckey, 32);
+		c->enc = 1;
 	}
 	/*
 	 * Punching is probabilistic: a NAT mapping that fails now can work a

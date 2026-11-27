@@ -16,5 +16,6 @@ int crypto_scalarmult_ed25519_noclamp(u8 *q, const u8 *n, const u8 *p);
 int crypto_scalarmult_ed25519(u8 *q, const u8 *sk, const u8 *p);
 int crypto_secretbox(u8 *c, const u8 *m, u64 d, const u8 *n, const u8 *k);
 int crypto_secretbox_open(u8 *m, const u8 *c, u64 d, const u8 *n, const u8 *k);
+int crypto_stream_xor(u8 *c, const u8 *m, u64 d, const u8 *n, const u8 *k);
 
 #endif

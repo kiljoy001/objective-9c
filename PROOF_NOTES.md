@@ -115,3 +115,40 @@ therefore still covers the specs, and
 `python3 formal/check_gate.py --all --no-run` passes.  The new
 `stdlib/e2e_drive_conc.o9` exercises two independent connections
 (`hxswarmat`, dedupe off) against one seed; both read 600 000 bytes.
+
+### 2026-11-27 — encrypted drive capability (nonce uniqueness)
+
+New obligations: `formal/z3/encryption.smt2` (the 16-byte nonce prefix
+`index || blinded-fork` is unique per block) and
+`formal/tla/EncryptedDrive.tla` (plaintext only for a key holder, and only
+after syncing ciphertext).  Retrieval before writing:
+
+1. `proof_textbooks` `nonce reuse two-time pad stream cipher` — **no
+   hits**; the corpus has no direct stream-cipher nonce-reuse lemma.
+2. `proof_textbooks` `injective function XOR bijection` → *Discrete
+   Mathematics: An Open Introduction (4th ed.)*, Levin, Part 179 —
+   **used** for "XOR with a fixed key is a bijection", the step that makes
+   the blinded fork injective.
+3. `proof_textbooks` `bit-vector reasoning nonce uniqueness injective
+   encoding` — **no hits**; the arithmetic is small enough for the `BitVec`
+   solver directly.
+4. `z3_tla_docs` `bitvector distinct concat equality` → *The Z3 Guide*,
+   Part 527 — **used** for the `concat`/`bvxor` encoding and the
+   `(check-sat)`-by-refutation form.
+5. `z3_tla_docs` `invariant definition always true every step` →
+   *Specifying Systems*, Lamport, Part 604 — **used** for the invariant
+   style in `EncryptedDrive.tla`.
+6. `z3_tla_docs` `TLA+ invariant confidentiality attacker never learns
+   secret` → *Learn TLA+*, Wayne, Part 75 — **used** as a cross-check on
+   the invariant wording (the model proves the key guard, not the cipher).
+
+Repository search: `grep -rniE "nonce|encrypt|secret|cipher" formal`
+found only the pre-existing ciphertext bound in `bounds.smt2`; no existing
+lemma encoded a nonce prefix.
+
+Results: `z3 -smt2 formal/z3/encryption.smt2` gives
+`unsat unsat unsat sat` (three proofs, the index-only collision witness).
+TLC: `EncryptedDrive.cfg` has no error; `EncryptedDriveBad.cfg` violates
+`NoPlainWithoutKey` as intended.  `formal/run.sh` PASS.
+Scope: the proof is the uniqueness precondition, not secrecy of XSalsa20
+or BLAKE2b; those remain assumptions (recorded in `formal/README.md`).

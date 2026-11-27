@@ -10,7 +10,9 @@ policy is, and which liveness properties hold.
   holepunch, XX for the secret stream.  Everything after the handshake is
   attacker-controlled.
 - The read capability is the drive key and its discovery key/topic.  A peer
-  that knows them can request blocks; there is no per-peer ACL.
+  that knows them can request blocks; there is no per-peer ACL.  For an
+  encrypted drive the capability is the drive key plus the 32-byte
+  encryption key (section 2).
 - The seed is public by design: `seednet_serve` answers any DHT handshake
   for the topic and then serves Hypercore sync over UDX.
 - **No 9P listener is on the wire.**  The 9P code in `o9_hswarm.c` is not
@@ -24,11 +26,21 @@ policy is, and which liveness properties hold.
 |---|---|---|
 | DHT / holepunch | Noise IK against the peer's static key | topic membership only |
 | Hypercore sync | Noise XX, then `hx_onopen` compares the derived capability | the drive/discovery key is the capability |
+| Encrypted blocks | the tree and signature cover the ciphertext | the encryption key is the other half of the read capability |
 | File names | Hyperbee metadata inside the authenticated feed | none beyond read access |
 
 There is no username/password, token, or per-peer policy.  Possession of
 the key is the authorization to read, and the sync layer here is read-only,
 so there is no write to authorize.
+
+Encryption does not change discovery or authentication: the DHT topic is
+still derived from the feed key, so a peer without the encryption key can
+sync, verify the tree and signatures, and learn block lengths and the
+number of blocks -- and cannot read a byte.  There is no decryption oracle:
+a wrong key produces bytes that fail the Hyperbee/manifest parse, not an
+error that distinguishes "wrong key" from "corrupt content".  The
+publisher's `enckey` file is a local secret (mode 0600); seeds read it at
+open and serve ciphertext, so a seed never needs plaintext after publish.
 
 ### 9P server (`o9_hswarm.c`) — removed
 

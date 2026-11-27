@@ -69,6 +69,10 @@ struct HXCore {
 	u8	discovery[32];
 	u8	hash[64];
 	u8	hs[33];
+	u8	enckey[32];
+	int	enc;
+	u8	*plain;
+	int	plainlen;
 	int	initiator;
 	int	opened;
 	int	requested;
@@ -112,6 +116,7 @@ struct HXCore {
 };
 
 void	hx_setup(HXCore*, PM*, u8 *key, int initiator, u8 hash[64]);
+void	hx_set_encryption(HXCore*, u8 *enckey);
 void	hx_open(HXCore*);
 void	hx_prefetch(HXCore*, uvlong first, int count);
 void	hx_request_manifest(HXCore*);
@@ -134,6 +139,8 @@ int	hx_serve_udx(void *u, void *tx, void *rx, u8 hash[64],
 		struct HCFeed **feeds, int nfeeds, int *stop, char *err, int errlen);
 
 void*	hx_feeddial(char *addr, u8 *key, char *err, int errlen);
+void*	hx_feeddial_enc(char *addr, u8 *key, u8 *enckey, char *err, int errlen);
+void*	hx_feeddial_enc(char *addr, u8 *key, u8 *enckey, char *err, int errlen);
 int	hx_feedblock(void*, uvlong index, u8 **data, int *len);
 uvlong	hx_feedlen(void*);
 void	hx_feedclose(void*);
