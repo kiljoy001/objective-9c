@@ -60,11 +60,26 @@ localaddr(char *dir, char *out, int outlen)
 	return 0;
 }
 
+enum {
+	DefaultTcpConns = 64,
+	MaxTcpConnsLimit = 256,
+};
+
+/* Shared with connprocs; leaked on purpose so a proc that outlives
+ * seedtcp can still decrement it safely. */
+typedef struct ConnLimit ConnLimit;
+struct ConnLimit {
+	Lock	lk;
+	int	n;
+	int	max;
+};
+
 typedef struct ConnJob ConnJob;
 struct ConnJob {
 	int	fd;
 	HCFeed	*meta;
 	HCFeed	*blob;
+	ConnLimit *lim;
 };
 
 static void
@@ -80,15 +95,35 @@ connproc(void *v)
 	}else if(hx_serve(c->fd, c->meta, err, sizeof err) < 0)
 		fprint(2, "seed: %s\n", err);
 	close(c->fd);
+	if(c->lim != nil){
+		lock(&c->lim->lk);
+		c->lim->n--;
+		unlock(&c->lim->lk);
+	}
 	free(c);
 }
 
 static void
 seedtcp(SeedJob *j, HCFeed *meta, HCFeed *blob)
 {
-	char dir[64], ndir[64];
+	char dir[64], ndir[64], *v;
+	ConnLimit *lim;
+	long k;
 	int ctl, lfd, fd, cfd;
 
+	lim = mallocz(sizeof *lim, 1);
+	if(lim != nil){
+		lim->max = DefaultTcpConns;
+		v = getenv("o9hxmaxtcp");
+		if(v != nil && v[0] != '\0'){
+			k = strtoll(v, nil, 10);
+			if(k > 0)
+				lim->max = k > MaxTcpConnsLimit
+					? MaxTcpConnsLimit : k;
+		}
+		if(getenv("o9hxdebug") != nil)
+			fprint(2, "seed: max tcp connections %d\n", lim->max);
+	}
 	ctl = announce(j->want, dir);
 	if(ctl < 0){
 		seedfail(j, "announce");
@@ -123,15 +158,39 @@ seedtcp(SeedJob *j, HCFeed *meta, HCFeed *blob)
 		close(fd);
 		if(cfd < 0)
 			continue;
+		if(lim != nil){
+			lock(&lim->lk);
+			if(lim->n >= lim->max){
+				unlock(&lim->lk);
+				if(getenv("o9hxdebug") != nil)
+					fprint(2, "seed: tcp connection limit reached (%d)\n",
+						lim->max);
+				close(cfd);
+				continue;
+			}
+			lim->n++;
+			unlock(&lim->lk);
+		}
 		c = mallocz(sizeof *c, 1);
 		if(c == nil){
+			if(lim != nil){
+				lock(&lim->lk);
+				lim->n--;
+				unlock(&lim->lk);
+			}
 			close(cfd);
 			continue;
 		}
 		c->fd = cfd;
 		c->meta = meta;
 		c->blob = blob;
+		c->lim = lim;
 		if(hx_spawn(connproc, c, 32768, nil) < 0){
+			if(lim != nil){
+				lock(&lim->lk);
+				lim->n--;
+				unlock(&lim->lk);
+			}
 			close(cfd);
 			free(c);
 		}

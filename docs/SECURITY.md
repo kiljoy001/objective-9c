@@ -70,11 +70,10 @@ the same 600 000-byte file from both.
 
 ### TCP connection count
 
-`seedtcp` spawns one `connproc` per accepted connection and does not cap the
-number; the UDX side has `o9hxmaxsessions`.  A peer that opens many TCP
-connections can therefore exhaust procs.  That is the remaining
-resource-liveness gap (the per-connection work itself is bounded by the
-session deadline between frames).
+`seedtcp` spawns one `connproc` per accepted connection and caps the live
+count at `o9hxmaxtcp` (default 64, max 256).  Above the cap the accepted fd
+is closed, so a peer cannot exhaust procs; the per-connection work is also
+bounded by the session deadline between frames.
 
 ### UDX retransmission
 
@@ -118,6 +117,8 @@ starve a packet.  The TLA+ models assume fair delivery.
    out: `stdlib/hypercore.o9`, `stdlib/hyperdrive.o9` (`Remote`/`Swarm`)
    and `stdlib/publisher.o9`.  A private drive needs a capability the seed
    checks, not an unguessable path.
+5. **TCP connections are capped**: `o9hxmaxtcp` (default 64, max 256)
+   bounds live `connproc`s; over the cap the accepted fd is closed.
 
 ## 5. Formal evidence
 
