@@ -813,6 +813,8 @@ hx_sendreq(HXCore *h, uvlong index)
 		}
 	}
 	id = ++h->wantId;
+	if(h->dbg)
+		fprint(2, "hypercore: send %llud\n", index);
 	o = 0;
 	o += putuint(body + o, HXBlock);
 	o += putuint(body + o, id);
