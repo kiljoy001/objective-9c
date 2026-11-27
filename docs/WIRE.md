@@ -446,9 +446,15 @@ off range same: 0
   different views never share a block
 - pool reads use work-stealing workers, one per connection: a fast peer
   takes the next piece instead of being held to a fixed round-robin share
-- the block store is in memory and dies with the process; there is no
-  persistent block/bitfield store (the stdlib `DriveCache`/`BlockStore`
-  remain path/key-level file caches)
+- `o9hxcachedir` makes the block store persistent: blocks are written under
+  `<dir>/<discovery-hex>/blk-<fork>-<length>-<root>-<index>` and a
+  `bf-...` presence bitfield is maintained; a later process loads verified
+  blocks from disk instead of requesting them.  The local disk is trusted
+  (files carry a length and BLAKE2b checksum, which catches corruption, not
+  a local attacker); files are capped at 16M blocks per feed
+- the persistent store is optional; without `o9hxcachedir` the cache is in
+  memory only (the stdlib `DriveCache`/`BlockStore` remain separate
+  path/key-level file caches)
 - no encrypted drives or capability keys, no version checkout
 - a drive is updated by republishing under the same key (`Publisher`); a
   connected peer is not told, and appends are not replicated live

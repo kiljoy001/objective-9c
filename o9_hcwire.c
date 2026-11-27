@@ -681,7 +681,9 @@ hx_onopen(void *ctx, PMChan *c, u8 *hs, int hslen)
 
 struct HXStore {
 	u8	discovery[32];
+	char	dir[512];	/* o9hxcachedir/<discovery-hex>, or empty */
 	QLock	lk;
+	QLock	dsklk;
 	HXCache	*cache;
 	int	ncache, ccache;
 	int	cachebytes, cachecap;
@@ -692,6 +694,8 @@ struct HXStore {
 
 static HXStore *stores;
 static QLock storeslk;
+
+static void hx_store_dir(HXStore *s);
 
 static HXStore*
 hx_store_for(u8 discovery[32])
@@ -711,6 +715,7 @@ hx_store_for(u8 discovery[32])
 		sysfatal("hypercore: %r");
 	memmove(s->discovery, discovery, 32);
 	s->gen = 1;
+	hx_store_dir(s);
 	s->cachecap = 4 * 1024 * 1024;
 	v = getenv("o9hxcachekb");
 	if(v != nil && v[0] != '\0'){
@@ -723,6 +728,226 @@ hx_store_for(u8 discovery[32])
 	stores = s;
 	qunlock(&storeslk);
 	return s;
+}
+
+static void
+hx_store_dir(HXStore *s)
+{
+	char *v, hex[65], base[512];
+	int i, n, fd;
+
+	s->dir[0] = 0;
+	v = getenv("o9hxcachedir");
+	if(v == nil || v[0] == '\0'){
+		werrstr("");
+		return;
+	}
+	/* /env values may carry a trailing newline from the shell. */
+	snprint(base, sizeof base, "%s", v);
+	n = strlen(base);
+	while(n > 0 && (base[n-1] == '\n' || base[n-1] == '\r'
+	|| base[n-1] == ' ' || base[n-1] == '\t'))
+		base[--n] = 0;
+	if(n == 0){
+		werrstr("");
+		return;
+	}
+	for(i = 0; i < 32; i++)
+		snprint(hex + 2*i, 3, "%02x", s->discovery[i]);
+	hex[64] = 0;
+	snprint(s->dir, sizeof s->dir, "%s/%s", base, hex);
+	fd = create(s->dir, OREAD, DMDIR | 0777);
+	if(fd >= 0)
+		close(fd);
+	else if(access(s->dir, AEXIST) < 0)
+		s->dir[0] = 0;
+	werrstr("");
+}
+
+enum { DiskMaxIndex = 1 << 24 };
+
+static void
+hx_roothex(u8 root[32], char out[17])
+{
+	int i;
+
+	for(i = 0; i < 8; i++)
+		snprint(out + 2*i, 3, "%02x", root[i]);
+	out[16] = 0;
+}
+
+static void
+hx_diskpaths(HXStore *s, u8 root[32], uvlong fork, uvlong length,
+	uvlong index, char *blk, char *bf)
+{
+	char rh[17];
+
+	hx_roothex(root, rh);
+	snprint(blk, 1024, "%s/blk-%llud-%llud-%s-%llud",
+		s->dir, fork, length, rh, index);
+	if(bf != nil)
+		snprint(bf, 1024, "%s/bf-%llud-%llud-%s",
+			s->dir, fork, length, rh);
+}
+
+static int
+hx_bit_get(HXStore *s, char *bf, uvlong index)
+{
+	char b;
+	int fd, hit;
+
+	if(index >= DiskMaxIndex)
+		return 0;
+	hit = 0;
+	qlock(&s->dsklk);
+	fd = open(bf, OREAD);
+	if(fd >= 0){
+		if(seek(fd, index/8, 0) >= 0 && read(fd, &b, 1) == 1)
+			hit = (b & (1 << (index%8))) != 0;
+		close(fd);
+	}
+	qunlock(&s->dsklk);
+	return hit;
+}
+
+static void
+hx_bit_set(HXStore *s, char *bf, uvlong index)
+{
+	char b;
+	int fd;
+
+	if(index >= DiskMaxIndex)
+		return;
+	qlock(&s->dsklk);
+	fd = open(bf, ORDWR);
+	if(fd < 0)
+		fd = create(bf, ORDWR, 0666);
+	if(fd >= 0){
+		b = 0;
+		if(seek(fd, index/8, 0) >= 0)
+			read(fd, &b, 1);
+		b |= 1 << (index%8);
+		if(seek(fd, index/8, 0) >= 0)
+			write(fd, &b, 1);
+		close(fd);
+	}
+	qunlock(&s->dsklk);
+}
+
+static int
+hx_dwrite(int fd, u8 *p, int n)
+{
+	int o, m;
+
+	for(o = 0; o < n; o += m){
+		m = write(fd, p + o, n - o);
+		if(m <= 0)
+			return -1;
+	}
+	return 0;
+}
+
+static void
+hx_disk_put(HXStore *s, u8 root[32], uvlong fork, uvlong length,
+	uvlong index, u8 *data, int len)
+{
+	char blk[1024], bf[1024];
+	u8 hdr[40], hash[32];
+	int fd, ok;
+
+	if(s->dir[0] == 0 || index >= DiskMaxIndex
+	|| len <= 0 || len > s->cachecap)
+		return;
+	hx_diskpaths(s, root, fork, length, index, blk, bf);
+	memmove(hdr, "O9BL", 4);
+	hdr[4] = len;
+	hdr[5] = len >> 8;
+	hdr[6] = len >> 16;
+	hdr[7] = len >> 24;
+	crypto_blake2b(hash, 32, data, len);
+	memmove(hdr + 8, hash, 32);
+	ok = 0;
+	qlock(&s->dsklk);
+	fd = create(blk, OWRITE, 0666);
+	if(fd >= 0){
+		if(hx_dwrite(fd, hdr, 40) == 0 && hx_dwrite(fd, data, len) == 0)
+			ok = 1;
+		close(fd);
+	}
+	qunlock(&s->dsklk);
+	if(ok)
+		hx_bit_set(s, bf, index);
+}
+
+static int
+hx_disk_get(HXStore *s, u8 root[32], uvlong fork, uvlong length,
+	uvlong index, u8 **data, int *len)
+{
+	char blk[1024], bf[1024];
+	u8 hdr[40], hash[32], *b;
+	int fd, n, size;
+
+	if(s->dir[0] == 0 || index >= DiskMaxIndex)
+		return 0;
+	hx_diskpaths(s, root, fork, length, index, blk, bf);
+	qlock(&s->dsklk);
+	fd = open(blk, OREAD);
+	if(fd < 0){
+		qunlock(&s->dsklk);
+		return 0;
+	}
+	n = readn(fd, hdr, 40);
+	if(n != 40 || memcmp(hdr, "O9BL", 4) != 0){
+		close(fd);
+		qunlock(&s->dsklk);
+		return 0;
+	}
+	size = hdr[4] | hdr[5] << 8 | hdr[6] << 16 | hdr[7] << 24;
+	if(size <= 0 || size > s->cachecap){
+		close(fd);
+		qunlock(&s->dsklk);
+		return 0;
+	}
+	b = mallocz(size, 1);
+	if(b == nil){
+		close(fd);
+		qunlock(&s->dsklk);
+		return 0;
+	}
+	n = readn(fd, b, size);
+	close(fd);
+	if(n != size){
+		free(b);
+		qunlock(&s->dsklk);
+		return 0;
+	}
+	crypto_blake2b(hash, 32, b, size);
+	if(memcmp(hash, hdr + 8, 32) != 0){
+		free(b);
+		qunlock(&s->dsklk);
+		return 0;
+	}
+	qunlock(&s->dsklk);
+	*data = b;
+	*len = size;
+	return 1;
+}
+
+static int
+hx_disk_has(HXStore *s, u8 root[32], uvlong fork, uvlong length, uvlong index)
+{
+	char blk[1024], bf[1024];
+
+	if(s->dir[0] == 0 || index >= DiskMaxIndex)
+		return 0;
+	hx_diskpaths(s, root, fork, length, index, blk, bf);
+	if(hx_bit_get(s, bf, index))
+		return 1;
+	if(access(blk, AEXIST) == 0){
+		hx_bit_set(s, bf, index);
+		return 1;
+	}
+	return 0;
 }
 
 static void
@@ -753,6 +978,7 @@ hx_store_invalidate(HXStore *s)
 }
 
 static void hx_unpin(HXCore *h);
+static int hx_cache_insert(HXStore*, uvlong, u8*, uvlong, uvlong, u8*, int);
 
 /*
  * A cached block is only valid for the root set it was verified against.
@@ -802,9 +1028,9 @@ static int
 hx_cache_take(HXCore *h, uvlong index, u8 **data, int *len)
 {
 	HXStore *s;
-	u8 root[32];
+	u8 root[32], *d;
 	uvlong fork, length;
-	int i, hit;
+	int i, hit, n;
 
 	if(!hx_cachekey(h, root, &fork, &length)){
 		hx_unpin(h);
@@ -837,6 +1063,28 @@ hx_cache_take(HXCore *h, uvlong index, u8 **data, int *len)
 			break;
 		}
 	qunlock(&s->lk);
+	if(hit)
+		return 1;
+	if(s->dir[0] && hx_disk_get(s, root, fork, length, index, &d, &n)){
+		hx_cache_insert(s, index, root, fork, length, d, n);
+		free(d);
+		qlock(&s->lk);
+		for(i = 0; i < s->ncache; i++)
+			if(s->cache[i].gen == s->gen && s->cache[i].index == index
+			&& s->cache[i].fork == fork
+			&& s->cache[i].length == length
+			&& memcmp(s->cache[i].root, root, 32) == 0){
+				s->cache[i].used = ++s->cachetick;
+				s->cache[i].pin = 1;
+				h->pinnedIndex = index;
+				h->haspinned = 1;
+				*data = s->cache[i].data;
+				*len = s->cache[i].len;
+				hit = 1;
+				break;
+			}
+		qunlock(&s->lk);
+	}
 	return hit;
 }
 
@@ -861,23 +1109,20 @@ hx_unpin(HXCore *h)
 	qunlock(&s->lk);
 }
 
-static void
-hx_cache_put(HXCore *h, uvlong index, u8 *data, int len)
+/* Insert a copy into memory.  Returns 1 only for a new entry. */
+static int
+hx_cache_insert(HXStore *s, uvlong index, u8 root[32], uvlong fork,
+	uvlong length, u8 *data, int len)
 {
-	HXStore *s;
 	HXCache *c;
-	u8 *copy, root[32];
-	uvlong fork, length;
+	u8 *copy;
 	int i, old, oldlen;
 
-	if(!hx_cachekey(h, root, &fork, &length))
-		return;
-	s = h->store;
 	if(len <= 0 || s->cachecap <= 0 || len > s->cachecap)
-		return;
+		return 0;
 	copy = mallocz(len, 1);
 	if(copy == nil)
-		return;
+		return 0;
 	memmove(copy, data, len);
 	qlock(&s->lk);
 	for(i = 0; i < s->ncache; i++)
@@ -887,7 +1132,7 @@ hx_cache_put(HXCore *h, uvlong index, u8 *data, int len)
 			if(s->cache[i].pin){
 				qunlock(&s->lk);
 				free(copy);
-				return;
+				return 0;
 			}
 			oldlen = s->cache[i].len;
 			free(s->cache[i].data);
@@ -896,7 +1141,7 @@ hx_cache_put(HXCore *h, uvlong index, u8 *data, int len)
 			s->cache[i].used = ++s->cachetick;
 			s->cachebytes += len - oldlen;
 			qunlock(&s->lk);
-			return;
+			return 0;
 		}
 	while(s->cachebytes + len > s->cachecap){
 		old = -1;
@@ -911,7 +1156,7 @@ hx_cache_put(HXCore *h, uvlong index, u8 *data, int len)
 	if(s->cachebytes + len > s->cachecap){
 		qunlock(&s->lk);
 		free(copy);
-		return;
+		return 0;
 	}
 	if(s->ncache == s->ccache){
 		s->ccache = s->ccache * 2 + 8;
@@ -932,6 +1177,22 @@ hx_cache_put(HXCore *h, uvlong index, u8 *data, int len)
 	c->length = length;
 	s->cachebytes += len;
 	qunlock(&s->lk);
+	return 1;
+}
+
+static void
+hx_cache_put(HXCore *h, uvlong index, u8 *data, int len)
+{
+	HXStore *s;
+	u8 root[32];
+	uvlong fork, length;
+
+	if(!hx_cachekey(h, root, &fork, &length))
+		return;
+	s = h->store;
+	if(hx_cache_insert(s, index, root, fork, length, data, len)
+	&& s->dir[0])
+		hx_disk_put(s, root, fork, length, index, data, len);
 }
 
 /* ---------- prefetch window ---------- */
@@ -1013,19 +1274,25 @@ hx_sendreq(HXCore *h, uvlong index)
 void
 hx_prefetch(HXCore *h, uvlong first, int count)
 {
-	u8 *data;
-	int i, len;
+	HXStore *s;
+	u8 *data, root[32];
+	uvlong fork, length;
+	int ck, i, len;
 	uvlong index;
 
 	if(h == nil || h->chan == nil || h->failed)
 		return;
+	s = h->store;
+	ck = hx_cachekey(h, root, &fork, &length);
 	if(count <= 0 || count > h->maxflight)
 		count = h->maxflight;
 	for(i = 0; i < count && h->npend < h->maxflight; i++){
 		index = first + i;
 		if(h->remoteLength > 0 && index >= h->remoteLength)
 			break;
-		if(hx_cache_peek(h, index, &data, &len))
+		if(ck && hx_cache_peek(h, index, &data, &len))
+			continue;
+		if(ck && s->dir[0] && hx_disk_has(s, root, fork, length, index))
 			continue;
 		if(hx_pend_index(h, index))
 			continue;
@@ -1039,6 +1306,11 @@ hx_fetch(HXCore *h, uvlong index, int *len)
 	u8 *data;
 	int attempt, l;
 
+	/* Know the roots before the first cache/disk lookup. */
+	if(h->verify && h->nroots == 0 && h->remoteLength > 0){
+		if(hx_upgrade(h) < 0)
+			return nil;
+	}
 	for(attempt = 0; attempt < 3; attempt++){
 		if(hx_cache_take(h, index, &data, &l)){
 			if(h->dbg)
