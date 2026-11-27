@@ -30,43 +30,43 @@ There is no username/password, token, or per-peer policy.  Possession of
 the key is the authorization to read, and the sync layer here is read-only,
 so there is no write to authorize.
 
-### 9P server (`o9_hswarm.c`)
+### 9P server (`o9_hswarm.c`) — removed
 
-`serve()`/`serve9p()` are **not reachable**: `serve9p` is `static`, has no
-caller, and no builtin or program exports it.  What would run if it were
-wired up:
+The file used to carry a complete read-only 9P server (`Fs`, `serve`,
+`serve9p`, `MaxFid`, the path/fid/stat helpers) that nothing called.  It
+was removed rather than wired: the wire stack serves Hypercore sync, and a
+9P listener would need one `Fs` per connection plus a transport that
+supplies authentication.  `P9Auth.tla` remains as the record of the policy
+it would have had:
 
 - `Tauth` → `"authentication not required"` (auth is left to the transport).
 - `Tattach` → any fid, any uname/aname, always `/`.
-- `Topen` → `OREAD`/`OEXEC` only; directories are read-only.
-- `Twrite`, `Tcreate`, `Tremove`, `Twstat` → `"read-only filesystem"`.
+- `Topen` → `OREAD`/`OEXEC` only; all mutations → an error.
 - `Tversion` → frees every fid in the `Fs` and sets one global `msize`.
-- `MaxFid = 128`; a client can exhaust it.
 
-So read-only holds for every message type, there is no authentication at
-this layer, and one `Fs` must serve exactly one connection: otherwise a
-client's `Tversion` frees another client's fids and its `msize` throttles
-everyone.  `P9Auth.tla` checks the first two and, with `Isolated = FALSE`,
-finds the third (an invariant violation on the shared table).
+Read-only holds for every message type, there is no authentication at that
+layer, and one `Fs` must serve exactly one connection: with
+`Isolated = FALSE` the shared table violates `FidHeld` because one client's
+`Tversion` frees another's fids.
 
 ## 3. Liveness
 
-### Seed admission (fails with one slot)
+### Seed admission — bounded by a deadline
 
 `seednet_serve` reads one datagram and calls `serveudx`, which runs
 `hx_serve_udx`/`srvproto` to completion before returning to `punch_recv`.
-A peer that keeps the UDX session open (a valid frame or keepalive is
-enough; `SrvIdle` just loops) keeps every other peer waiting.
+`SeedSessions.tla` shows the shape: with one slot and no deadline,
+`request ~> served` is violated (TLC's lasso: peer 2 holds the slot while
+peer 1 waits forever).
 
-`SeedSessions.tla`:
-
-- `Servers = 1` (the current code): `request ~> served` is violated; TLC
-  returns a lasso in which peer 2 holds the slot and peer 1 waits forever.
-- `Servers = |Peers|` with weak fairness per peer: the property holds.
-
-The current design therefore has no per-peer service guarantee.  A second
-slot (another proc, each with its own `serveudx`) or a session deadline is
-needed before calling it live for multiple peers.
+The implemented fix is the deadline alternative.  `srvproto` now drops a
+session after 60 s with no frame (`o9hxidlems`) or 10 min total
+(`o9hxsessionms`); both are milliseconds and environment-overridable.  The
+model with `Servers = 1, Deadline = TRUE` proves `request ~> served` again,
+under strong fairness on admission and weak fairness on expiry.  Concurrent
+serving (one `serveudx` proc per peer) is still the only way to serve two
+peers at once; the deadline just bounds how long one peer can delay the
+next.
 
 ### UDX retransmission
 
@@ -81,35 +81,43 @@ starve a packet.  The TLA+ models assume fair delivery.
 
 - `SrvIdleMs = 2000`: an idle session returns `SrvIdle` and the serve loop
   continues; it does not close the session.
-- `udx_close` sets `closed`, sends `UdxDestroy`, and waits up to
-  200 × 10 ms for the reader to set `rdead`; the reader wakes on the 200 ms
-  read tick.  If the reader is delayed past 2 s the owner frees buffers the
-  reader still looks at, so the wait is a bound, not a join.
+- `udx_close` sets `closed`, sends `UdxDestroy`, and **joins** the reader:
+  the reader sets `rdead` under `u->lk`, and the owner frees the shared
+  buffers only after that.  The read is under a 200 ms alarm and the
+  holepunch `urecv` returns `-1` once its `Udx` is closed, so the join is
+  short.  There is deliberately no timeout that frees memory the reader may
+  still use; a custom `xrecv` must return when the stream is closed.
 - `seedrefresh` re-announces every 3 s until `stop`; `close()` sets the
   flag and the proc exits.
 
-## 4. Findings and recommendations
+## 4. What changed
 
-1. **Dead 9P server.**  Either remove `serve()`/`serve9p()` or wire it with
-   one `Fs` per connection and a documented public-read policy.  Do not
-   expose a shared `Fs` over a network fd.
-2. **Seed is single-session.**  If it should serve more than one peer, run
-   each accepted session in its own proc with its own `Udx`, or add a
-   session deadline.
-3. **Close is bounded, not joined.**  Make the reader acknowledge `closed`
-   before the owner frees (a channel or a counter), or keep the buffers
-   alive until `rdead`.
-4. **Public read is the model.**  Say so where the key is handed out; a
-   private drive needs a capability the seed checks, not just an
-   unguessable path.
+1. **Dead 9P server removed** (`o9_hswarm.c`): `Fs`, `HFid`, `serve`,
+   `serve9p`, `MaxFid`/`MaxMsize` and their path/fid helpers are gone.  The
+   stale `hyperfs — read-only 9P2000 server` header now describes the swarm
+   driver and feed server.  `P9Auth.tla` keeps the policy as the record of
+   what would need to be true if it is ever reintroduced: one `Fs` per
+   connection, never shared.
+2. **Seed sessions are bounded**: `srvproto` enforces a 60 s idle limit and
+   a 10 min total limit (`o9hxidlems`, `o9hxsessionms`).  A second
+   concurrent peer still needs one `serveudx` proc each; the deadline is the
+   containment, not concurrency.
+3. **Close is a join**: `udx_close` waits for `rdead`, the reader sets it
+   under `u->lk`, and the holepunch receive path stops on `closed`.  The
+   buffers are freed only after the reader has left.
+4. **"The key is the read capability"** is stated where keys are handed
+   out: `stdlib/hypercore.o9`, `stdlib/hyperdrive.o9` (`Remote`/`Swarm`)
+   and `stdlib/publisher.o9`.  A private drive needs a capability the seed
+   checks, not an unguessable path.
 
 ## 5. Formal evidence
 
 `sh formal/run.sh` replays:
 
 - Z3: 12 proved bounds, 6 pre-fix witnesses.
-- TLC: `Noise`, `Protomux`, `Udx`, `SeedSessions`, `P9Auth` pass; the
-  `*Bad` / `*Shared` variants fail the expected property.
+- TLC: `Noise`, `Protomux`, `Udx`, `SeedSessions`,
+  `SeedSessionsDeadline`, `P9Auth` pass; the `*Bad` / `*Shared` variants
+  fail the expected property.
 
 The models are finite abstractions; there is no refinement proof from the
 models to the C.  `formal/README.md` states exactly what is assumed.

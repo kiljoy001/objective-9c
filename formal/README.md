@@ -49,7 +49,7 @@ unsat  getbytes:   l <= n-m -> the slice [m, m+l) stays in [0, n)
 | `Noise.tla` | M1/M2/M3 XX exchange; the code only reads at the expected step | steps ≤ 2, `istep = rstep ∨ istep = rstep+1`, one message in flight, responder never completes before M3 |
 | `Protomux.tla` | remote-id slots, open/close, `open` guard `k ≤ PMIDLen` | `IdBounded` (no occupied slot has an id over 32 bytes) |
 | `Udx.tla` | `sent`/`ack`, bounded out-of-order set, in-order delivery | `ack ≤ sent`, `delivered = 0..ack-1`, `ooo` inside the window, `Card(ooo) ≤ Bound` |
-| `SeedSessions.tla` | one vs many concurrent seed sessions, `request ~> served` | `AtMostServers`; liveness only when `Servers ≥ |Peers|` |
+| `SeedSessions.tla` | one vs many concurrent seed sessions, `request ~> served` | `AtMostServers`; liveness when `Servers ≥ |Peers|` or a deadline forces the holder out |
 | `P9Auth.tla` | 9P attach/version/clunk/read, mutating requests refused | `ReadOnly`, `NoAuth`, `FidHeld` (one `Fs` per connection) |
 
 The `*Bad` / `*Shared` configs are the pre-fix or alternative condition; TLC
@@ -63,11 +63,15 @@ P9AuthShared.cfg    ->  Invariant FidHeld is violated
 SeedSessionsBad.cfg ->  Temporal properties were violated
 ```
 
-`SeedSessions.cfg` needs per-peer weak fairness
-(`\A p : WF_vars(Accept(p))`); fairness on the disjunction alone lets TLC
-starve one peer while another is accepted repeatedly.  That is the point:
-with `Servers = 1` no fairness can serve the second peer, because the slot
-is never free.
+`SeedSessions.cfg` (two slots) and `SeedSessionsDeadline.cfg` (one slot +
+deadline) both pass; `SeedSessionsBad.cfg` (one slot, no deadline) fails.
+Admission needs **strong** fairness (`\A p : SF_vars(Accept(p))`) because a
+waiting peer can be passed over every time the slot frees; expiry needs only
+weak fairness.  With no deadline and one slot, no fairness can serve the
+second peer, because the slot is never free.
+
+`P9Auth.tla` is kept after the 9P server was removed as the record of the
+policy: read-only, unauthenticated, and one `Fs` per connection.
 
 `Noise.tla` has terminal states, so its run passes `-deadlock`; the safety
 invariants are unaffected.

@@ -61,6 +61,7 @@ check_ok Noise    -config Noise.cfg    Noise.tla
 check_ok Protomux -config Protomux.cfg Protomux.tla
 check_ok Udx      -config Udx.cfg      Udx.tla
 check_ok SeedSessions -config SeedSessions.cfg SeedSessions.tla
+check_ok SeedSessionsDeadline -config SeedSessionsDeadline.cfg SeedSessions.tla
 check_ok P9Auth   -config P9Auth.cfg   P9Auth.tla
 check_violation ProtomuxBad IdBounded  -config ProtomuxBad.cfg Protomux.tla
 check_violation UdxBad      OOOBounded -config UdxBad.cfg      Udx.tla

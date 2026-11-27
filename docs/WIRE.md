@@ -23,7 +23,7 @@ local feed code (`hx_`/`HX`, `hdv_`/`HXDrive`, `hcx_`):
 | `o9_punch.c` | holepunch framing | 271 |
 | `o9_holepunch.c` | PEER_HANDSHAKE payloads | 308 |
 | `o9_dht.c` | Kademlia | 619 |
-| `o9_hswarm.c` | the connect path from `hyperfs` | ~380 |
+| `o9_hswarm.c` | the swarm driver and feed server | ~380 |
 
 Arithmetic and ciphers stay with the vendored monocypher and the
 libsodium-compatible Ed25519 in `tweetnacl_p9.c`; everything above them is
@@ -123,7 +123,7 @@ which only ran inside `udx_read` — while a request was in flight.  Now:
 - `udx_tick()` drains queued packets through `process()` without taking
   payload out of `rbuf`, so a tick cannot split a framed read;
 - a ticker proc inside the program ticks every open drive twice a second
-  while any drive is open (`hyperfs` does the same between 9P messages);
+  while any drive is open (`srvproto` keeps reading, which flushes the same way);
 - the server's frame read waits ten minutes, not five seconds: an idle
   drive between requests sends no frames, and the transport's acks already
   show the peer is alive.  A five second read timeout closed every session
@@ -339,7 +339,7 @@ swarm: opendrive
 
 Punching is probabilistic — the NAT mapping that fails from one source port
 can work from the next — so the connect retries up to four times with a new
-local id and a fresh `udp!*!0` socket.  `hyperfs` on the same peer returns the
+local id and a fresh `udp!*!0` socket.  the swarm client on the same peer returns the
 same drive (`hello from swarm`, `big.bin` 200000, `index.html` 19).
 
 ## Stdlib surface
@@ -482,14 +482,13 @@ Known limits, not vulnerabilities to fix here:
 - the wire serves Hypercore sync, not 9P.  The read capability is the
   discovery key: anyone who knows the topic and key can fetch the feed.
   That is what seeding means, so do not seed a private drive.
-- `o9_hswarm.c` also contains a read-only 9P server (`serve`/`serve9p`),
-  but nothing calls it today.  If it is wired up it refuses `Tauth`,
-  attaches any client, refuses every mutation, and needs one `Fs` per
-  connection (a shared `Fs` lets one client's `Tversion` free another's
-  fids).  See `docs/SECURITY.md`.
-- the seed serves one UDX session at a time.  A peer that keeps the session
-  open keeps other peers out until it closes (proved as a liveness failure
-  with one slot in `SeedSessions.tla`).
+- the read-only 9P server (`serve`/`serve9p`) was removed; nothing wired
+  it.  `P9Auth.tla` keeps the policy as the record if it is ever
+  reintroduced: one `Fs` per connection, never shared.
+- the seed serves one UDX session at a time.  `srvproto` now bounds it with
+  a 60 s idle and a 10 min total deadline (`o9hxidlems`, `o9hxsessionms`);
+  concurrent peers still need one `serveudx` proc each.  See
+  `docs/SECURITY.md`.
 - a hostile drive can still cost the client time and memory: whole-file
   reads are capped at 1 GiB in the drive layer and the hex result doubles
   that; a parallel read is capped at `MaxSwarmRange`.  These are bounds, not

@@ -8,7 +8,7 @@
 \* one.  With Servers >= |Peers| both requests are eventually accepted.
 EXTENDS Naturals, FiniteSets, TLC
 
-CONSTANTS Peers, Servers
+CONSTANTS Peers, Servers, Deadline
 
 VARIABLES requests, serving
 
@@ -44,17 +44,31 @@ Finish(p) ==
   /\ serving' = serving \ {p}
   /\ UNCHANGED requests
 
+\* The session deadline fires: the seed drops a served peer even if it
+\* would rather stay.  This is the bounded alternative to concurrency.
+Expire(p) ==
+  /\ Deadline
+  /\ p \in Peers
+  /\ p \in serving
+  /\ serving' = serving \ {p}
+  /\ UNCHANGED requests
+
 AcceptSome == \E p \in Peers : Accept(p)
 
 Next ==
   \/ \E p \in Peers : Request(p)
   \/ AcceptSome
   \/ \E p \in Peers : Finish(p)
+  \/ \E p \in Peers : Expire(p)
 
-\* Weak fairness on each peer's acceptance: if that peer is waiting and a
-\* slot is free, the seed does not ignore it forever.  There is no fairness
-\* on Finish, because a peer is not obliged to leave.
-Spec == Init /\ [][Next]_vars /\ (\A p \in Peers : WF_vars(Accept(p)))
+\* Strong fairness on each peer's acceptance: a waiting peer that is
+\* passed over every time the slot frees is not acceptable.  The deadline
+\* needs only weak fairness -- once a peer holds the slot it is enabled
+\* continuously.  There is no fairness on Finish, because a peer is not
+\* obliged to leave.
+Spec == Init /\ [][Next]_vars
+        /\ (\A p \in Peers : SF_vars(Accept(p)))
+        /\ (\A p \in Peers : WF_vars(Expire(p)))
 
 AtMostServers == Cardinality(serving) <= Servers
 

@@ -1498,10 +1498,32 @@ srvopen(void *v, PMChan *c, u8 *hs, int hslen)
 	srvsync(l->core.chan, l->feed);
 }
 
+/*
+ * A serve session is bounded: a peer cannot hold the single session forever
+ * by staying idle, and a stalled transfer is dropped.  Both limits are
+ * milliseconds and can be overridden for tests.
+ */
+enum {
+	SrvIdleLimitMs	= 60000,
+	SrvSessionLimitMs = 600000,
+};
+
+static uvlong
+srvlimitms(char *name, uvlong def)
+{
+	char *v;
+
+	v = getenv(name);
+	if(v != nil && v[0] != '\0')
+		return strtoll(v, nil, 10);
+	return def;
+}
+
 /* The protocol proper, after the transport has set up tx/rx. */
 static int
 srvproto(HXSrv *s, HCFeed **feeds, int nfeeds, char *err, int errlen)
 {
+	uvlong start, last, now, idletmo, sessiontmo;
 	int n, m, tag, i;
 
 	if(nfeeds <= 0 || nfeeds > SMaxLinks){
@@ -1526,14 +1548,28 @@ srvproto(HXSrv *s, HCFeed **feeds, int nfeeds, char *err, int errlen)
 	for(i = 0; i < nfeeds; i++)
 		hx_open(&s->link[i].core);
 
+	idletmo = srvlimitms("o9hxidlems", SrvIdleLimitMs) * 1000000ULL;
+	sessiontmo = srvlimitms("o9hxsessionms", SrvSessionLimitMs) * 1000000ULL;
+	start = nsec();
+	last = start;
 	for(;;){
 		if(s->stop != nil && *s->stop)
 			break;
+		now = nsec();
+		if(now - start > sessiontmo){
+			snprint(err, errlen, "serve: session deadline");
+			break;
+		}
+		if(now - last > idletmo){
+			snprint(err, errlen, "serve: session idle timeout");
+			break;
+		}
 		n = srvframe(s);
 		if(n == SrvIdle)
 			continue;
 		if(n < 0)
 			break;
+		last = now;
 		if(srvdbg())
 			fprint(2, "serve: frame %d\n", n);
 		m = ss_pull(s->rx, s->plain, s->frame + 3, n - 3, &tag);

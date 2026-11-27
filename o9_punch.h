@@ -17,6 +17,7 @@ struct Punch {
 	DHTAddr	local;
 	DHTAddr	peer;
 	int	haspeer;
+	void	*udx;		/* attached Udx, so recv can stop on close */
 };
 
 Punch*	punch_open(char *addr, char *err, int errlen);

@@ -227,6 +227,8 @@ urecv(void *v, u8 *buf, int cap)
 
 	p = v;
 	for(;;){
+		if(p->udx != nil && ((Udx*)p->udx)->closed)
+			return -1;
 		n = punch_recv(p, &from, tmp, sizeof tmp, -1);
 		if(n < 0)
 			return -1;
@@ -251,5 +253,6 @@ urecv(void *v, u8 *buf, int cap)
 void
 punch_attach_udx(Punch *p, Udx *u, uint localid, uint remoteid)
 {
+	p->udx = u;
 	udx_attach_io(u, usend, urecv, p, localid, remoteid);
 }

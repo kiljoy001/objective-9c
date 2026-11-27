@@ -1,5 +1,8 @@
 // hypercore.o9 — real Hypercore-compatible append-only feed.
 //
+// The feed key is the read capability: anyone with it can fetch and verify
+// every block.  The signing key stays local.
+//
 // The C core stores:
 //   key, secret, data, blocks, tree, head.tab
 // Hashing and signatures follow Hypercore's compat format:

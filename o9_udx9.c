@@ -79,7 +79,9 @@ reader(void *v)
 		}
 		unlock(&u->lk);
 	}
+	lock(&u->lk);
 	u->rdead = 1;
+	unlock(&u->lk);
 }
 
 static int
@@ -609,26 +611,41 @@ udx_close(Udx *u)
 	u8 buf[UdxHeader];
 	int i;
 
-	if(u->closed)
+	/*
+	 * Idempotent: after the first close the buffers are gone.  A remote
+	 * UdxDestroy may already have set u->closed in process(), so do not
+	 * return on that alone -- the reader still has to be joined and the
+	 * buffers freed.
+	 */
+	if(u->rpid == 0 && u->out == nil && u->ooo == nil && u->rbuf == nil)
 		return;
-	u->closed = 1;
-	if(u->xsend != nil || u->fd >= 0){
-		header(buf, UdxDestroy, u->remoteid, 0, u->seq, u->ack);
-		xwrite(u, buf, sizeof buf);
-		if(u->xsend == nil)
-			close(u->fd);
-		u->fd = -1;
+	if(!u->closed){
+		u->closed = 1;
+		if(u->xsend != nil || u->fd >= 0){
+			header(buf, UdxDestroy, u->remoteid, 0, u->seq, u->ack);
+			xwrite(u, buf, sizeof buf);
+			if(u->xsend == nil)
+				close(u->fd);
+			u->fd = -1;
+		}
 	}
 	/*
-	 * The reader shares this struct and its buffers.  Do not post a note
-	 * at it: inside the threaded runtime an unhandled note is fatal to
-	 * the whole program, and a reader killed mid-push would die in
-	 * free()d memory.  It wakes on its own tick, sees closed, and stops;
-	 * wait for that before the owner can free the struct.
+	 * Join the reader before freeing the buffers it still looks at.
+	 * The reader wakes on closed (its read is under a 200 ms alarm, and
+	 * a custom xrecv returns -1 once the Udx is closed), so this is a
+	 * short wait.  It is not bounded on purpose: a timeout here would
+	 * free memory the reader may still use.  xrecv implementations must
+	 * return when the stream is closed.
 	 */
 	if(u->rpid > 0){
-		for(i = 0; i < 200 && !u->rdead; i++)
-			sleep(10);
+		for(;;){
+			lock(&u->lk);
+			i = u->rdead;
+			unlock(&u->lk);
+			if(i)
+				break;
+			sleep(1);
+		}
 		u->rpid = 0;
 	}
 	for(i = 0; i < u->nout; i++)

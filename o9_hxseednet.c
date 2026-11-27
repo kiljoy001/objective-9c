@@ -484,9 +484,7 @@ serveudx(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 		fprint(2, "seed: udx serve: %s\n", err);
 out:
 	udx_close(u);
-	/* postnote only hands the note over; let the reader leave before
-	 * the struct it shares goes away. */
-	sleep(10);
+	/* udx_close joins the reader before returning. */
 	free(u);
 	return 0;
 }

@@ -1,5 +1,9 @@
 // publisher.o9 — republish a .tab drive under one stable key.
 //
+// The key is the read capability: every publish keeps the same public key,
+// so anyone who has it can fetch the current generation.  Treat a published
+// key as public to everyone you give it to; there is no per-path secret.
+//
 // A published drive's key is the public half of the seed handed to
 // hcpublish.  Keep those two seeds (meta and blob) and every publish lands
 // on the same key, so peers keep finding the same drive while its content
