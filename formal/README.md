@@ -59,6 +59,23 @@ The last block is the counterexample that makes the eight-byte fork blinding
 load-bearing.  The proof says nothing about XSalsa20 or BLAKE2b themselves;
 it proves the uniqueness precondition those primitives need.
 
+## Z3 — `formal/z3/checkout.smt2`
+
+A checkout at metadata length `version` scans blocks `1 .. version-1`, and
+a blob fetch is limited by the highest `blockOffset + blockLength` of a
+visible entry:
+
+```
+unsat  seq < version  -> seq never reaches version
+unsat  i < blockLength and blobversion >= blockOffset+blockLength
+       -> blockOffset+i < blobversion
+unsat  checkout length <= feed length -> every checked-out index is below both
+sat    an inclusive `seq <= version` scan reads one past the snapshot
+sat    an inclusive `block <= blobversion` guard fetches one past the end
+```
+
+The two witnesses are the off-by-one forms the code rejects.
+
 ## TLA+ — `formal/tla/`
 
 | module | model | property |

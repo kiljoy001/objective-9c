@@ -152,3 +152,34 @@ TLC: `EncryptedDrive.cfg` has no error; `EncryptedDriveBad.cfg` violates
 `NoPlainWithoutKey` as intended.  `formal/run.sh` PASS.
 Scope: the proof is the uniqueness precondition, not secrecy of XSalsa20
 or BLAKE2b; those remain assumptions (recorded in `formal/README.md`).
+
+### 2026-11-27 — version checkout boundaries
+
+New obligation: `formal/z3/checkout.smt2`.  It proves the metadata scan
+`1 .. version-1`, the blob boundary `blockOffset+i < blobversion`, and the
+clamp `checkout <= feed length`; the two `sat` blocks are the inclusive
+off-by-one forms (one past the snapshot / one past the blob end).
+
+Retrieval before writing:
+
+1. `proof_textbooks` `loop invariant index less than length off by one` —
+   **no hits**; the corpus has the range argument but not this loop shape.
+2. `proof_textbooks` `inclusive exclusive range bound correctness` →
+   *Concrete Semantics: A Proof Assistant Approach*, Nipkow & Klein, Part
+   492; *Book of Proof* (3rd ed.), Hammack, Part 193 — **used** for the
+   inclusive/exclusive loop boundary.
+3. `z3_tla_docs` `linear arithmetic check-sat integer bounds` → *The Z3
+   Guide*, Part 129; *Programming Z3*, Bjorner et al., Part 116 —
+   **used** for the `Int` encoding and refutation form.
+4. `z3_tla_docs` `TLA+ loop invariant finite range` → *Specifying Systems*,
+   Lamport, Parts 170/131 — consulted for the invariant framing; the
+   obligation itself is arithmetic, so no new TLA module.
+
+Repository search: `grep -rniE "checkout|blobversion|version" formal`
+found only the P9Auth `Tversion` action; no existing checkout lemma.
+
+Results: `z3 -smt2 formal/z3/checkout.smt2` gives
+`unsat unsat unsat sat sat`; `formal/run.sh` PASS.  This is a safety
+boundary, so there is no liveness property to check; the e2e test exercises
+the boundary on dev9p (open3 sees a/b, open1 empty, open4 all, open5
+refused; the encrypted capability behaves the same).

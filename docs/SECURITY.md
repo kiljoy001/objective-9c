@@ -28,6 +28,7 @@ policy is, and which liveness properties hold.
 | Hypercore sync | Noise XX, then `hx_onopen` compares the derived capability | the drive/discovery key is the capability |
 | Encrypted blocks | the tree and signature cover the ciphertext | the encryption key is the other half of the read capability |
 | File names | Hyperbee metadata inside the authenticated feed | none beyond read access |
+| Version checkout | a signed tree head at the requested metadata length | the snapshot length is the read boundary |
 
 There is no username/password, token, or per-peer policy.  Possession of
 the key is the authorization to read, and the sync layer here is read-only,
@@ -138,13 +139,19 @@ starve a packet.  The TLA+ models assume fair delivery.
    verifies the log, and a 32-byte encryption key is required to read a
    block.  The tree covers ciphertext; the local `enckey` stays 0600; a
    seed without it is a blind store.
+7. **Version checkout is a signed length**: the client advertises the
+   metadata length, the seed signs that historical peak set on demand, and
+   proofs are generated against it.  Metadata scans stop before `version`;
+   blob fetches stop before the highest block any visible entry references.
+   A read-only seed without the secret can only serve the current tree.
 
 ## 5. Formal evidence
 
 `sh formal/run.sh` replays:
 
 - Z3: 12 proved bounds, 6 pre-fix witnesses; 3 nonce-uniqueness lemmas and
-  the index-only collision witness.
+  the index-only collision witness; 3 checkout-boundary lemmas and their
+  inclusive-scan witnesses.
 - TLC: `Noise`, `Protomux`, `Udx`, `SeedSessions`,
   `SeedSessionsDeadline`, `P9Auth`, `EncryptedDrive` pass; the `*Bad` /
   `*Shared` variants fail the expected property.

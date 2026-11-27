@@ -186,6 +186,47 @@ without `enckey` explicit: `hc_getraw` (and therefore serving) still works,
 while `hc_get` and `hc_append` refuse instead of treating ciphertext as
 plaintext.
 
+## Version checkout
+
+A version is a metadata feed length.  `Swarm.openAt(key, version)` and
+`Remote.openAt(addr, key, version)` open a read-only snapshot:
+
+- the client advertises the version in its initial sync;
+- the seed recomputes that historical peak set from its stored tree nodes
+  and signs it on demand (same Ed25519 head format as the live tree), so
+  the client verifies the prefix against a signed head at that length;
+- block proofs are generated against the *snapshot* tree, because a prefix
+  groups leaves differently from the full tree;
+- metadata lookup scans blocks `1 .. version-1` (the YoloIndex is the last
+  block of a full generation, which a prefix does not contain);
+- the blob view is cut at the highest `blockOffset + blockLength` any
+  visible entry references, so future files and their blobs stay outside
+  the checkout;
+- `blobversion` is enforced on every blob fetch, not just at setup.
+
+A read-only copy without the feed secret can verify and serve the current
+tree, but cannot sign an older head; its empty upgrade makes the checkout
+fail immediately instead of hanging.  A version past the feed's current
+length is refused.
+
+On dev9p, one generation is four metadata blocks (header, `/a.txt`,
+`/b.txt`, `/c.txt` + index):
+
+```
+meta length: 4
+open3: 1   a3 alpha   b3 bravo   c3 nil 1   list3 [a.txt, b.txt]
+open1: 1   a1 nil 1   list1 empty
+open4: 1   a4 alpha   b4 bravo   c4 charlie
+open5: 0   meta sync: checkout 5 is beyond the feed (4)
+```
+
+The same snapshot through an encrypted capability:
+
+```
+ecap: 128
+eopen3: 1   ea3 alpha   eb3 bravo   ec3 nil 1
+```
+
 ## Publishing a drive
 
 `hcpublish(srcdir, srcmanifest, metadir, blobdir, mseed, bseed)` turns a
@@ -528,7 +569,10 @@ off range same: 0
 - the persistent store is optional; without `o9hxcachedir` the cache is in
   memory only (the stdlib `DriveCache`/`BlockStore` remain separate
   path/key-level file caches)
-- no encrypted drives or capability keys, no version checkout
+- a version checkout is a signed metadata feed length inside one published
+  generation; a republished generation is a separate feed with the same key
+- a read-only seed that has no feed secret can only serve the current tree,
+  not historical checkouts
 - a drive is updated by republishing under the same key (`Publisher`); a
   connected peer is not told, and appends are not replicated live
 - `hxdial` needs an address; `hxswarm` discovers by key
