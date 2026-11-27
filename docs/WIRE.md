@@ -158,7 +158,8 @@ the feed key and the 32-byte encryption key:
 
     blockKey   = BLAKE2b-256(DEFAULT_ENCRYPTION || feedKey || encryptionKey)
     blinding   = BLAKE2b-256(blockKey)
-    pad        = uint64le(fork) xor stream(blinding, nonce = uint64le(index) || zeros)
+    pad        = uint64le(fork) xor first8(stream(blinding,
+                                  nonce = uint64le(index) || zeros))
     stored     = pad || stream_xor(blockKey, nonce = uint64le(index) || pad || zeros,
                                   payload)
 
