@@ -398,8 +398,23 @@ it whole once on a miss), so sub-range reads work offline too.
 `PeerPool.parRange(path, off, count)` is the parallel read: the builtin
 splits the range into one contiguous slice per connection that shares the
 key, reads each slice in a proc the library spawns, and returns the pieces
-in order.  On the two-seed loopback test a 700 KB read took 187 ms against
-242 ms for the single-connection read (`seq`), with identical bytes.
+in order.  `parRangeChunked(path, off, count, chunk)` hands fixed-size
+pieces round robin instead, so a slow peer delays only its own pieces — at
+one request (and one proc) per piece.
+
+Measured on the two-seed loopback test, 700 KB, identical bytes in every
+case:
+
+```
+seq ms: 278     one connection, whole file
+chunk ms: 321   pool.readAll, sequential ranges
+par ms: 196     parRange, contiguous slices (the default)
+pblk ms: 511    parRangeChunked, 64 KiB pieces
+```
+
+On a fast link the extra round trips cost more than the parallelism saves,
+so contiguous slices are the default; pieces are the shape to reach for
+when peers are uneven.
 
 `stdlib/blockcache.o9` adds `BlockStore` and `PagedDrive(key, dir, peers,
 65536)`.  A drive stores a file in 64 KiB blocks, so a block read is one
@@ -423,9 +438,9 @@ off range same: 0
 - read-only: no writes or patch signatures yet
 - one peer answers a given read: `PeerPool` holds several connections and
   fails over, but a read is not split across peers (no block scheduler)
-- no block scheduler: `parRange` reads one slice per connection in parallel
-  procs, but a slice is not split per block across peers, and requests are
-  not pipelined within a connection
+- requests are not pipelined within a connection: a parallel read issues one
+  request per slice (`parRange`) or per piece (`parRangeChunked`), and a
+  connection carries one at a time
 - no hypercore-level block/bitfield store (the cache is per drive path);
   no request pipelining, no encrypted drives or capability keys, no version
   checkout
