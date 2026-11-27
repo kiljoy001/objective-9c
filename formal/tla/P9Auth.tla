@@ -1,7 +1,10 @@
 ---- MODULE P9Auth ----
-\* The read-only 9P server in o9_hswarm.c (serve/serve9p).  It refuses
-\* Tauth ("authentication not required"), attaches any client to "/", and
-\* answers every mutating request with "read-only filesystem".
+\* The read-only 9P policy that o9_hswarm.c used to implement
+\* (serve/serve9p).  The server was removed as dead code; this module keeps
+\* the policy as the record of what would have to hold if it is brought
+\* back.  It refuses Tauth ("authentication not required"), attaches any
+\* client to "/", and answers every mutating request with "read-only
+\* filesystem".
 \*
 \* Isolated = TRUE  models one Fs per connection: Tversion only frees that
 \*                  client's fids (the intended lifetime for serve9p on a

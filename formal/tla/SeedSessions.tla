@@ -3,9 +3,10 @@
 \* `serveudx` runs hx_serve_udx (srvproto) to completion for that peer, so
 \* `punch_recv` is not called again until the session closes.
 \*
-\* Servers is the number of concurrent UDX sessions.  With Servers = 1 the
-\* liveness property fails: a peer that holds the session starves the next
-\* one.  With Servers >= |Peers| both requests are eventually accepted.
+\* Servers is the number of concurrent UDX sessions.  With Servers = 1 and
+\* Deadline = FALSE the liveness property fails: a peer that holds the
+\* session starves the next one.  Servers >= |Peers|, or Deadline = TRUE
+\* (the bounded fix: the seed drops a holder), makes it hold.
 EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS Peers, Servers, Deadline

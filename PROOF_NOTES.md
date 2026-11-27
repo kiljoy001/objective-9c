@@ -1,0 +1,82 @@
+# Proof notes
+
+## 2026-11-27 — seed liveness and the 9P policy (retrieval gate)
+
+Scope: `formal/tla/SeedSessions.tla` (changed: `Expire` / `Deadline`, strong
+fairness on `Accept`) and `formal/tla/P9Auth.tla` (unchanged; the comment
+now records that the server was removed).  The earlier Z3 bounds and the
+Noise/Protomux/Udx models predate this gate; they are listed below as
+existing repository specs, not as results of this retrieval.
+
+### rag9p corpus queries (category `proof_textbooks`)
+
+1. `strong fairness liveness property` → 1 hit: *Concrete Semantics*
+   (Nipkow, Klein), Part 319 — compiler liveness analysis; a different
+   sense of "liveness", **not used**.
+2. `weak fairness WF_ SF_ fairness conjunct` → **0 hits**.
+3. `inductive invariant preservation safety` → 1 hit: *Mathematics for
+   Computer Science* (Lehman, Leighton, Meyer), Part 275, "The Invariant
+   Principle" — **used**: a safety property is a preserved invariant that
+   holds in `Init`.
+4. `resource allocation liveness starvation model checking` → **0 hits**.
+5. `temporal logic fairness liveness` → 2 hits: *Boxes and Diamonds*
+   (Zach), Part 257 (temporal semantics; `F p` / `G p`) — **used** to read
+   `p ~> q` as `[](p => <>q)`, and Part 263.
+6. `model checking safety property` → **0 hits**.
+7. `starvation freedom liveness` → **0 hits**.
+
+The corpus has no TLA+ `WF_`/`SF_` text; the fairness encoding is the TLA+
+operator semantics itself.  The empty results are recorded rather than
+papered over.
+
+### Repository search
+
+`find` over the tree for `*.tla`, `*.cfg`, `*.smt2`: only `formal/tla/`
+(`Noise`, `Protomux`, `Udx`, `SeedSessions`, `P9Auth` and their configs)
+and `formal/z3/bounds.smt2`.  No other spec, lemma or invariant encodes the
+same obligation, so the pattern is in-repo; nothing external was imported.
+
+### What was used, and why
+
+- *Mathematics for Computer Science*, Part 275: `AtMostServers`,
+  `ReadOnly` and `FidHeld` are stated as invariants with `Init`, which is
+  the Invariant Principle.
+- *Boxes and Diamonds*, Part 257: `~>` is `[](p => <>q)`.  A liveness
+  claim without fairness is not a theorem, so the spec carries
+  `\A p : SF_vars(Accept(p))` (a waiting peer passed over every time a slot
+  frees is unfair) and `\A p : WF_vars(Expire(p))` (the deadline is
+  enabled continuously while a peer holds the slot).
+- *Concrete Semantics*, Part 319 was a false friend (liveness of
+  variables in a compiler), not used.
+
+### Verification (after this note; raw results appended below)
+
+- `tla_parse` on `SeedSessions` and `P9Auth`.
+- `tla_check` `SeedSessions.cfg` (Servers=2) → ok.
+- `tla_check` `SeedSessionsDeadline.cfg` (Servers=1, Deadline=TRUE) → ok.
+- `tla_check` `SeedSessionsBad.cfg` (Servers=1, Deadline=FALSE) →
+  violation (expected; the pre-fix behaviour).
+- `tla_check` `P9Auth.cfg` (Isolated=TRUE) → ok.
+- `tla_check` `P9AuthShared.cfg` (Isolated=FALSE) → `FidHeld` violation
+  (expected; the shared-`Fs` policy bug).
+
+### Raw tool results (2026-11-27)
+
+- `tla_parse SeedSessions`: `status: ok` (SANY, exit 0).
+- `tla_parse P9Auth`: `status: ok` (SANY, exit 0).
+- `tla_check SeedSessions` (Servers=2, Deadline=FALSE): `status: ok`,
+  57 states, "No error has been found".
+- `tla_check SeedSessionsDeadline` (Servers=1, Deadline=TRUE): `status: ok`,
+  45 states, "No error has been found".
+- `tla_check SeedSessionsBad` (Servers=1, Deadline=FALSE): the MCP reports
+  `status: error` (TLC exit 13) and the stdout contains
+  `Error: Temporal properties were violated.` with a counterexample
+  (requests={1,2}, serving={2}, then stuttering).  This is the expected
+  pre-fix failure; the MCP classifies exit 13 as `error`, not `violation`.
+- `tla_check P9Auth` (Isolated=TRUE): `status: ok`, "No error has been found".
+- `tla_check P9AuthShared` (Isolated=FALSE): `status: violation`,
+  `Error: Invariant FidHeld is violated.` (expected).
+
+The Z3 lemmas in `formal/z3/bounds.smt2` were proved with `z3_prove` before
+this retrieval gate was added; they are replayed by `formal/run.sh` and are
+not restated here.

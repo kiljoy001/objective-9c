@@ -48,3 +48,6 @@ release/*.tar.gz
 [[]*
 *\\*
 *"
+
+# TLC scratch output
+formal/tla/states/
