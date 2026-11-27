@@ -337,6 +337,11 @@ swarm: connected, pm_init
 swarm: opendrive
 ```
 
+With `o9hxcachedir` set, `e2e_drive_persist` (fixed meta/blob seeds, 2 MB)
+runs twice: the first sends 33 block requests; the second sends **0**,
+serves 73 blocks from the on-disk store, and returns the same 2,000,000
+bytes.  Without the variable the store is in memory only.
+
 Punching is probabilistic — the NAT mapping that fails from one source port
 can work from the next — so the connect retries up to four times with a new
 local id and a fresh `udp!*!0` socket.  the swarm client on the same peer returns the
