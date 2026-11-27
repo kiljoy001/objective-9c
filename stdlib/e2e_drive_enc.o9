@@ -21,8 +21,8 @@ main {
         "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
         ekey);
     print("publish: ", pub, "\n");
-    string cap = hccapability(metadir);
-    print("cap: ", len(cap), "\n");
+    string caphex = hccapability(metadir);
+    print("cap: ", len(caphex), "\n");
     print("enckey: ", cmp(hcencryptionkey(metadir), ekey), "\n");
     String stored = new String(readfile(cat(blobdir, "/data")));
     print("at-rest plaintext: ", stored.contains(body), "\n");
@@ -34,7 +34,7 @@ main {
         print("serve: ", s.serveDriveNet(metadir, blobdir), "\n");
 
         Swarm sw = new Swarm();
-        bool opened = sw.open(cap);
+        bool opened = sw.open(caphex);
         print("open: ", opened, "\n");
         if(opened) {
             string got = sw.read("/hello.txt");
