@@ -211,10 +211,10 @@ gen_spawn_expr(Node *e)
         return;
     }
     fc = spawn_function_cname(e->name, gen_class);
-    cprint("o9_spawn_%s(", fc);
+    cprint("o9_spawn_%s(%s", fc,
+        (e->flags & NFProcSpawn) != 0 ? "1" : "0");
     for(a = e->right; a; a = a->next){
-        if(a != e->right)
-            cprint(", ");
+        cprint(", ");
         gen_expr(a);
     }
     cprint(")");
@@ -5045,12 +5045,10 @@ gen_spawn_signature(Node *c, Node *rm, int np)
     int pi;
 
     cprint("static int o9_spawn_id_%s;\n", c->name);
-    cprint("O9Task*\no9_spawn_%s(", c->name);
-    for(pn = (rm ? rm->right : nil), pi = 0; pn; pn = pn->next, pi++){
-        if(pi) cprint(", ");
-        cprint("%s __a%d", type_storage_for_codegen(pn->typeinfo), pi);
-    }
-    if(np == 0) cprint("void");
+    cprint("O9Task*\no9_spawn_%s(int __proc", c->name);
+    for(pn = (rm ? rm->right : nil), pi = 0; pn; pn = pn->next, pi++)
+        cprint(", %s __a%d", type_storage_for_codegen(pn->typeinfo), pi);
+    (void)np;
     cprint(")\n{\n");
 }
 
@@ -5074,7 +5072,9 @@ gen_spawn_instance_setup(Node *c)
     gen_init_internal_state(c, ptr);
     cprint("\t__inst->__spawn_index = __id;\n");
     cprint("\t__inst->__spawn_state = 1;\t/* running */\n");
-    cprint("\t__inst->tid = threadcreate(%s_loop, __inst, 65536);\n", c->name);
+    cprint("\t/* spawn proc: a blocking call inside the task must not stall the caller */\n");
+    cprint("\t__inst->tid = __proc ? proccreate(%s_loop, __inst, 65536) : threadcreate(%s_loop, __inst, 65536);\n",
+        c->name, c->name);
     /* A spawned function is owned by its Task. Publishing every invocation
      * creates permanent object-store tombstones and namespace recipes for
      * work that cannot be addressed by another client. Its zeroed oid makes

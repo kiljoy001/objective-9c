@@ -3664,6 +3664,25 @@ check_dial_context(Node *n, Node *parent, int *errs)
     }
 }
 
+/* spawn proc needs a named function or class: a function object is already
+ * an instance, whose loop lives where it was created. */
+static void
+check_procspawn(Node *n, int *errs)
+{
+    Node *c;
+
+    for(c = n; c != nil; c = c->next){
+        if((c->flags & NFProcSpawn) && c->left != nil
+        && type_is_function_object(c->left->typeinfo)){
+            fprint(2, "o9c: error: line %d: spawn proc needs a named function\n",
+                c->line > 0 ? c->line : sem_line);
+            (*errs)++;
+        }
+        check_procspawn(c->left, errs);
+        check_procspawn(c->right, errs);
+    }
+}
+
 static int
 typecheck(Node *root)
 {
@@ -3679,6 +3698,7 @@ typecheck(Node *root)
     check_node(function_expr_classes, nil, &errors);
     check_node(root, nil, &errors);
     check_dial_context(root, nil, &errors);
+    check_procspawn(root, &errors);
 
     return errors;
 }

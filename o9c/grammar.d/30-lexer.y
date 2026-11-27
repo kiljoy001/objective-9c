@@ -592,6 +592,7 @@ not_asm:
             if(strcmp(buf, "function") == 0) return TFUNCTION;
             if(strcmp(buf, "main") == 0) return TMAIN;
             if(strcmp(buf, "spawn") == 0) return TSPAWN;
+            if(strcmp(buf, "proc") == 0) return TPROC;
             if(strcmp(buf, "alt") == 0) return TALT;
             if(strcmp(buf, "case") == 0) return TCASE;
             if(strcmp(buf, "default") == 0) return TDEFAULT;
