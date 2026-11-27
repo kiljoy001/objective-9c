@@ -971,6 +971,10 @@ opendrive(Conn *c, u8 *drivekey, char *err, int errlen)
 			return -1;
 		}
 		hdv_checkoutblob(&c->drive, bv);
+		/* No visible entry: no blob view is needed (and the snapshot
+		 * must not depend on the current blob feed being reachable). */
+		if(c->version != 0 && bv == 0)
+			return 0;
 	}
 	hdv_setupblob(&c->drive, &c->pm, blobkey, c->no.h);
 	c->drive.blob.pump = hcpump;

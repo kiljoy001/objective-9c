@@ -235,6 +235,10 @@ hcx_attach_enc_version(HXHyper *h, u8 *drivekey, u8 *enckey, uvlong version)
 			return -1;
 		}
 		hdv_checkoutblob(&h->drive, bv);
+		if(version != 0 && bv == 0){
+			h->attached = 1;
+			return 0;
+		}
 	}
 	hdv_setupblob(&h->drive, &h->pm, blobkey, h->ns.hash);
 	h->drive.blob.pump = pumpcb;
