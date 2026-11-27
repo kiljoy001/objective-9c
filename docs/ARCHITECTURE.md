@@ -229,3 +229,25 @@ libdraw headless checks.
 - [x] **Phase 5**: directional public channel endpoints for UI/event APIs
 - [ ] Next: events/watch support for import/export changes;
       higher-level 9P/client helpers
+
+### Queued from o9irc (Nov 2026)
+
+Blocking I/O still cannot leave the caller's proc from O9 code. `spawn` and
+actor loops are `threadcreate` threads in the caller proc, so a call that
+blocks in the kernel (a dial, a read, a sleep) freezes every task in that
+program. o9irc moved most of it to libthread `ioproc`, but a TLS client
+cannot move: raw C is only allowed in a `function` body, the generated
+`o9_impl_*` entry points are `static`, so a program has no C function to
+hand to `iocall`/`proccreate`. A server that accepts TCP and then stalls on
+the handshake therefore hangs the whole program.
+
+- [ ] **proc-backed spawn**: a way to run O9 (or its own `function`) in a
+      separate proc, so blocking work does not stall the caller.
+- [ ] **o9build: compile `deps.tab` `source=` files** (they are ignored
+      today, so a dependency's C sources never reach the link).
+- [ ] **spawn retains its string arguments**: a task starts at `take()`,
+      and spawn currently borrows the strings; disposing an argument
+      between `spawn` and `take` hands the task freed memory.
+- [ ] **`NetReadRaw` leaks one empty string per call** (`stdlib/net.o9`):
+      the placeholder `o9_string_new("", 0)` is overwritten with the result
+      without being disposed.
