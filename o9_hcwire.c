@@ -683,6 +683,12 @@ hx_set_encryption(HXCore *h, u8 *enckey)
 }
 
 void
+hx_set_checkout(HXCore *h, uvlong length)
+{
+	h->wantlen = length;
+}
+
+void
 hx_open(HXCore *h)
 {
 	h->chan = pm_open(h->pm, "hypercore/alpha", h->discovery, 32,
@@ -1387,6 +1393,13 @@ hx_fetch(HXCore *h, uvlong index, int *len)
 	free(h->plain);
 	h->plain = nil;
 	h->plainlen = 0;
+	if(h->wantlen > 0 && index >= h->wantlen){
+		snprint(h->err, sizeof h->err,
+			"block %llud is beyond the checkout %llud",
+			index, h->wantlen);
+		h->failed = 1;
+		return nil;
+	}
 	/* Know the roots before the first cache/disk lookup. */
 	if(h->verify && h->nroots == 0 && h->remoteLength > 0){
 		if(hx_upgrade(h) < 0)
@@ -1525,6 +1538,16 @@ hx_onmsg(void *ctx, PMChan *c, int type, u8 *buf, int len)
 		if(rdu(&r, &flags) < 0 || rdu(&r, &fork) < 0
 		|| rdu(&r, &length) < 0 || rdu(&r, &remoteLength) < 0)
 			return -1;
+		if(h->wantlen > 0){
+			if(length < h->wantlen){
+				snprint(h->err, sizeof h->err,
+					"checkout %llud is beyond the feed (%llud)",
+					h->wantlen, length);
+				h->failed = 1;
+				return -1;
+			}
+			length = h->wantlen;
+		}
 		/* A new fork or length can rewrite block contents. */
 		if((h->remoteFork != 0 && h->remoteFork != fork)
 		|| (h->remoteLength != 0 && h->remoteLength != length)){
@@ -2144,31 +2167,95 @@ srvblock(PMChan *chan, HCFeed *f, uvlong req, uvlong fork, uvlong index)
 	free(body);
 }
 
+/* Peaks of the tree at `length`, not the feed's current peaks. */
+static int
+srvpeaks(HCFeed *f, uvlong length, HCNode *roots, int max)
+{
+	uvlong idx[64];
+	HCNode *node;
+	int n, i;
+
+	n = fullroots(2*length, idx, nelem(idx));
+	if(n <= 0 || n > max)
+		return -1;
+	for(i = 0; i < n; i++){
+		node = srvnode(f, idx[i]);
+		if(node == nil)
+			return -1;
+		roots[i] = *node;
+	}
+	return n;
+}
+
+/* Sign a historical tree head exactly as signhead() signs the live one. */
+static void
+srvsignat(HCFeed *f, u8 th[32], uvlong length, u8 sig[64])
+{
+	u8 ns[32], msg[80], sm[144];
+	u64 smlen;
+
+	namespace(ns, "hypercore", 0);
+	memmove(msg, ns, 32);
+	memmove(msg + 32, th, 32);
+	put64(msg + 64, length);
+	put64(msg + 72, f->fork);
+	crypto_sign(sm, &smlen, msg, 80, f->seckey);
+	memmove(sig, sm, 64);
+}
+
+/*
+ * A checkout asks for the signed tree at an older length.  A writable seed
+ * recomputes that tree from its stored nodes and signs it on demand; a
+ * read-only copy without the secret answers with an empty upgrade so the
+ * client fails immediately instead of waiting for a timeout.
+ */
 static void
 srvupgrade(PMChan *chan, HCFeed *f, uvlong req, uvlong fork,
 	uvlong start, uvlong length)
 {
 	u8 *body, *p, *end;
-	int siglen;
+	HCNode roots[64];
+	u8 th[32], sig[64];
+	int n, have;
 
-	if(start != 0 || length != f->length || f->nroots == 0)
+	if(start != 0 || length > f->length)
 		return;
-	body = mallocz(64 + 128*(f->nroots+1) + 64, 1);
+	n = 0;
+	have = 0;
+	if(length == f->length && f->nroots > 0){
+		n = f->nroots;
+		if(n > nelem(roots))
+			return;
+		memmove(roots, f->roots, n * sizeof(HCNode));
+		memmove(th, f->treehash, 32);
+		memmove(sig, f->signature, 64);
+		have = 1;
+	} else if(length > 0 && f->writable){
+		n = srvpeaks(f, length, roots, nelem(roots));
+		if(n <= 0)
+			return;
+		treehash(th, (HXNode*)roots, n);
+		srvsignat(f, th, length, sig);
+		have = 1;
+	}
+	body = mallocz(64 + 128*(n+1) + 64, 1);
 	if(body == nil)
 		sysfatal("hypercore serve: %r");
 	p = body;
-	end = body + 64 + 128*(f->nroots+1) + 64 - 8;
+	end = body + 64 + 128*(n+1) + 64 - 8;
 	p += putuint(p, HXUpgrade);
 	p += putuint(p, req);
-	p += putuint(p, fork);
+	p += putuint(p, f->fork);
 	p += putuint(p, start);
 	p += putuint(p, length);
-	srvnodearray(&p, end, f->roots, f->nroots);
+	srvnodearray(&p, end, roots, n);
 	p += putuint(p, 0);		/* additionalNodes */
-	siglen = 64;
-	p += putuint(p, siglen);
-	memmove(p, f->signature, siglen);
-	p += siglen;
+	if(have){
+		p += putuint(p, 64);
+		memmove(p, sig, 64);
+		p += 64;
+	} else
+		p += putuint(p, 0);
 	pm_send(chan, 3, body, p - body);
 	free(body);
 }

@@ -305,6 +305,12 @@ class Remote {
         return handle >= 0;
     }
 
+    // A signed snapshot at metadata feed length `version` (read-only).
+    method bool openAt(string addr, string keyhex, int64 version) {
+        handle = hxdialversion(addr, keyhex, version);
+        return handle >= 0;
+    }
+
     method bool ok() {
         return handle >= 0;
     }
@@ -393,6 +399,14 @@ class Swarm {
 
     method bool open(string keyhex) {
         handle = hxswarm(keyhex);
+        return handle >= 0;
+    }
+
+    // A signed snapshot at metadata feed length `version`: files whose
+    // metadata entry is at or after `version` are not visible, and the
+    // blob feed is cut at the highest block those entries reference.
+    method bool openAt(string keyhex, int64 version) {
+        handle = hxswarmversion(keyhex, version);
         return handle >= 0;
     }
 

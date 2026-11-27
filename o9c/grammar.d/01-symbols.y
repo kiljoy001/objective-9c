@@ -178,6 +178,7 @@ static Builtin builtins[] = {
     {"nzfree",    "o9_nz_free",           1, "int64",  {"int64", nil}},
     /* hyperdrive over one TCP peer (noise + protomux + hypercore) */
     {"hxdial",    "o9_hx_dial",           2, "int64",  {"string", "string"}},
+    {"hxdialversion","o9_hx_dialversion", 3, "int64",  {"string", "string", "int64"}},
     {"hxread",    "o9_hx_read",           2, "string", {"int64", "string"}},
     {"hxlist",    "o9_hx_list",           2, "string", {"int64", "string"}},
     {"hxerr",     "o9_hx_err",            1, "string", {"int64", nil}},
@@ -187,6 +188,7 @@ static Builtin builtins[] = {
     /* drives through the swarm (DHT, holepunch, UDX) */
     {"hxswarm",   "o9_hx_swarm",          1, "int64",  {"string", nil}},
     {"hxswarmat", "o9_hx_swarmat",        2, "int64",  {"string", "int64"}},
+    {"hxswarmversion","o9_hx_swarmversion",2, "int64", {"string", "int64"}},
     {"hxswarmread","o9_hx_swarmread",     2, "string", {"int64", "string"}},
     {"hxswarmlist","o9_hx_swarmlist",     2, "string", {"int64", "string"}},
     {"hxswarmstat","o9_hx_swarmstat",     2, "string", {"int64", "string"}},

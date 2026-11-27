@@ -178,12 +178,20 @@ hcx_attach(HXHyper *h, u8 *drivekey)
 int
 hcx_attach_enc(HXHyper *h, u8 *drivekey, u8 *enckey)
 {
+	return hcx_attach_enc_version(h, drivekey, enckey, 0);
+}
+
+int
+hcx_attach_enc_version(HXHyper *h, u8 *drivekey, u8 *enckey, uvlong version)
+{
 	u8 blobkey[32], mk[32];
 	PMChan *pc;
 	int tries;
 
 	memmove(h->drivekey, drivekey, 32);
 	hdv_setup_enc(&h->drive, &h->pm, drivekey, nil, h->ns.hash, enckey);
+	if(version != 0)
+		hdv_checkout(&h->drive, version);
 	h->drive.meta.pump = pumpcb;
 	h->drive.meta.pumpctx = h;
 	hx_open(&h->drive.meta);
@@ -219,6 +227,15 @@ hcx_attach_enc(HXHyper *h, u8 *drivekey, u8 *enckey)
 		memmove(h->contentkey, blobkey, 32);
 	}
 
+	{
+		uvlong bv = 0;
+
+		if(version != 0 && hdv_blobversion(&h->drive, &bv) < 0){
+			snprint(h->err, sizeof h->err, "blob version");
+			return -1;
+		}
+		hdv_checkoutblob(&h->drive, bv);
+	}
 	hdv_setupblob(&h->drive, &h->pm, blobkey, h->ns.hash);
 	h->drive.blob.pump = pumpcb;
 	h->drive.blob.pumpctx = h;

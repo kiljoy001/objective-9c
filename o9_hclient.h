@@ -22,6 +22,8 @@ struct HXHyper {
 int	hcx_dial(HXHyper*, char *addr);
 int	hcx_attach(HXHyper*, u8 *drivekey);
 int	hcx_attach_enc(HXHyper*, u8 *drivekey, u8 *enckey);
+int	hcx_attach_enc_version(HXHyper*, u8 *drivekey, u8 *enckey,
+		uvlong version);
 int	hcx_pump(HXHyper*);
 int	hcx_read(HXHyper*, char *path, u8 **data, int *len);
 int	hcx_readdir(HXHyper*, char *path, void (*cb)(void*,char*,int), void*);

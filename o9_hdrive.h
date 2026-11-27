@@ -9,6 +9,9 @@ struct HXDrive {
 	HXCore	blob;
 	u8	enckey[32];
 	int	enc;
+	int	checkout;
+	uvlong	version;
+	uvlong	blobversion;
 };
 
 typedef struct HXStat HXStat;
@@ -23,6 +26,9 @@ void	hdv_setup(HXDrive*, PM*, u8 *key, u8 *blobkey, u8 hash[64]);
 void	hdv_setup_enc(HXDrive*, PM*, u8 *key, u8 *blobkey, u8 hash[64],
 		u8 *enckey);
 void	hdv_setupblob(HXDrive*, PM*, u8 *blobkey, u8 hash[64]);
+void	hdv_checkout(HXDrive*, uvlong version);
+void	hdv_checkoutblob(HXDrive*, uvlong blobversion);
+int	hdv_blobversion(HXDrive*, uvlong *n);
 void	hdv_open(HXDrive*);
 int	hdv_get(HXDrive*, char *path, u8 **data, int *len);
 int	hdv_readrange(HXDrive*, char *path, uvlong off, int len, u8 *out,

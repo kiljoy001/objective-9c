@@ -112,11 +112,15 @@ struct HXCore {
 	int	upgradeFailed;
 	uvlong	remoteFork;
 	uvlong	remoteLength;
+	uvlong	wantlen;	/* signed checkout length; 0 = live */
 	char	err[160];
 };
 
 void	hx_setup(HXCore*, PM*, u8 *key, int initiator, u8 hash[64]);
 void	hx_set_encryption(HXCore*, u8 *enckey);
+/* Pin the view to a signed tree length.  Requests still carry block
+ * indices; the server's historical upgrade supplies that tree's roots. */
+void	hx_set_checkout(HXCore*, uvlong length);
 void	hx_open(HXCore*);
 void	hx_prefetch(HXCore*, uvlong first, int count);
 void	hx_request_manifest(HXCore*);

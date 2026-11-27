@@ -88,6 +88,9 @@ hdv_setup_enc(HXDrive *d, PM *pm, u8 *key, u8 *blobkey, u8 hash[64],
 	u8 *enckey)
 {
 	d->enc = 0;
+	d->checkout = 0;
+	d->version = 0;
+	d->blobversion = 0;
 	memset(d->enckey, 0, sizeof d->enckey);
 	if(enckey != nil){
 		memmove(d->enckey, enckey, 32);
@@ -106,6 +109,68 @@ hdv_setupblob(HXDrive *d, PM *pm, u8 *blobkey, u8 hash[64])
 	hx_setup(&d->blob, pm, blobkey, 1, hash);
 	if(d->enc)
 		hx_set_encryption(&d->blob, d->enckey);
+	if(d->checkout && d->blobversion > 0)
+		hx_set_checkout(&d->blob, d->blobversion);
+}
+
+void
+hdv_checkout(HXDrive *d, uvlong version)
+{
+	d->checkout = 1;
+	d->version = version;
+	hx_set_checkout(&d->meta, version);
+}
+
+void
+hdv_checkoutblob(HXDrive *d, uvlong blobversion)
+{
+	d->blobversion = blobversion;
+	if(d->blob.pm != nil)
+		hx_set_checkout(&d->blob, blobversion);
+}
+
+typedef struct BlobCtx BlobCtx;
+struct BlobCtx {
+	uvlong	max;
+};
+
+static int
+bloblengthcb(void *v, u8 *key, int klen, u8 *val, int vlen)
+{
+	BlobCtx *b;
+	long long bo, bl;
+	uvlong end;
+
+	USED(key);
+	USED(klen);
+	b = v;
+	if(jint(val, vlen, "blockOffset", &bo) < 0
+	|| jint(val, vlen, "blockLength", &bl) < 0)
+		return 0;
+	if(bo < 0 || bl < 0 || (uvlong)bo > (1ULL << 40)
+	|| (uvlong)bl > (1ULL << 30))
+		return 0;
+	end = (uvlong)bo + (uvlong)bl;
+	if(end > b->max)
+		b->max = end;
+	return 0;
+}
+
+/*
+ * The blob length a metadata snapshot needs: the highest block end any
+ * visible entry references.  Entries added after the snapshot are not
+ * scanned, so their blobs stay outside the checkout.
+ */
+int
+hdv_blobversion(HXDrive *d, uvlong *n)
+{
+	BlobCtx b;
+
+	b.max = 0;
+	if(hb_iterate_version(&d->meta, d->version, bloblengthcb, &b) < 0)
+		return -1;
+	*n = b.max;
+	return 0;
 }
 
 void
@@ -132,7 +197,10 @@ hdv_get(HXDrive *d, char *path, u8 **data, int *len)
 	strcpy((char*)key + 6, path);
 	klen = 6 + strlen(path);
 
-	if(hb_get(&d->meta, key, klen, &val, &vlen) < 0)
+	if(d->checkout){
+		if(hb_getv(&d->meta, key, klen, d->version, &val, &vlen) < 0)
+			return -1;
+	} else if(hb_get(&d->meta, key, klen, &val, &vlen) < 0)
 		return -1;
 	if(jint(val, vlen, "blockOffset", &bo) < 0
 	|| jint(val, vlen, "blockLength", &bl) < 0
@@ -151,6 +219,10 @@ hdv_get(HXDrive *d, char *path, u8 **data, int *len)
 
 		if(ahead > 8)
 			ahead = 8;
+		if(d->checkout && (uvlong)(bo + i) >= d->blobversion){
+			free(all);
+			return -1;
+		}
 		hx_prefetch(&d->blob, bo + i, ahead);
 		blk = hx_fetch(&d->blob, bo + i, &blen);
 		if(blk == nil){
@@ -199,7 +271,10 @@ hdv_readrange(HXDrive *d, char *path, uvlong off, int len, u8 *out, int *got)
 	key[5] = 0;
 	strcpy((char*)key + 6, path);
 	klen = 6 + strlen(path);
-	if(hb_get(&d->meta, key, klen, &val, &vlen) < 0)
+	if(d->checkout){
+		if(hb_getv(&d->meta, key, klen, d->version, &val, &vlen) < 0)
+			return -1;
+	} else if(hb_get(&d->meta, key, klen, &val, &vlen) < 0)
 		return -1;
 	if(jint(val, vlen, "blockOffset", &bo) < 0
 	|| jint(val, vlen, "byteLength", &byt) < 0){
@@ -220,6 +295,8 @@ hdv_readrange(HXDrive *d, char *path, uvlong off, int len, u8 *out, int *got)
 	inblock = off % 65536;
 	m = 0;
 	while(m < n){
+		if(d->checkout && block >= d->blobversion)
+			return -1;
 		hx_prefetch(&d->blob, block, 8);
 		blk = hx_fetch(&d->blob, block, &blen);
 		if(blk == nil)
@@ -284,7 +361,9 @@ hdv_stat(HXDrive *d, char *path, HXStat *st)
 	strcpy((char*)key + 6, path);
 	klen = 6 + strlen(path);
 
-	if(hb_get(&d->meta, key, klen, &val, &vlen) == 0){
+	if((d->checkout
+	? hb_getv(&d->meta, key, klen, d->version, &val, &vlen)
+	: hb_get(&d->meta, key, klen, &val, &vlen)) == 0){
 		st->mode = 0644;
 		if(jbool(val, vlen, "executable", &i) == 0 && i)
 			st->mode = 0755;
@@ -302,7 +381,10 @@ hdv_stat(HXDrive *d, char *path, HXStat *st)
 	s.prefix = prefix;
 	s.plen = plen;
 	s.found = 0;
-	hb_iterate(&d->meta, childcb, &s);
+	if(d->checkout)
+		hb_iterate_version(&d->meta, d->version, childcb, &s);
+	else
+		hb_iterate(&d->meta, childcb, &s);
 	if(s.found){
 		st->isdir = 1;
 		st->mode = DMDIR | 0755;
@@ -372,5 +454,7 @@ hdv_list(HXDrive *d, char *path, void (*cb)(void*,char*,int), void *ctx)
 	}
 	l.prefix = prefix;
 	l.plen = plen;
+	if(d->checkout)
+		return hb_iterate_version(&d->meta, d->version, listcb, &l);
 	return hb_iterate(&d->meta, listcb, &l);
 }

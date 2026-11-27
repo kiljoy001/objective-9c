@@ -393,8 +393,8 @@ gethyper(vlong h)
 }
 
 /* hxdial(addr, drivekeyhex) -> handle, or -1 with hxerr(). */
-vlong
-o9_hx_dial(O9String *addr, O9String *cap)
+static vlong
+hxdialcap(O9String *addr, O9String *cap, uvlong version)
 {
 	uchar key[32], enc[32];
 	HXHyper *s;
@@ -417,7 +417,7 @@ o9_hx_dial(O9String *addr, O9String *cap)
 		free(s);
 		return -1;
 	}
-	if(hcx_attach_enc(s, key, hasenc ? enc : nil) < 0){
+	if(hcx_attach_enc_version(s, key, hasenc ? enc : nil, version) < 0){
 		snprint(hyperrlast, sizeof hyperrlast, "%s", s->err);
 		hcx_close(s);
 		free(s);
@@ -433,6 +433,23 @@ o9_hx_dial(O9String *addr, O9String *cap)
 	hcx_close(s);
 	free(s);
 	return -1;
+}
+
+vlong
+o9_hx_dial(O9String *addr, O9String *cap)
+{
+	return hxdialcap(addr, cap, 0);
+}
+
+vlong
+o9_hx_dialversion(O9String *addr, O9String *cap, vlong version)
+{
+	if(version <= 0){
+		snprint(hyperrlast, sizeof hyperrlast,
+			"hyper: version must be positive");
+		return -1;
+	}
+	return hxdialcap(addr, cap, (uvlong)version);
 }
 
 /* hxread(handle, path) -> hex file bytes, or nil. */
@@ -777,7 +794,7 @@ capability(O9String *cap, uchar key[32], uchar enc[32], int *hasenc)
 }
 
 static vlong
-swarmopenat(O9String *cap, vlong first, int dedupe)
+swarmopenat(O9String *cap, vlong first, int dedupe, uvlong version)
 {
 	uchar key[32], enc[32];
 	char canon[129], err[256];
@@ -828,7 +845,10 @@ swarmopenat(O9String *cap, vlong first, int dedupe)
 
 	err[0] = 0;
 	swarm_setyield(swarmyielddrives, nil);
-	if(hasenc)
+	if(version != 0)
+		conn = swarm_connect_at_version(key, hasenc ? enc : nil,
+			(int)first, version, err, sizeof err);
+	else if(hasenc)
 		conn = swarm_connect_at_enc(key, enc, (int)first, err, sizeof err);
 	else if(first != 0)
 		conn = swarm_connect_at(key, (int)first, err, sizeof err);
@@ -857,14 +877,26 @@ swarmopenat(O9String *cap, vlong first, int dedupe)
 vlong
 o9_hx_swarm(O9String *keyhex)
 {
-	return swarmopenat(keyhex, 0, 1);
+	return swarmopenat(keyhex, 0, 1, 0);
 }
 
 /* A second (third, ...) connection for the same key, for a peer pool. */
 vlong
 o9_hx_swarmat(O9String *keyhex, vlong first)
 {
-	return swarmopenat(keyhex, first, 0);
+	return swarmopenat(keyhex, first, 0, 0);
+}
+
+/* A signed snapshot at metadata feed length `version`. */
+vlong
+o9_hx_swarmversion(O9String *keyhex, vlong version)
+{
+	if(version <= 0){
+		snprint(swarmerr, sizeof swarmerr,
+			"swarm: version must be positive");
+		return -1;
+	}
+	return swarmopenat(keyhex, 0, 0, (uvlong)version);
 }
 
 O9String*

@@ -431,3 +431,66 @@ hb_iterate(HXCore *c, int (*cb)(void*,u8*,int,u8*,int), void *ctx)
 		return -1;
 	return walk(c, c->remoteLength - 1, 0, cb, ctx, 0);
 }
+
+/*
+ * Snapshot lookup: the published metadata at a checkout is a prefix of the
+ * feed, so scan blocks 1..version-1 directly instead of following the
+ * YoloIndex in the last block (which a prefix does not contain).  Block 0
+ * is the drive header and the final block of a full generation is the
+ * index; the latter has no key and is skipped.
+ */
+int
+hb_iterate_version(HXCore *c, uvlong version,
+	int (*cb)(void*,u8*,int,u8*,int), void *ctx)
+{
+	u8 *blk, *idx, *k, *v;
+	int blen, idxn, kn, vn, rc;
+	uvlong seq;
+
+	if(version == 0 || version > c->remoteLength)
+		return -1;
+	for(seq = 1; seq < version; seq++){
+		blk = hx_fetch(c, seq, &blen);
+		if(blk == nil)
+			return -1;
+		if(nodeparse(blk, blen, &idx, &idxn, &k, &kn, &v, &vn) < 0)
+			return -1;
+		if(kn == 0)
+			continue;
+		rc = cb(ctx, k, kn, v, vn);
+		if(rc < 0)
+			return rc;
+	}
+	return 0;
+}
+
+int
+hb_getv(HXCore *c, u8 *key, int klen, uvlong version, u8 **val, int *vlen)
+{
+	u8 *blk, *idx, *k, *v, *out;
+	int blen, idxn, kn, vn;
+	uvlong seq;
+
+	if(version == 0 || version > c->remoteLength)
+		return -1;
+	for(seq = 1; seq < version; seq++){
+		blk = hx_fetch(c, seq, &blen);
+		if(blk == nil)
+			return -1;
+		if(nodeparse(blk, blen, &idx, &idxn, &k, &kn, &v, &vn) < 0)
+			return -1;
+		if(kn == 0)
+			continue;
+		if(kn == klen && memcmp(k, key, klen) == 0){
+			out = mallocz(vn, 1);
+			if(out == nil && vn != 0)
+				return -1;
+			if(vn > 0)
+				memmove(out, v, vn);
+			*val = out;
+			*vlen = vn;
+			return 0;
+		}
+	}
+	return -1;
+}

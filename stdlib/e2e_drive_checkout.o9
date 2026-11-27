@@ -1,0 +1,58 @@
+// Version checkout: a metadata feed length is the drive version.  A snapshot
+// sees only entries below that length and only the blob blocks they use.
+import "format.o9";
+import "hyperdrive.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-checkout-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+
+    print("new: ", hcnewseed(srcdir, "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"), "\n");
+    print("a: ", hcdriveadd(srcdir, man, "/a.txt", "alpha\n"), "\n");
+    print("b: ", hcdriveadd(srcdir, man, "/b.txt", "bravo\n"), "\n");
+    print("c: ", hcdriveadd(srcdir, man, "/c.txt", "charlie\n"), "\n");
+    int64 pub = hcpublish(srcdir, man, metadir, blobdir,
+        "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f");
+    print("publish: ", pub, "\n");
+    print("meta length: ", hclen(metadir), "\n");
+
+    Seed s = new Seed();
+    print("serve: ", s.serveDriveNet(metadir, blobdir), "\n");
+    string key = hckey(metadir);
+
+    // block 0 is the header, then /a.txt and /b.txt in key order.
+    Swarm v3 = new Swarm();
+    print("open3: ", v3.openAt(key, 3), "\n");
+    print("a3: ", v3.readText("/a.txt"), "\n");
+    print("b3: ", v3.readText("/b.txt"), "\n");
+    print("c3 nil: ", v3.readText("/c.txt") == nil, "\n");
+    print("list3: ", v3.list("/"), "\n");
+    v3.close();
+
+    // Just the header: a valid empty view.
+    Swarm v1 = new Swarm();
+    print("open1: ", v1.openAt(key, 1), "\n");
+    print("a1 nil: ", v1.readText("/a.txt") == nil, "\n");
+    print("list1: ", v1.list("/"), "\n");
+    v1.close();
+
+    // The whole generation, including the index block.
+    Swarm v5 = new Swarm();
+    print("open5: ", v5.openAt(key, 5), "\n");
+    print("a5: ", v5.readText("/a.txt"), "\n");
+    print("b5: ", v5.readText("/b.txt"), "\n");
+    print("c5: ", v5.readText("/c.txt"), "\n");
+    v5.close();
+
+    // Past the end is not a version.
+    Swarm v6 = new Swarm();
+    print("open6: ", v6.openAt(key, 6), "\n");
+    v6.close();
+
+    s.close();
+}

@@ -64,6 +64,7 @@ struct Conn {
 	Punch	punch;
 	u8	enckey[32];
 	int	enc;
+	uvlong	version;
 	int	haspunch;
 	uvlong	peerudx;
 	uint	localid;
@@ -902,6 +903,8 @@ opendrive(Conn *c, u8 *drivekey, char *err, int errlen)
 
 	hdv_setup_enc(&c->drive, &c->pm, drivekey, nil, c->no.h,
 		c->enc ? c->enckey : nil);
+	if(c->version != 0)
+		hdv_checkout(&c->drive, c->version);
 	c->drive.meta.pump = hcpump;
 	c->drive.meta.pumpctx = c;
 	hx_open(&c->drive.meta);
@@ -959,6 +962,15 @@ opendrive(Conn *c, u8 *drivekey, char *err, int errlen)
 			return -1;
 		}
 		hx_manifest_key(blobkey, &cm);
+	}
+	{
+		uvlong bv = 0;
+
+		if(c->version != 0 && hdv_blobversion(&c->drive, &bv) < 0){
+			snprint(err, errlen, "blob version");
+			return -1;
+		}
+		hdv_checkoutblob(&c->drive, bv);
 	}
 	hdv_setupblob(&c->drive, &c->pm, blobkey, c->no.h);
 	c->drive.blob.pump = hcpump;
@@ -1033,6 +1045,20 @@ swarm_connect_at(u8 *drivekey, int first, char *err, int errlen)
 void*
 swarm_connect_at_enc(u8 *drivekey, u8 *enckey, int first, char *err, int errlen)
 {
+	return swarm_connect_at_version(drivekey, enckey, first, 0, err, errlen);
+}
+
+void*
+swarm_connect_version(u8 *drivekey, u8 *enckey, uvlong version,
+	char *err, int errlen)
+{
+	return swarm_connect_at_version(drivekey, enckey, 0, version, err, errlen);
+}
+
+void*
+swarm_connect_at_version(u8 *drivekey, u8 *enckey, int first, uvlong version,
+	char *err, int errlen)
+{
 	Conn *c;
 	Punch *p;
 	u8 topic[32];
@@ -1048,6 +1074,7 @@ swarm_connect_at_enc(u8 *drivekey, u8 *enckey, int first, char *err, int errlen)
 		snprint(err, errlen, "swarm: %r");
 		return nil;
 	}
+	c->version = version;
 	if(enckey != nil){
 		memmove(c->enckey, enckey, 32);
 		c->enc = 1;

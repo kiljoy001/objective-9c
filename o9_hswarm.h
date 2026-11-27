@@ -10,6 +10,10 @@ void*	swarm_connect_enc(uchar *drivekey, uchar *enckey, char *err, int errlen);
 void*	swarm_connect_at(uchar *drivekey, int first, char *err, int errlen);
 void*	swarm_connect_at_enc(uchar *drivekey, uchar *enckey, int first,
 		char *err, int errlen);
+void*	swarm_connect_version(uchar *drivekey, uchar *enckey, uvlong version,
+		char *err, int errlen);
+void*	swarm_connect_at_version(uchar *drivekey, uchar *enckey, int first,
+		uvlong version, char *err, int errlen);
 struct HXStat;
 int	swarm_read(void *c, char *path, uchar **data, int *len);
 int	swarm_stat(void *c, char *path, struct HXStat *st);
