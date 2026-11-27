@@ -239,7 +239,7 @@ decnoise(u8 *b, int n, uvlong *udxid, int *haveudx, DHTAddr *addrs, int *naddr)
 		if((m = getvar(b + o, n - o, &count)) < 0)
 			return -1;
 		o += m;
-		if((uvlong)(n - o) < count * 12)
+		if(count > (uvlong)(n - o) / 12)
 			return -1;
 		o += count * 12;
 	}
@@ -262,7 +262,7 @@ decnoise(u8 *b, int n, uvlong *udxid, int *haveudx, DHTAddr *addrs, int *naddr)
 		if((m = getvar(b + o, n - o, &count)) < 0)
 			return -1;
 		o += m;
-		if((uvlong)(n - o) < count * 18)
+		if(count > (uvlong)(n - o) / 18)
 			return -1;
 		o += count * 18;
 	}
@@ -329,6 +329,8 @@ dhtquery(u8 *b, int n, DHTAddr *from, ulong *tid, uvlong *command,
 	if((m = getvar(b + o, n - o, &flags)) < 0)
 		return -1;
 	o += m;
+	if(o + 8 > n)
+		return -1;
 	*tid = b[o] | b[o+1] << 8;
 	o += 2;
 	memmove(from->ip, b + o, 4);
@@ -528,7 +530,7 @@ handleq(Net *n, DHTAddr *src, u8 *pkt, int len, char *err, int errlen)
 			return -1;
 		dht_namespace(ns, "hyperswarm/dht", 0);
 		noise_init_ik(&n->no, 0, n->seed, nil, ns, 32);
-		if(noise_ik_read(&n->no, value + o, nlen, plain, &plen) < 0){
+		if(noise_ik_read(&n->no, value + o, nlen, plain, sizeof plain, &plen) < 0){
 			snprint(err, errlen, "seed: ik read");
 			return -1;
 		}

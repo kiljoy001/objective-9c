@@ -1337,6 +1337,11 @@ srvnodearray(u8 **pp, u8 *end, HCNode *nodes, int n)
 		return;
 	p += putuint(p, n);
 	for(i = 0; i < n; i++){
+		/* one node is at most two 9-byte uints plus its 32-byte hash */
+		if(p + 18 + 32 > end){
+			*pp = p;
+			return;
+		}
 		p += putuint(p, nodes[i].index);
 		p += putuint(p, nodes[i].size);
 		memmove(p, nodes[i].hash, 32);
@@ -1369,7 +1374,7 @@ srvblock(PMChan *chan, HCFeed *f, uvlong req, uvlong fork, uvlong index)
 		n = 0;
 	p = body;
 	end = body + SMaxFrame - 64;
-	if((uvlong)(end - p) > 64 + len){
+	if((uvlong)(end - p) > 64 + len + (uvlong)n * 60 + 16){
 		p += putuint(p, HXBlock);
 		p += putuint(p, req);
 		p += putuint(p, fork);

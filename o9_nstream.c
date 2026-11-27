@@ -80,7 +80,7 @@ ns_read_handshake(NStream *s, u8 *msg, int len)
 	n = get24(msg);
 	if(n != len - 3)
 		return -1;
-	if(noise_read(&s->noise, msg + 3, n, nil, &plen) < 0)
+	if(noise_read(&s->noise, msg + 3, n, nil, 0, &plen) < 0)
 		return -1;
 	if(s->noise.complete)
 		memmove(s->hash, s->noise.h, 64);

@@ -346,6 +346,8 @@ recvopen(PM *pm, u8 *p, int n)
 	p += m, n -= m;
 	if((m = getbytes(p, n, &id, &idlen)) < 0)
 		return;
+	if(idlen > PMIDLen)
+		return;
 	p += m, n -= m;
 	hs = p;
 	hl = n;

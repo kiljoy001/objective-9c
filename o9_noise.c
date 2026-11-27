@@ -187,19 +187,47 @@ encryptandhash(Noise *n, u8 *pt, int ptlen, u8 *out)
 }
 
 static int
-decryptandhash(Noise *n, u8 *ct, int ctlen, u8 *out)
+decryptandhash(Noise *n, u8 *ct, int ctlen, u8 *out, int cap)
 {
+	u8 *tmp;
+	int ptlen;
+
 	if(!n->hask){
-		if(ctlen > 0)
-			memmove(out, ct, ctlen);
+		if(out != nil){
+			if(ctlen > cap)
+				return -1;
+			if(ctlen > 0)
+				memmove(out, ct, ctlen);
+		}
 		mixhash(n, ct, ctlen);
 		return ctlen;
 	}
-	if(aead_decrypt(n->k, n->nonce, n->h, 64, ct, ctlen, out) < 0)
+	if(ctlen < 16)
 		return -1;
+	ptlen = ctlen - 16;
+	/*
+	 * Callers such as the handshake reader pass a nil payload to drop
+	 * the peer's payload.  Decrypt into scratch in that case, and never
+	 * write more than the caller's cap: the ciphertext length is chosen
+	 * by the peer.
+	 */
+	tmp = out;
+	if(out == nil){
+		tmp = mallocz(ptlen > 0 ? ptlen : 1, 1);
+		if(tmp == nil)
+			sysfatal("noise: %r");
+	} else if(ptlen > cap)
+		return -1;
+	if(aead_decrypt(n->k, n->nonce, n->h, 64, ct, ctlen, tmp) < 0){
+		if(out == nil)
+			free(tmp);
+		return -1;
+	}
 	mixhash(n, ct, ctlen);
 	n->nonce++;
-	return ctlen - 16;
+	if(out == nil)
+		free(tmp);
+	return ptlen;
 }
 
 static void
@@ -336,7 +364,7 @@ noise_write(Noise *n, u8 *payload, int plen, u8 *out, int *outlen)
 }
 
 int
-noise_read(Noise *n, u8 *msg, int mlen, u8 *payload, int *plen)
+noise_read(Noise *n, u8 *msg, int mlen, u8 *payload, int cap, int *plen)
 {
 	u8 tmp[32];
 	int o, m;
@@ -352,7 +380,7 @@ noise_read(Noise *n, u8 *msg, int mlen, u8 *payload, int *plen)
 		memmove(n->re, msg, 32);
 		o = 32;
 		mixhash(n, n->re, 32);
-		m = decryptandhash(n, msg+o, mlen-o, payload);
+		m = decryptandhash(n, msg+o, mlen-o, payload, cap);
 		if(m < 0)
 			return -1;
 		*plen = m;
@@ -367,28 +395,28 @@ noise_read(Noise *n, u8 *msg, int mlen, u8 *payload, int *plen)
 		mixkey(n, tmp);
 		if(mlen-o < 48)
 			return -1;
-		m = decryptandhash(n, msg+o, 48, n->rs);
+		m = decryptandhash(n, msg+o, 48, n->rs, 32);
 		if(m != 32)
 			return -1;
 		o += 48;
 		if(dh(tmp, n->e_sec, n->rs) < 0)
 			return -1;
 		mixkey(n, tmp);
-		m = decryptandhash(n, msg+o, mlen-o, payload);
+		m = decryptandhash(n, msg+o, mlen-o, payload, cap);
 		if(m < 0)
 			return -1;
 		*plen = m;
 	} else if(!n->initiator && n->step == 2){
 		if(mlen < 48)
 			return -1;
-		m = decryptandhash(n, msg, 48, n->rs);
+		m = decryptandhash(n, msg, 48, n->rs, 32);
 		if(m != 32)
 			return -1;
 		o = 48;
 		if(dh(tmp, n->e_sec, n->rs) < 0)
 			return -1;
 		mixkey(n, tmp);
-		m = decryptandhash(n, msg+o, mlen-o, payload);
+		m = decryptandhash(n, msg+o, mlen-o, payload, cap);
 		if(m < 0)
 			return -1;
 		*plen = m;
@@ -481,7 +509,7 @@ noise_ik_write(Noise *n, u8 *payload, int plen, u8 *out, int *outlen)
 }
 
 int
-noise_ik_read(Noise *n, u8 *msg, int mlen, u8 *payload, int *plen)
+noise_ik_read(Noise *n, u8 *msg, int mlen, u8 *payload, int cap, int *plen)
 {
 	u8 tmp[32];
 	int o, m;
@@ -502,14 +530,14 @@ noise_ik_read(Noise *n, u8 *msg, int mlen, u8 *payload, int *plen)
 		mixkey(n, tmp);
 		if(mlen - o < 48)
 			return -1;
-		m = decryptandhash(n, msg + o, 48, n->rs);
+		m = decryptandhash(n, msg + o, 48, n->rs, 32);
 		if(m != 32)
 			return -1;
 		o += 48;
 		if(dh(tmp, n->s_sec, n->rs) < 0)
 			return -1;
 		mixkey(n, tmp);
-		m = decryptandhash(n, msg + o, mlen - o, payload);
+		m = decryptandhash(n, msg + o, mlen - o, payload, cap);
 		if(m < 0)
 			return -1;
 		*plen = m;
@@ -526,7 +554,7 @@ noise_ik_read(Noise *n, u8 *msg, int mlen, u8 *payload, int *plen)
 		if(dh(tmp, n->s_sec, n->re) < 0)
 			return -1;
 		mixkey(n, tmp);
-		m = decryptandhash(n, msg + o, mlen - o, payload);
+		m = decryptandhash(n, msg + o, mlen - o, payload, cap);
 		if(m < 0)
 			return -1;
 		*plen = m;

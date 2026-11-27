@@ -34,9 +34,9 @@ struct Noise {
 void	noise_init(Noise*, int, u8*, u8*);
 void	noise_init_ik(Noise*, int, u8*, u8*, u8*, int);
 int	noise_ik_write(Noise*, u8*, int, u8*, int*);
-int	noise_ik_read(Noise*, u8*, int, u8*, int*);
+int	noise_ik_read(Noise*, u8*, int, u8*, int, int*);
 void	noise_set_ephemeral(Noise*, u8*);
 int	noise_write(Noise*, u8*, int, u8*, int*);
-int	noise_read(Noise*, u8*, int, u8*, int*);
+int	noise_read(Noise*, u8*, int, u8*, int, int*);
 
 #endif

@@ -181,6 +181,8 @@ decode(u8 *b, int n, DHTReply *r, char *err, int errlen)
 	if((m = getuint(b + o, n - o, &flags)) < 0)
 		goto bad;
 	o += m;
+	if(o + 8 > n)
+		goto bad;
 	r->tid = b[o] | b[o+1] << 8;
 	o += 2;
 	memmove(r->to.ip, b + o, 4);

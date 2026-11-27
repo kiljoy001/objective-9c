@@ -851,7 +851,7 @@ connectpeer(Conn *c, u8 *topic, u8 *peerkey, int first, char *err,
 				continue;
 			}
 			fprint(2, "cp: mode %d nlen %d\n", mode, nlen);
-			if(noise_ik_read(&no, noise, nlen, rp, &plen) < 0){
+			if(noise_ik_read(&no, noise, nlen, rp, sizeof rp, &plen) < 0){
 				dht_freereply(&r);
 				continue;
 			}

@@ -129,6 +129,12 @@ hdv_get(HXDrive *d, char *path, u8 **data, int *len)
 			free(all);
 			return -1;
 		}
+		/* The metadata is a claim by the drive: bound the assembled
+		 * size so a hostile blockLength cannot wrap the int total. */
+		if(blen < 0 || total > (1<<30) - blen){
+			free(all);
+			return -1;
+		}
 		all = realloc(all, total + blen);
 		if(all == nil)
 			sysfatal("hyperdrive: %r");
@@ -328,7 +334,8 @@ hdv_list(HXDrive *d, char *path, void (*cb)(void*,char*,int), void *ctx)
 	if(strcmp(path, "/") == 0){
 		prefix[plen++] = '/';
 	} else {
-		if(strlen(path) + 1 >= sizeof prefix)
+		/* 6 bytes of "files\0", the path and its trailing slash. */
+		if(strlen(path) + 7 > sizeof prefix)
 			return -1;
 		strcpy((char*)prefix + plen, path);
 		plen += strlen(path);
