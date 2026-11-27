@@ -752,17 +752,41 @@ hx_store_invalidate(HXStore *s)
 	qunlock(&s->lk);
 }
 
+static void hx_unpin(HXCore *h);
+
+/*
+ * A cached block is only valid for the root set it was verified against.
+ * The tree hash plus fork/length identifies that set, so two connections
+ * with different views never share a block.
+ */
+static int
+hx_cachekey(HXCore *h, u8 root[32], uvlong *fork, uvlong *length)
+{
+	if(!h->verify || h->nroots <= 0 || h->roots == nil)
+		return 0;
+	treehash(root, h->roots, h->nroots);
+	*fork = h->verFork;
+	*length = h->verLength;
+	return 1;
+}
+
 static int
 hx_cache_peek(HXCore *h, uvlong index, u8 **data, int *len)
 {
 	HXStore *s;
+	u8 root[32];
+	uvlong fork, length;
 	int i, hit;
 
+	if(!hx_cachekey(h, root, &fork, &length))
+		return 0;
 	s = h->store;
 	hit = 0;
 	qlock(&s->lk);
 	for(i = 0; i < s->ncache; i++)
-		if(s->cache[i].gen == s->gen && s->cache[i].index == index){
+		if(s->cache[i].gen == s->gen && s->cache[i].index == index
+		&& s->cache[i].fork == fork && s->cache[i].length == length
+		&& memcmp(s->cache[i].root, root, 32) == 0){
 			s->cache[i].used = ++s->cachetick;
 			*data = s->cache[i].data;
 			*len = s->cache[i].len;
@@ -778,8 +802,14 @@ static int
 hx_cache_take(HXCore *h, uvlong index, u8 **data, int *len)
 {
 	HXStore *s;
+	u8 root[32];
+	uvlong fork, length;
 	int i, hit;
 
+	if(!hx_cachekey(h, root, &fork, &length)){
+		hx_unpin(h);
+		return 0;
+	}
 	s = h->store;
 	hit = 0;
 	qlock(&s->lk);
@@ -794,7 +824,9 @@ hx_cache_take(HXCore *h, uvlong index, u8 **data, int *len)
 		h->haspinned = 0;
 	}
 	for(i = 0; i < s->ncache; i++)
-		if(s->cache[i].gen == s->gen && s->cache[i].index == index){
+		if(s->cache[i].gen == s->gen && s->cache[i].index == index
+		&& s->cache[i].fork == fork && s->cache[i].length == length
+		&& memcmp(s->cache[i].root, root, 32) == 0){
 			s->cache[i].used = ++s->cachetick;
 			s->cache[i].pin = 1;
 			h->pinnedIndex = index;
@@ -834,9 +866,12 @@ hx_cache_put(HXCore *h, uvlong index, u8 *data, int len)
 {
 	HXStore *s;
 	HXCache *c;
-	u8 *copy;
+	u8 *copy, root[32];
+	uvlong fork, length;
 	int i, old, oldlen;
 
+	if(!hx_cachekey(h, root, &fork, &length))
+		return;
 	s = h->store;
 	if(len <= 0 || s->cachecap <= 0 || len > s->cachecap)
 		return;
@@ -846,7 +881,9 @@ hx_cache_put(HXCore *h, uvlong index, u8 *data, int len)
 	memmove(copy, data, len);
 	qlock(&s->lk);
 	for(i = 0; i < s->ncache; i++)
-		if(s->cache[i].gen == s->gen && s->cache[i].index == index){
+		if(s->cache[i].gen == s->gen && s->cache[i].index == index
+		&& s->cache[i].fork == fork && s->cache[i].length == length
+		&& memcmp(s->cache[i].root, root, 32) == 0){
 			if(s->cache[i].pin){
 				qunlock(&s->lk);
 				free(copy);
@@ -890,6 +927,9 @@ hx_cache_put(HXCore *h, uvlong index, u8 *data, int len)
 	c->used = ++s->cachetick;
 	c->gen = s->gen;
 	c->pin = 0;
+	memmove(c->root, root, 32);
+	c->fork = fork;
+	c->length = length;
 	s->cachebytes += len;
 	qunlock(&s->lk);
 }

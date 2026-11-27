@@ -49,6 +49,8 @@ struct HXCache {
 	uvlong	used;		/* LRU tick */
 	int	gen;		/* store generation */
 	int	pin;		/* a reader is using it */
+	u8	root[32];	/* tree hash the block was verified against */
+	uvlong	fork, length;
 };
 
 typedef struct HXPend HXPend;
