@@ -123,6 +123,7 @@ seedtcp(SeedJob *j, HCFeed *meta, HCFeed *blob)
 		}
 		if(getenv("o9hxdebug") != nil)
 			fprint(2, "seed: max tcp connections %d\n", lim->max);
+		werrstr("");	/* an absent optional env var is not an error */
 	}
 	ctl = announce(j->want, dir);
 	if(ctl < 0){

@@ -1523,6 +1523,7 @@ srvlimitms(char *name, uvlong def)
 		ms = strtoll(v, nil, 10);
 	else
 		ms = def;
+	werrstr("");	/* an absent optional env var is not an error */
 	if(ms == 0)
 		return ~0ULL;
 	return ms * 1000000ULL;

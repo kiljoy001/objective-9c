@@ -928,6 +928,7 @@ seednet_serve(HCFeed **feeds, int nfeeds, int *stop, int *ready,
 				n->maxsess = k > MaxSessionsLimit ? MaxSessionsLimit : k;
 		}
 	}
+	werrstr("");	/* an absent optional env var is not an error */
 	if(getenv("o9hxdebug") != nil)
 		fprint(2, "seed: max sessions %d\n", n->maxsess);
 	if(nfeeds <= 0 || nfeeds > 2){
