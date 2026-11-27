@@ -2,6 +2,7 @@
 // drive capability (key || encryption key) reads plaintext, and a client with
 // only the drive key gets nothing readable.
 import "format.o9";
+import "bytes.o9";
 import "hyperdrive.o9";
 
 main {
@@ -25,7 +26,7 @@ main {
     print("cap: ", len(caphex), "\n");
     print("enckey: ", cmp(hcencryptionkey(metadir), ekey), "\n");
     String stored = new String(readfile(cat(blobdir, "/data")));
-    print("at-rest plaintext: ", stored.contains(body), "\n");
+    print("at-rest contains plaintext: ", stored.contains(body), "\n");
 
     if(pub != 0) {
         print("publish failed\n");
@@ -39,13 +40,16 @@ main {
         if(opened) {
             string got = sw.read("/hello.txt");
             print("read: ", got, "\n");
-            print("same: ", cmp(got, body), "\n");
+            Bytes b = new Bytes("");
+            b.fromHex(got);
+            print("same: ", cmp(b.text(), body), "\n");
             sw.close();
         } else {
             print("swarm: ", sw.err(), "\n");
         }
 
-        // Drive key alone: sync and verification still work, decryption does not.
+        // Drive key alone: attach cannot decrypt the metadata manifest, so the
+        // open itself is refused.  There is no handle without the capability.
         Swarm noenc = new Swarm();
         bool noopened = noenc.open(hckey(metadir));
         print("open without key: ", noopened, "\n");
