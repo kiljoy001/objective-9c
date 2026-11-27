@@ -80,3 +80,28 @@ same obligation, so the pattern is in-repo; nothing external was imported.
 The Z3 lemmas in `formal/z3/bounds.smt2` were proved with `z3_prove` before
 this retrieval gate was added; they are replayed by `formal/run.sh` and are
 not restated here.
+
+### `z3_tla_docs` encoding queries (gate update, 2026-11-27)
+
+The gate now asks for the tool encoding under `z3_tla_docs` as well:
+
+1. `SF_vars strong fairness TLA` → *Learn TLA+* (Wayne), Part 169 — the
+   `Spec == /\ Init /\ [][Next]_vars /\ \A self \in Threads :
+   SF_vars(thread(self))` pattern; **used** directly (per-peer
+   `SF_vars(Accept(p))`).  *Specifying Systems* (Lamport), Part 256 — the
+   `SF_v` definition (8.32)/(8.33) and "strong fairness is stronger than
+   weak"; **used** to justify strong, not weak, fairness on admission.
+2. `leadsto ~> liveness property TLA` → *Learn TLA+*, Part 156 —
+   `P ~> Q` is "if P now, Q now or later"; **used** for the property
+   statement.  *Specifying Systems*, Part 602, "Be Suspicious of Success" —
+   TLC finding no violation does not prove unbounded liveness, and a
+   property that should fail is a useful sanity check; **used**: it is why
+   `SeedSessionsBad.cfg` exists and why the result is reported as finite
+   model checking, not a general proof.
+3. `TLC PROPERTY liveness configuration` → *Specifying Systems*, Part 578
+   (check a property the spec does not satisfy and confirm TLC reports an
+   error) and Part 565 (PROPERTY in the config drives the temporal check);
+   **used** for the bad config and the `PROPERTY Liveness` line.
+
+These supplement, and do not replace, the `proof_textbooks` hits recorded
+above.  Both categories are now covered; empty results are still recorded.
