@@ -21,8 +21,9 @@
 enum {
 	MaxAddrs = 8,
 	SMaxFrame = 1 << 20,
-	MaxSessions = 8,
-	MaxHandshakes = 16,
+	DefaultMaxSessions = 8,
+	MaxSessionsLimit = 64,
+	MaxHandshakes = 64,
 	HsLifeMs = 30000,
 	SessionStack = 65536,
 };
@@ -71,6 +72,7 @@ struct Net {
 	int	*stop;		/* the seed's close() flag */
 	Lock	lk;		/* protects sess */
 	Sess	*sess;
+	int	maxsess;	/* o9hxmaxsessions, default 8 */
 	Hs	hs[MaxHandshakes];
 	AnnCtx	*ann;		/* re-announce proc, joined on stop */
 };
@@ -685,7 +687,7 @@ sessstart(Net *n, DHTAddr *from, u8 *pkt, int len)
 		h = hsfind(n, lid);
 		if(h == nil)
 			return;
-		if(sesscount(n) >= MaxSessions){
+		if(sesscount(n) >= n->maxsess){
 			h->used = 0;
 			return;
 		}
@@ -915,6 +917,19 @@ seednet_serve(HCFeed **feeds, int nfeeds, int *stop, int *ready,
 		return -1;
 	}
 	n->stop = stop;
+	n->maxsess = DefaultMaxSessions;
+	{
+		char *v = getenv("o9hxmaxsessions");
+
+		if(v != nil && v[0] != '\0'){
+			long k = strtoll(v, nil, 10);
+
+			if(k > 0)
+				n->maxsess = k > MaxSessionsLimit ? MaxSessionsLimit : k;
+		}
+	}
+	if(getenv("o9hxdebug") != nil)
+		fprint(2, "seed: max sessions %d\n", n->maxsess);
 	if(nfeeds <= 0 || nfeeds > 2){
 		snprint(err, errlen, "seed: bad feed count");
 		free(n);

@@ -57,7 +57,7 @@ layer, and one `Fs` must serve exactly one connection: with
 so one peer held the seed.  It now runs a dispatcher: the handshake reply
 carries a fresh per-session UDX id, the dispatcher routes each packet by
 that id, and every peer gets its own `sessrun` proc with its own `Udx`,
-Noise copy and secretstream state.  `MaxSessions` (8) bounds concurrency;
+Noise copy and secretstream state.  `o9hxmaxsessions` (default 8, max 64) bounds concurrency;
 `SeedSessions.tla`'s `Servers >= |Peers|` case is the model of that.
 
 The session deadline is the backstop: `srvproto` drops a session after 60 s
@@ -71,7 +71,7 @@ the same 600 000-byte file from both.
 ### TCP connection count
 
 `seedtcp` spawns one `connproc` per accepted connection and does not cap the
-number; the UDX side has `MaxSessions`.  A peer that opens many TCP
+number; the UDX side has `o9hxmaxsessions`.  A peer that opens many TCP
 connections can therefore exhaust procs.  That is the remaining
 resource-liveness gap (the per-connection work itself is bounded by the
 session deadline between frames).
@@ -106,7 +106,7 @@ starve a packet.  The TLA+ models assume fair delivery.
    driver and feed server.  `P9Auth.tla` keeps the policy as the record of
    what would need to be true if it is ever reintroduced: one `Fs` per
    connection, never shared.
-2. **Seed sessions are concurrent and bounded**: up to `MaxSessions` UDX
+2. **Seed sessions are concurrent and bounded**: up to `o9hxmaxsessions` (default 8, max 64) UDX
    peers each get their own `sessrun` proc, `Udx` and queue, routed by the
    per-session id from the handshake.  `srvproto` still drops a session
    after 60 s idle or 10 min total (`o9hxidlems`, `o9hxsessionms`; `0`

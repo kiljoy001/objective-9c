@@ -485,7 +485,7 @@ Known limits, not vulnerabilities to fix here:
 - the read-only 9P server (`serve`/`serve9p`) was removed; nothing wired
   it.  `P9Auth.tla` keeps the policy as the record if it is ever
   reintroduced: one `Fs` per connection, never shared.
-- the seed serves up to `MaxSessions` UDX peers concurrently, one `sessrun`
+- the seed serves up to `o9hxmaxsessions` (default 8, max 64) UDX peers concurrently, one `sessrun`
   proc and one `Udx` each, routed by a per-session id from the handshake.
   `srvproto` still drops a session after 60 s idle or 10 min total
   (`o9hxidlems`, `o9hxsessionms`; `0` disables either) as a backstop.  See `docs/SECURITY.md`.

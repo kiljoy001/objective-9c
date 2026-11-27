@@ -108,7 +108,7 @@ above.  Both categories are now covered; empty results are still recorded.
 
 ### 2026-11-27 — seed concurrency (no spec change)
 
-The seed now instantiates the `Servers >= |Peers|` case (`MaxSessions = 8`)
+The seed now instantiates the `Servers >= |Peers|` case (`o9hxmaxsessions`, default 8, max 64)
 and keeps `Deadline = TRUE` as a backstop; no `.tla`, `.cfg` or `.smt2`
 changed.  The existing `formal/proofgate/2026-11-27-seed-liveness.json`
 therefore still covers the specs, and
