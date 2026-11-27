@@ -40,7 +40,10 @@ number of blocks -- and cannot read a byte.  There is no decryption oracle:
 a wrong key produces bytes that fail the Hyperbee/manifest parse, not an
 error that distinguishes "wrong key" from "corrupt content".  The
 publisher's `enckey` file is a local secret (mode 0600); seeds read it at
-open and serve ciphertext, so a seed never needs plaintext after publish.
+open when it is present and serve ciphertext, so a seed never needs
+plaintext after publish.  A blind copy without `enckey` still syncs,
+verifies and serves ciphertext; it simply cannot decrypt locally, which is
+the same position as a peer that has the feed key alone.
 
 ### 9P server (`o9_hswarm.c`) — removed
 
@@ -131,15 +134,20 @@ starve a packet.  The TLA+ models assume fair delivery.
    checks, not an unguessable path.
 5. **TCP connections are capped**: `o9hxmaxtcp` (default 64, max 256)
    bounds live `connproc`s; over the cap the accepted fd is closed.
+6. **Encrypted drives split the capability**: the feed key still finds and
+   verifies the log, and a 32-byte encryption key is required to read a
+   block.  The tree covers ciphertext; the local `enckey` stays 0600; a
+   seed without it is a blind store.
 
 ## 5. Formal evidence
 
 `sh formal/run.sh` replays:
 
-- Z3: 12 proved bounds, 6 pre-fix witnesses.
+- Z3: 12 proved bounds, 6 pre-fix witnesses; 3 nonce-uniqueness lemmas and
+  the index-only collision witness.
 - TLC: `Noise`, `Protomux`, `Udx`, `SeedSessions`,
-  `SeedSessionsDeadline`, `P9Auth` pass; the `*Bad` / `*Shared` variants
-  fail the expected property.
+  `SeedSessionsDeadline`, `P9Auth`, `EncryptedDrive` pass; the `*Bad` /
+  `*Shared` variants fail the expected property.
 
 The models are finite abstractions; there is no refinement proof from the
 models to the C.  `formal/README.md` states exactly what is assumed.

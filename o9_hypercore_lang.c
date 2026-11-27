@@ -200,7 +200,7 @@ o9_hc_capability(O9String *dir)
 		return nil;
 	hexify(f->key, 32, hex);
 	n = 64;
-	if(f->enc){
+	if(f->enc && f->haskey){
 		hexify(f->enckey, 32, hex + 64);
 		n = 128;
 	}
@@ -216,7 +216,7 @@ o9_hc_encryptionkey(O9String *dir)
 
 	if(dir == nil || hc_open(&f, feeddir(dir)) < 0)
 		return nil;
-	if(!f->enc){
+	if(!f->enc || !f->haskey){
 		hc_close(f);
 		return nil;
 	}

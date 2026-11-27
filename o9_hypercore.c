@@ -18,6 +18,8 @@
  * Layout:
  *   dir/key          64 hex chars (32-byte Ed25519 public key)
  *   dir/secret       128 hex chars (64-byte Ed25519 secret key)
+ *   dir/enckey       64 hex chars (default-encryption key), if encrypted
+ *   dir/enc          "1" marker, so a blind copy is not read as plaintext
  *   dir/data         concatenated block bytes
  *   dir/blocks       16-byte records: uint64le offset, uint64le length
  *   dir/tree         48-byte records: uint64le index, uint64le size, hash[32]
@@ -808,7 +810,12 @@ writeenckey(HCFeed *f)
 
 	tohex(f->enckey, 32, hex);
 	pathjoin(path, sizeof path, f->dir, "enckey");
-	return writeallmode(path, (uchar*)hex, 64, 0600);
+	if(writeallmode(path, (uchar*)hex, 64, 0600) < 0)
+		return -1;
+	/* The marker remains when a blind copy omits enckey, so appends and
+	 * local reads fail instead of silently treating ciphertext as data. */
+	pathjoin(path, sizeof path, f->dir, "enc");
+	return writeall(path, (uchar*)"1", 1);
 }
 
 int
@@ -820,6 +827,7 @@ hc_create_seed_enc(HCFeed **fp, char *dir, uchar seed[32], uchar enckey[32])
 	if(hc_create_seed(&f, dir, seed) < 0)
 		return -1;
 	f->enc = 1;
+	f->haskey = 1;
 	memmove(f->enckey, enckey, 32);
 	if(writeenckey(f) < 0){
 		hc_close(f);
@@ -856,7 +864,8 @@ hc_create_seed(HCFeed **fp, char *dir, uchar seed[32])
 	if(access(dir, AEXIST) == 0){
 		werrstr("feed already exists: %s", dir);
 		return -1;
-	}	{
+	}
+	{
 		int dfd = create(dir, OREAD, DMDIR|0777);
 		if(dfd < 0)
 			return -1;
@@ -929,6 +938,7 @@ hc_open(HCFeed **fp, char *dir)
 	free(key);
 	pathjoin(path, sizeof path, f->dir, "enckey");
 	f->enc = 0;
+	f->haskey = 0;
 	if(readall(path, &key, &n) == 0){
 		if(n < 64 || fromhex((char*)key, f->enckey, 32) < 0){
 			free(key);
@@ -936,6 +946,12 @@ hc_open(HCFeed **fp, char *dir)
 			werrstr("feed encryption key is malformed");
 			return -1;
 		}
+		f->enc = 1;
+		f->haskey = 1;
+		free(key);
+	}
+	pathjoin(path, sizeof path, f->dir, "enc");
+	if(readall(path, &key, &n) == 0){
 		f->enc = 1;
 		free(key);
 	}
@@ -1020,6 +1036,10 @@ hc_append(HCFeed *f, uchar *data, uvlong n, uvlong *index)
 
 	if(!f->writable){
 		werrstr("feed is read-only (missing secret)");
+		return -1;
+	}
+	if(f->enc && !f->haskey){
+		werrstr("feed is encrypted and its key is not here");
 		return -1;
 	}
 	off = f->bytelen;
@@ -1121,8 +1141,18 @@ hc_get(HCFeed *f, uvlong index, uchar **data, uvlong *n)
 	uchar *raw, *plain;
 	uvlong rn, pn;
 
+	if(f->enc && !f->haskey){
+		werrstr("feed is encrypted and its key is not here");
+		return -1;
+	}
 	if(readblock(f, index, &raw, &rn) < 0)
 		return -1;
+	if(!f->enc){
+		*data = raw;
+		if(n != nil)
+			*n = rn;
+		return 0;
+	}
 	if(decblock(f, index, raw, rn, &plain, &pn) < 0){
 		free(raw);
 		return -1;

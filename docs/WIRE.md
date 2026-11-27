@@ -179,7 +179,10 @@ Create/publish it with `hcnewenc(dir)` and
 `hcpublishenc(srcdir, man, metadir, blobdir, mseed, bseed, ekey)` (an empty
 `ekey` generates one), or `Publisher.publishEnc` in the stdlib.  Opening an
 encrypted directory with `hc_open` is enough for a seed: it reads `enckey`
-and serves ciphertext unchanged.
+and serves ciphertext unchanged.  The `enc` marker makes a blind copy
+without `enckey` explicit: `hc_getraw` (and therefore serving) still works,
+while `hc_get` and `hc_append` refuse instead of treating ciphertext as
+plaintext.
 
 ## Publishing a drive
 
@@ -385,6 +388,25 @@ With `o9hxcachedir` set, `e2e_drive_persist` (fixed meta/blob seeds, 2 MB)
 runs twice: the first sends 33 block requests; the second sends **0**,
 serves 73 blocks from the on-disk store, and returns the same 2,000,000
 bytes.  Without the variable the store is in memory only.
+
+`stdlib/e2e_drive_enc.o9` publishes the same kind of drive with
+`hcpublishenc` and a fixed encryption key.  On dev9p:
+
+```
+cap: 128
+enckey: 0                       (matches the supplied key)
+at-rest contains plaintext: 0   (blob/data holds ciphertext)
+open: 1
+read: 68656c6c6f20656e63727970746564206472697665
+same: 0                         ("hello encrypted drive")
+open without key: 0             (attach cannot read the manifest)
+open wrong key: 0
+```
+
+Attaching without the encryption key is refused rather than returning a
+handle that fails later: `Swarm.open` fetches the metadata manifest, which
+is encrypted along with every other block.  A raw feed client can still
+sync and verify; only decryption needs the second key.
 
 Punching is probabilistic — the NAT mapping that fails from one source port
 can work from the next — so the connect retries up to four times with a new

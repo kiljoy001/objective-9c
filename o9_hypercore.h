@@ -17,6 +17,7 @@ struct HCFeed {
 	uchar	discovery[32];
 	uchar	enckey[32];	/* default-encryption capability, if enc */
 	int	enc;
+	int	haskey;		/* enckey is present (a blind copy has enc only) */
 	uchar	treehash[32];
 	uchar	signature[64];
 	uvlong	length;
