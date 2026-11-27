@@ -62,7 +62,7 @@ function NetTokenDirRaw(string token) string {
     c {
         char *tok, *p;
 
-        out = o9_string_new("", 0);
+        out = nil;
         tok = o9_string_data(token);
         if(tok[0] != '\0'){
             p = strchr(tok, '\n');
@@ -81,7 +81,7 @@ function NetAcceptRaw(string token) string {
         char buf[32];
         int lfd, dfd;
 
-        out = o9_string_new("", 0);
+        out = nil;
         tok = o9_string_data(token);
         if(tok[0] != '\0'){
             p = strchr(tok, '\n');
@@ -111,7 +111,7 @@ function NetLocalRaw(string token) string {
         char *tok, *p, path[192], buf[256];
         int fd, n;
 
-        out = o9_string_new("", 0);
+        out = nil;
         tok = o9_string_data(token);
         if(tok[0] != '\0'){
             p = strchr(tok, '\n');
@@ -141,7 +141,7 @@ function NetReadRaw(string token, int64 max) string {
         char *tok, *buf;
         int fd, n;
 
-        out = o9_string_new("", 0);
+        out = nil;
         tok = o9_string_data(token);
         if(tok[0] != '\0'){
             fd = atoi(tok);
@@ -158,6 +158,8 @@ function NetReadRaw(string token, int64 max) string {
             }
             o9_frame_exit(&f);
         }
+        if(out == nil)
+            out = o9_string_new("", 0);
     }
     return out;
 }
