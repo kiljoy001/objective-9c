@@ -59,22 +59,25 @@ internal function AppUserChallenge(string app, string service, string nonce) str
         "\nservice="), service), "\nnonce="), cat(nonce, "\n"));
 }
 
-internal function AppUserRSASignRaw(string app, string message) string {
+internal function AppUserRSASignRaw(string app, string user, string message) string {
     use { auth sec }
 
     string out;
     c {
         static char digits[] = "0123456789abcdef";
         AuthRpc *rpc;
-        char *name, *spec, *hex;
+        char *name, *uname, *specs[2];
         uchar digest[SHA2_256dlen];
-        int fd, i, n, appLen;
-        char *appData;
+        int fd, i, n, appLen, userLen, si;
+        char *appData, *userData;
 
         out = o9_string_from_c("");
-        spec = nil;
         rpc = nil;
         fd = -1;
+        name = nil;
+        uname = nil;
+        specs[0] = nil;
+        specs[1] = nil;
         appData = o9_string_data(app);
         appLen = o9_string_len(app);
         if(appData == nil || appLen < 1 || appLen > 64)
@@ -88,38 +91,73 @@ internal function AppUserRSASignRaw(string app, string message) string {
         name = o9_string_cstr(app);
         if(name == nil)
             goto sign_done;
-        spec = smprint("proto=rsa service=appuser app=%s hash=sha256 role=sign", name);
-        free(name);
-        if(spec == nil)
-            goto sign_done;
-        fd = open("/mnt/factotum/rpc", ORDWR|OCEXEC);
-        if(fd < 0)
-            goto sign_done;
-        rpc = auth_allocrpc(fd);
-        if(rpc == nil)
-            goto sign_done;
+
+        userLen = o9_string_len(user);
+        if(userLen > 0){
+            userData = o9_string_data(user);
+            if(userData == nil || userLen > 64)
+                goto sign_done;
+            for(i = 0; i < userLen; i++)
+                if(!((userData[i] >= 'a' && userData[i] <= 'z') ||
+                     (userData[i] >= 'A' && userData[i] <= 'Z') ||
+                     (userData[i] >= '0' && userData[i] <= '9') ||
+                     userData[i] == '.' || userData[i] == '_' || userData[i] == '-'))
+                    goto sign_done;
+            uname = o9_string_cstr(user);
+            if(uname == nil)
+                goto sign_done;
+            /* appuser= is a selector attribute, not the factotum OS user.
+             * Factotum restricts role=client decryption by OS user, so a
+             * shared factotum must select keys by a neutral attribute. */
+            specs[0] = smprint("proto=rsa service=appuser app=%s appuser=%s hash=sha256 role=sign",
+                               name, uname);
+        }
+        /* A single-key factotum may hold an untagged key.  Prefer the
+         * principal-specific key, then fall back to the untagged selector. */
+        specs[1] = smprint("proto=rsa service=appuser app=%s hash=sha256 role=sign", name);
         sha2_256((uchar*)o9_string_data(message), o9_string_len(message), digest, nil);
-        if(auth_rpc(rpc, "start", spec, strlen(spec)) == ARok &&
-           auth_rpc(rpc, "write", digest, sizeof digest) == ARok &&
-           auth_rpc(rpc, "read", nil, 0) == ARok &&
-           rpc->narg >= 256 && rpc->narg <= 1024){
-            n = rpc->narg;
-            hex = malloc(2*n+1);
-            if(hex != nil){
-                for(i = 0; i < n; i++){
-                    hex[2*i] = digits[((uchar*)rpc->arg)[i] >> 4];
-                    hex[2*i+1] = digits[((uchar*)rpc->arg)[i] & 15];
-                }
-                hex[2*n] = 0;
-                o9_string_release(out);
-                out = o9_string_take(hex);
+
+        for(si = 0; si < 2 && o9_string_len(out) == 0; si++){
+            if(specs[si] == nil)
+                continue;
+            fd = open("/mnt/factotum/rpc", ORDWR|OCEXEC);
+            if(fd < 0)
+                continue;
+            rpc = auth_allocrpc(fd);
+            if(rpc == nil){
+                close(fd);
+                fd = -1;
+                continue;
             }
+            if(auth_rpc(rpc, "start", specs[si], strlen(specs[si])) == ARok &&
+               auth_rpc(rpc, "write", digest, sizeof digest) == ARok &&
+               auth_rpc(rpc, "read", nil, 0) == ARok &&
+               rpc->narg >= 256 && rpc->narg <= 1024){
+                n = rpc->narg;
+                char *hex = malloc(2*n+1);
+                if(hex != nil){
+                    for(i = 0; i < n; i++){
+                        hex[2*i] = digits[((uchar*)rpc->arg)[i] >> 4];
+                        hex[2*i+1] = digits[((uchar*)rpc->arg)[i] & 15];
+                    }
+                    hex[2*n] = 0;
+                    o9_string_release(out);
+                    out = o9_string_take(hex);
+                }
+            }
+            auth_freerpc(rpc);
+            rpc = nil;
+            close(fd);
+            fd = -1;
         }
         memset(digest, 0, sizeof digest);
 sign_done:
         if(rpc != nil) auth_freerpc(rpc);
         if(fd >= 0) close(fd);
-        free(spec);
+        free(specs[0]);
+        free(specs[1]);
+        free(name);
+        free(uname);
     }
     return out;
 }
@@ -326,7 +364,7 @@ class AppUser {
         if(len(message) == 0) {
             return "";
         }
-        Task<string> signature = spawn AppUserRSASignRaw(appValue, message);
+        Task<string> signature = spawn AppUserRSASignRaw(appValue, nameValue, message);
         return signature.await();
     }
 
