@@ -68,6 +68,14 @@ the degenerate case; the code instantiates both the slots and the deadline.
 `e2e_drive_conc` opens two `hxswarmat` connections (dedupe off) and reads
 the same 600 000-byte file from both.
 
+### TCP connection count
+
+`seedtcp` spawns one `connproc` per accepted connection and does not cap the
+number; the UDX side has `MaxSessions`.  A peer that opens many TCP
+connections can therefore exhaust procs.  That is the remaining
+resource-liveness gap (the per-connection work itself is bounded by the
+session deadline between frames).
+
 ### UDX retransmission
 
 `flush` resends unacked packets with exponential backoff capped at 2 s, and
