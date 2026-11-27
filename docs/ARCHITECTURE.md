@@ -243,6 +243,11 @@ the handshake therefore hangs the whole program.
 
 - [ ] **proc-backed spawn**: a way to run O9 (or its own `function`) in a
       separate proc, so blocking work does not stall the caller.
+      Reproduction on dev9p: `stdlib/e2e_net_loopback.o9` prints
+      `c1_dial 1` / `c1_write 1` and stops.  `NetConn.read` is
+      `spawn NetReadRaw` (a thread in the caller proc) around a blocking
+      `read`, so the server task sharing that proc never gets to write the
+      reply.
 - [ ] **o9build: compile `deps.tab` `source=` files** (they are ignored
       today, so a dependency's C sources never reach the link).
 - [ ] **spawn retains its string arguments**: a task starts at `take()`,
