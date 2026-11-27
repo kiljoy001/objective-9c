@@ -168,10 +168,19 @@ main(void)
 
 		/* A blind copy has the marker but not enckey: raw blocks and
 		 * verification still work, local plaintext reads do not. */
-		if(mkdir("/tmp/o9-hypercore-blind-c", 0777) < 0){
-			print("FAIL blind mkdir: %r\n");
-			fail = 1;
-		} else {
+		{
+			int dfd;
+
+			dfd = create("/tmp/o9-hypercore-blind-c", OREAD,
+				DMDIR|0777);
+			if(dfd < 0){
+				print("FAIL blind mkdir: %r\n");
+				fail = 1;
+				goto blinddone;
+			}
+			close(dfd);
+		}
+		{
 			char *names[] = {"key", "data", "blocks", "tree",
 				"head.tab", "enc"};
 			char a[256], b[256];
@@ -206,6 +215,8 @@ main(void)
 				hc_close(e);
 			}
 		}
+blinddone:
+		;
 	}
 	print(fail ? "FAILURES\n" : "ALL PASS\n");
 	exits(fail ? "fail" : nil);
