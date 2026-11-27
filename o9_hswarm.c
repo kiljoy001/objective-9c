@@ -56,7 +56,7 @@ enum {
 };
 
 typedef struct Conn Conn;
-typedef struct Fid Fid;
+typedef struct HFid HFid;
 typedef struct Fs Fs;
 
 struct Conn {
@@ -75,7 +75,7 @@ struct Conn {
 	int	connected;
 };
 
-struct Fid {
+struct HFid {
 	int	inuse;
 	u32	fid;
 	char	path[1024];
@@ -88,7 +88,7 @@ struct Fid {
 struct Fs {
 	Conn	*c;
 	u32	msize;
-	Fid	fids[MaxFid];
+	HFid	fids[MaxFid];
 	u8	statbuf[8192];
 };
 
@@ -1075,7 +1075,7 @@ joinpath(char *out, int cap, char *dir, char *name)
 	return snprint(out, cap, "%s/%s", dir, name) >= cap ? -1 : 0;
 }
 
-static Fid*
+static HFid*
 fidfind(Fs *fs, u32 fid)
 {
 	int i;
@@ -1086,7 +1086,7 @@ fidfind(Fs *fs, u32 fid)
 	return nil;
 }
 
-static Fid*
+static HFid*
 fidnew(Fs *fs, u32 fid, char *path, int isdir)
 {
 	int i;
@@ -1107,7 +1107,7 @@ fidnew(Fs *fs, u32 fid, char *path, int isdir)
 }
 
 static void
-fidfree(Fid *f)
+fidfree(HFid *f)
 {
 	if(f == nil)
 		return;
@@ -1177,7 +1177,7 @@ dircb(void *v, char *name, int isdir)
 }
 
 static int
-builddir(Fs *fs, Fid *f)
+builddir(Fs *fs, HFid *f)
 {
 	DirBuf db;
 	int n;
@@ -1205,7 +1205,7 @@ rerror(Fcall *r, char *msg)
 static void
 serve(Fs *fs, Fcall *t, Fcall *r)
 {
-	Fid *f, *nf;
+	HFid *f, *nf;
 	char path[1024];
 	HXStat st;
 	Dir d;

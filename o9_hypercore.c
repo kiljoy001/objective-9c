@@ -93,6 +93,8 @@ fromhex(char *h, uchar *o, int n)
 	return 0;
 }
 
+/* The host build links its own randombytes (o9c/test/host_randombytes.c). */
+#ifndef O9_PLAN9PORT
 void
 randombytes(u8 *p, u64 n)
 {
@@ -117,6 +119,7 @@ randombytes(u8 *p, u64 n)
 	if(got < (int)n)
 		memset(p + got, 0, n - got);
 }
+#endif
 
 static void
 inittreens(void)

@@ -1600,7 +1600,14 @@ hxrt_spawn(void (*fn)(void*), void *arg, uint stack, int *pid)
 static int
 hxrt_notify(int (*f)(void*, char*))
 {
-	return threadnotify(f, 1);
+	/*
+	 * plan9port declares threadnotify as returning void while 9front
+	 * returns whether it found a slot.  The value is advisory here --
+	 * hx_notify_once caps how often a (function, proc) pair registers --
+	 * so call it the same way on both and report success.
+	 */
+	threadnotify(f, 1);
+	return 1;
 }
 
 int

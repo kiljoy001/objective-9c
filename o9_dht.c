@@ -251,8 +251,9 @@ dht_setyield(void (*f)(void*), void *ctx)
 	yieldctx = ctx;
 }
 
+/* Not `yield`: plan9port's thread.h maps that name to threadyield. */
 static void
-yield(void)
+dhtyield(void)
 {
 	if(yieldfn != nil)
 		yieldfn(yieldctx);
@@ -279,7 +280,7 @@ query2t(char *addr, uvlong command, int internal, u8 *target,
 		close(fd);
 		return -1;
 	}
-	yield();
+	dhtyield();
 	hx_notify_once(alarmnote);
 	alarm(4000);
 	n = read(fd, buf, sizeof buf);
@@ -345,7 +346,7 @@ dht_request_punch(Punch *p, DHTAddr *to, uvlong command, int internal,
 		return -1;
 	}
 	for(;;){
-		yield();
+		dhtyield();
 		n = punch_recv(p, &from, buf, sizeof buf, 5000);
 		if(n < 0){
 			snprint(err, errlen, "punch recv: %r");
