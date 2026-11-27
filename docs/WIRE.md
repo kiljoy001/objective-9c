@@ -452,3 +452,36 @@ off range same: 0
 - seeding by key means the same program publishes, announces and reads
   back; a seed left running after its program exits is still possible when
   it is inside a long serve loop, so `close()` is the reliable stop
+
+## Security notes
+
+Everything after the Noise handshake is attacker-controlled: DHT and
+holepunch datagrams, protomux open/message framing, hypercore sync frames,
+Hyperbee metadata and the blob feed.  Each parser keeps a peer-chosen length
+away from an unchecked copy:
+
+- noise: `noise_read`/`noise_ik_read` take the destination capacity, so an
+  oversized handshake payload fails the handshake instead of overflowing.
+  The XX handshake reader discards the payload through scratch memory.
+- protomux: a channel id longer than `PMIDLen` (32) is refused before the
+  copy into `PMChan.id`.
+- hypercore: the serve-side block reply reserves room for the Merkle proof,
+  and `srvnodearray` stops at its end pointer.
+- drive: the path key is bounded before it is copied, and a file's block
+  count and byte length cannot wrap the assembled size.
+- DHT: the fixed reply header is range-checked before the tid and address
+  are read, and address-list counts are checked before the cursor advances.
+
+Known limits, not vulnerabilities to fix here:
+
+- the read-only 9P server on a seeded drive has no authentication (`Tauth`
+  is refused).  Anyone who can reach the UDX connection can read the feed;
+  that is what seeding means, so do not seed a private drive.
+- the seed serves one UDX session at a time.  A peer that keeps the session
+  open keeps other peers out until it closes.
+- a hostile drive can still cost the client time and memory: whole-file
+  reads are capped at 1 GiB in the drive layer and the hex result doubles
+  that; a parallel read is capped at `MaxSwarmRange`.  These are bounds, not
+  promises of cheapness.
+- the UDX receive buffer grows with in-order data from a peer that ignores
+  the advertised window; one session is one peer's worth of memory.
