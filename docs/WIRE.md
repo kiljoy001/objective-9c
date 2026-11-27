@@ -438,12 +438,14 @@ off range same: 0
 - read-only: no writes or patch signatures yet
 - one peer answers a given read: `PeerPool` holds several connections and
   fails over, but a read is not split across peers (no block scheduler)
-- requests are not pipelined within a connection: a parallel read issues one
-  request per slice (`parRange`) or per piece (`parRangeChunked`), and a
-  connection carries one at a time
-- no hypercore-level block/bitfield store (the cache is per drive path);
-  no request pipelining, no encrypted drives or capability keys, no version
-  checkout
+- one connection keeps a per-feed block cache (`o9hxcachekb`, default
+  4 MiB, `0` disables) and prefetches up to `o9hxflight` blocks (default 8);
+  `parRange` still opens connections per slice and there is no cross-peer
+  block scheduler
+- the block cache is in memory and dies with the connection; there is no
+  persistent block/bitfield store (the stdlib `DriveCache`/`BlockStore`
+  remain path/key-level file caches)
+- no encrypted drives or capability keys, no version checkout
 - a drive is updated by republishing under the same key (`Publisher`); a
   connected peer is not told, and appends are not replicated live
 - `hxdial` needs an address; `hxswarm` discovers by key
