@@ -124,6 +124,10 @@ invariants are unaffected.
   out of scope.  The encryption proof covers nonce uniqueness, not the
   secrecy of XSalsa20/BLAKE2b; those remain assumptions, as does the
   correctness of the C calls into libsodium-compatible primitives.
+- The checkout proof covers the index ranges, not the flat-tree peak
+  grouping or the Ed25519 historical head.  `e2e_drive_checkout.o9`
+  exercises the paths at lengths 1, 3 and 4, including an encrypted
+  capability; the tree code itself remains tested, not proved.
   `docs/SECURITY.md` evaluates the seed-admission and 9P results.
 
 
