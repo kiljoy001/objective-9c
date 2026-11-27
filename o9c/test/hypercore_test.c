@@ -77,6 +77,71 @@ main(void)
 		free(data);
 		hc_close(f);
 	}
+	/*
+	 * Encrypted feed: seed key 0..31, encryption key 32..63, eight blocks.
+	 * The stored block 7 (fork 0, index 7) was cross-checked against
+	 * libsodium's crypto_generichash/crypto_stream_xor using the Node
+	 * default-encryption derivation, not against our own decrypt.
+	 */
+	{
+		HCFeed *e;
+		uchar ek[32], *raw, *plain;
+		uvlong rn, pn;
+		char msg[32], hex[64];
+
+		for(i = 0; i < 32; i++)
+			ek[i] = 32 + i;
+		if(hc_create_seed_enc(&e, "/tmp/o9-hypercore-enc-c", seed, ek) < 0){
+			print("FAIL enc create: %r\n");
+			fail = 1;
+		} else {
+			for(i = 0; i < 8; i++){
+				snprint(msg, sizeof msg, "block%d", i);
+				if(hc_append(e, (uchar*)msg, strlen(msg), &idx) < 0){
+					print("FAIL enc append %d: %r\n", i);
+					fail = 1;
+					break;
+				}
+			}
+			if(hc_getraw(e, 7, &raw, &rn) < 0 || rn != 14){
+				print("FAIL enc raw len\n");
+				fail = 1;
+			} else {
+				for(i = 0; i < 14; i++)
+					snprint(hex + 2*i, 3, "%02x", raw[i]);
+				chk("enc raw", hex, "73f960271f59df24733312ae9f9b");
+				free(raw);
+			}
+			if(hc_get(e, 7, &plain, &pn) < 0 || pn != 6
+			|| memcmp(plain, "block7", 6) != 0){
+				print("FAIL enc get\n");
+				fail = 1;
+			} else {
+				print("ok enc get\n");
+				free(plain);
+			}
+			if(hc_verify(e) < 0){
+				print("FAIL enc verify\n");
+				fail = 1;
+			} else print("ok enc verify\n");
+			hc_close(e);
+			if(hc_open(&e, "/tmp/o9-hypercore-enc-c") < 0){
+				print("FAIL enc reopen: %r\n");
+				fail = 1;
+			} else {
+				if(!e->enc
+				|| hc_get(e, 7, &plain, &pn) < 0 || pn != 6
+				|| memcmp(plain, "block7", 6) != 0){
+					print("FAIL enc reopen get\n");
+					fail = 1;
+				} else {
+					print("ok enc reopen\n");
+					free(plain);
+				}
+				hc_close(e);
+			}
+		}
+	}
 	print(fail ? "FAILURES\n" : "ALL PASS\n");
 	exits(fail ? "fail" : nil);
 }
