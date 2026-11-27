@@ -128,13 +128,23 @@ class PeerPool {
         return out;
     }
 
-    // The same range read across every connection at once: the client
-    // splits it into one slice per connection and reads them in procs.
+    // The same range read across every connection at once: one contiguous
+    // slice per connection, each read in its own proc.
     method string parRange(string path, int64 off, int64 count) {
         if(handles.Length() == 0) {
             return nil;
         }
-        return hxswarmpar(handles[0], path, off, count);
+        return hxswarmpar(handles[0], path, off, count, 0);
+    }
+
+    // The same, but in pieces of `chunk` bytes handed round robin, so a slow
+    // peer delays only its own pieces.  Each piece is a request, so on a
+    // fast link this costs more than parRange.
+    method string parRangeChunked(string path, int64 off, int64 count, int64 chunk) {
+        if(handles.Length() == 0) {
+            return nil;
+        }
+        return hxswarmpar(handles[0], path, off, count, chunk);
     }
 
     method string list(string path) {

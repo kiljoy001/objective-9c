@@ -1032,7 +1032,7 @@ parfetch(void *v)
  * just a plain read with a proc's worth of overhead.
  */
 O9String*
-o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len)
+o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len, vlong chunk)
 {
 	ParJob job[MaxParJobs];
 	int slot[MaxPar];
@@ -1041,6 +1041,7 @@ o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len)
 	char *out, *p;
 	static char digit[] = "0123456789abcdef";
 	int i, k, n, nj, total, done;
+	uvlong o;
 	O9String *r;
 	void *c;
 
@@ -1073,26 +1074,45 @@ o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len)
 	qunlock(&swarmlk);
 
 	/*
-	 * One job per block, each to the next connection: a slow peer then
-	 * delays only its own blocks instead of one long contiguous slice.
-	 * Jobs that share a connection serialise on that connection's lock;
-	 * different connections run in parallel.
+	 * chunk <= 0: one contiguous slice per connection (the fastest shape
+	 * when peers are comparable, one request each).
+	 * chunk > 0: jobs of `chunk` bytes handed round robin, so a slow peer
+	 * delays only its own pieces; each piece is a request, so the cost is
+	 * one round trip per piece.
 	 */
 	memset(job, 0, sizeof job);
-	nj = ((int)len + ParChunk - 1) / ParChunk;
-	if(nj < 1)
-		nj = 1;
-	for(i = 0; i < nj; i++){
-		int take;
+	if(chunk <= 0){
+		nj = n;
+		total = ((int)len + n - 1) / n;
+		o = off;
+		for(i = 0; i < nj; i++){
+			int take;
 
-		take = (int)len - i * ParChunk;
-		if(take > ParChunk)
-			take = ParChunk;
+			take = (int)len - (int)(o - off);
+			if(take > total)
+				take = total;
+			job[i].off = o;
+			job[i].len = take;
+			o += take;
+		}
+	} else {
+		if((uvlong)chunk * MaxParJobs < len)
+			chunk = (len + MaxParJobs - 1) / MaxParJobs;
+		nj = (int)((len + chunk - 1) / chunk);
+		for(i = 0; i < nj; i++){
+			uvlong take;
+
+			take = len - (uvlong)i * chunk;
+			if(take > (uvlong)chunk)
+				take = chunk;
+			job[i].off = off + (uvlong)i * chunk;
+			job[i].len = (int)take;
+		}
+	}
+	for(i = 0; i < nj; i++){
 		job[i].conn = conn[i % n];
 		job[i].slot = slot[i % n];
 		job[i].path = o9_string_data(path);
-		job[i].off = off + (uvlong)i * ParChunk;
-		job[i].len = take;
 		if(hx_spawn(parfetch, &job[i], ParStack, nil) < 0){
 			job[i].failed = 1;
 			job[i].done = 1;

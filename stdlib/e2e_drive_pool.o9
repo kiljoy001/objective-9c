@@ -49,6 +49,8 @@ main {
         int64 t2 = tm.nsec();
         string par = p.parRange("/big.txt", 0, 700000);
         int64 t3 = tm.nsec();
+        string pblk = p.parRangeChunked("/big.txt", 0, 700000, 65536);
+        int64 t4 = tm.nsec();
         print("big one: ", len(one) / 2, "\n");
         print("big all: ", len(all) / 2, "\n");
         print("big same: ", cmp(one, all), "\n");
@@ -57,6 +59,9 @@ main {
         print("seq ms: ", (t1 - t0) / 1000000, "\n");
         print("chunk ms: ", (t2 - t1) / 1000000, "\n");
         print("par ms: ", (t3 - t2) / 1000000, "\n");
+        print("pblk len: ", len(pblk) / 2, "\n");
+        print("pblk same: ", cmp(pblk, one), "\n");
+        print("pblk ms: ", (t4 - t3) / 1000000, "\n");
         print("list: [", p.list("/"), "]\n");
         print("stat: ", p.stat("/hello.txt"), "\n");
         p.close();
