@@ -896,6 +896,7 @@ hx_fetch(HXCore *h, uvlong index, int *len)
 		h->failed = 0;
 		h->verifyfail = 0;
 		hx_pend_clear(h);
+		hx_cache_clear(h);	/* the roots may have changed */
 		if(hx_upgrade(h) < 0)
 			return nil;
 	}
@@ -911,6 +912,12 @@ hx_upgrade(HXCore *h)
 
 	if(h->remoteLength == 0)
 		return -1;
+	/*
+	 * A different root set can make cached blocks and in-flight
+	 * requests stale.  Drop both; the caller re-requests what it needs.
+	 */
+	hx_cache_clear(h);
+	hx_pend_clear(h);
 	h->upgradeId = ++h->wantId;
 	h->upgradeDone = 0;
 	h->upgradeFailed = 0;
@@ -980,8 +987,10 @@ hx_onmsg(void *ctx, PMChan *c, int type, u8 *buf, int len)
 			return -1;
 		/* A new fork or length can rewrite block contents. */
 		if((h->remoteFork != 0 && h->remoteFork != fork)
-		|| (h->remoteLength != 0 && h->remoteLength != length))
+		|| (h->remoteLength != 0 && h->remoteLength != length)){
 			hx_cache_clear(h);
+			hx_pend_clear(h);
+		}
 		h->remoteFork = fork;
 		h->remoteLength = length;
 		h->remoteHasManifest = (flags & 8) != 0;
