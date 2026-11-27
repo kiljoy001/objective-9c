@@ -227,6 +227,50 @@ ecap: 128
 eopen3: 1   ea3 alpha   eb3 bravo   ec3 nil 1
 ```
 
+## Writable feeds
+
+`hc_appendv` appends several blocks and publishes one signed head, so a
+refreshing seed never sees a partially committed batch.  `hcdriveput`
+(and `DriveWriter`, `Publisher.append`) uses it to append a file to an
+already published drive:
+
+1. append the blob bytes in 64 KiB blocks;
+2. append one metadata entry (`files\0/path` -> the JSON block range);
+3. append a fresh flat index naming every live entry, deduplicated by key
+   with the highest block sequence winning.
+
+The entry and index are committed under one head.  A seed that opened the
+feed earlier calls `hc_refresh` on its idle pass: it reopens the feed,
+verifies the new head, swaps the view under the feed lock, and sends a new
+sync on the still-open channel.  Block proofs and upgrades take the same
+lock, so a refresh never frees a tree under a reader.  A checkout keeps its
+`wantlen`, so a live append does not move an existing snapshot.
+
+A client processes the sync with `Swarm.refresh()`; the next read sees the
+new length and `hx_fetch` upgrades before using the new roots.  On dev9p,
+one file is two metadata blocks (header + entry/index):
+
+```
+v1: 2
+a0: alpha
+put b: 0
+b1: bravo      a1: alpha      list1: [a.txt, b.txt]
+put a2: 0
+a2: alpha2     b2: bravo
+open v1: 1     old a: alpha   old b nil: 1
+```
+
+The encrypted capability takes the same path:
+
+```
+epublish: 0   eserve: 1   eopen: 1   ea0: alpha
+eput: 0       erefresh: 0  eb: bravo2  ea1: alpha
+```
+
+Multi-signer patch signatures (a reorg signed by a subset of manifest
+signers) remain unimplemented; compat/single-signer heads and append-only
+writes do not need them.
+
 ## Publishing a drive
 
 `hcpublish(srcdir, srcmanifest, metadir, blobdir, mseed, bseed)` turns a
@@ -549,7 +593,14 @@ off range same: 0
 
 ## Limits
 
-- read-only: no writes or patch signatures yet
+- writes are append-only: `hcdriveput` appends blobs, one metadata entry and
+  a fresh flat index; there is no truncate/reorg yet, and multi-signer
+  patch signatures are still rejected (`verify_multisig` accepts patch 0)
+- one writer at a time; a seed refreshes its open copy on the idle pass
+  (`hc_refresh`, about two seconds) and a client should call
+  `Swarm.refresh()` before reading a live append
+- the writer and the seed must share the feed files (same machine or
+  namespace); there is no remote write request
 - one peer answers a given read: `PeerPool` holds several connections and
   fails over, but a read is not split across peers (no block scheduler)
 - the block store is shared by every connection to a feed (one LRU per
@@ -573,8 +624,9 @@ off range same: 0
   generation; a republished generation is a separate feed with the same key
 - a read-only seed that has no feed secret can only serve the current tree,
   not historical checkouts
-- a drive is updated by republishing under the same key (`Publisher`); a
-  connected peer is not told, and appends are not replicated live
+- a drive can be appended in place (`DriveWriter`/`Publisher.append`); a
+  running seed refreshes and tells connected peers.  Publishing a new
+  generation is still how the whole tree is replaced, and needs a reopen
 - `hxdial` needs an address; `hxswarm` discovers by key
 - the drive sync waits on the peer's manifest; a slow or absent peer shows
   up as `swarm: giving up: no reachable peer`

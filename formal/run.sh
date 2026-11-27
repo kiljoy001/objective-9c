@@ -42,7 +42,12 @@ if [ ! -f "$jar" ]; then
 	exit 1
 fi
 
-tlc() { java -cp "$jar" tlc2.TLC -deadlock -workers 2 "$@" 2>&1; }
+tlcn=0
+tlc() {
+	tlcn=$((tlcn + 1))
+	java -cp "$jar" tlc2.TLC -deadlock -workers 2 \
+		-metadir "/tmp/o9tlc.$$.$tlcn" "$@" 2>&1
+}
 
 check_ok() {
 	name=$1; shift
@@ -82,11 +87,13 @@ check_ok SeedSessions -config SeedSessions.cfg SeedSessions.tla
 check_ok SeedSessionsDeadline -config SeedSessionsDeadline.cfg SeedSessions.tla
 check_ok P9Auth   -config P9Auth.cfg   P9Auth.tla
 check_ok EncryptedDrive -config EncryptedDrive.cfg EncryptedDrive.tla
+check_ok WritableFeed -config WritableFeed.cfg WritableFeed.tla
 check_violation ProtomuxBad IdBounded  -config ProtomuxBad.cfg Protomux.tla
 check_violation UdxBad      OOOBounded -config UdxBad.cfg      Udx.tla
 check_violation P9AuthShared FidHeld   -config P9AuthShared.cfg P9Auth.tla
 check_violation EncryptedDriveBad NoPlainWithoutKey -config EncryptedDriveBad.cfg EncryptedDrive.tla
 check_temporal  SeedSessionsBad        -config SeedSessionsBad.cfg SeedSessions.tla
+check_temporal  WritableFeedBad        -config WritableFeedBad.cfg WritableFeed.tla
 
 if [ "$fail" -ne 0 ]; then
 	note 'FAIL'

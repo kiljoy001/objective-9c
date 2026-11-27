@@ -183,3 +183,28 @@ Results: `z3 -smt2 formal/z3/checkout.smt2` gives
 boundary, so there is no liveness property to check; the e2e test exercises
 the boundary on dev9p (open3 sees a/b, open1 empty, open4 all, open5
 refused; the encrypted capability behaves the same).
+
+### 2026-11-27 — writable feed visibility
+
+New obligation: `formal/tla/WritableFeed.tla`.  It models the writer's
+append, the seed's idle `hc_refresh` and the client's `Swarm.refresh`
+sync, and checks `Ordered` plus `Liveness` (an append eventually reaches
+the reader).  `WritableFeedBad.cfg` disables refresh and TLC violates the
+liveness property, which is why the seed refresh is load-bearing.
+
+Retrieval:
+
+1. `proof_textbooks` `eventual consistency writer reader visibility append`
+   — **no hits**; the corpus has no direct writer/seed/reader model.
+2. `proof_textbooks` `liveness property fairness producer consumer` —
+   **no hits**.
+3. `z3_tla_docs` `TLA+ WF_vars liveness eventually` → *Learn TLA+*, Wayne,
+   Part 156; *Specifying Systems*, Lamport, Part 515 — **used** for the
+   `~>` property and weak fairness on `Refresh`/`Sync`.
+4. `z3_tla_docs` `TLC temporal property violation configuration` →
+   *Specifying Systems*, Part 565 — **used** for the bad config.
+
+Repository search: `grep -rniE "writable|append|refresh" formal` found no
+existing model.  Results: `WritableFeed.cfg` has no error; the bad config
+violates liveness; `formal/run.sh` PASS.  As before, this is a finite
+model, not a refinement proof.

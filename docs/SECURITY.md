@@ -29,6 +29,7 @@ policy is, and which liveness properties hold.
 | Encrypted blocks | the tree and signature cover the ciphertext | the encryption key is the other half of the read capability |
 | File names | Hyperbee metadata inside the authenticated feed | none beyond read access |
 | Version checkout | a signed tree head at the requested metadata length | the snapshot length is the read boundary |
+| Live append | the writer holds the feed secret; the seed reopens and verifies the new head | appends are local to the writer/seed filesystem |
 
 There is no username/password, token, or per-peer policy.  Possession of
 the key is the authorization to read, and the sync layer here is read-only,
@@ -144,6 +145,12 @@ starve a packet.  The TLA+ models assume fair delivery.
    proofs are generated against it.  Metadata scans stop before `version`;
    blob fetches stop before the highest block any visible entry references.
    A read-only seed without the secret can only serve the current tree.
+8. **Append-only writes stay local to the writer**: `hc_appendv` commits a
+   batch under one head; `hcdriveput` appends a blob and an entry/index
+   pair.  A seed refreshes under the feed lock, re-verifies the head, and
+   sends a new sync.  There is no remote write request, so a peer cannot
+   turn a read capability into an append.  Multi-signer patch signatures
+   and truncate/reorg are not implemented.
 
 ## 5. Formal evidence
 
@@ -153,8 +160,8 @@ starve a packet.  The TLA+ models assume fair delivery.
   the index-only collision witness; 3 checkout-boundary lemmas and their
   inclusive-scan witnesses.
 - TLC: `Noise`, `Protomux`, `Udx`, `SeedSessions`,
-  `SeedSessionsDeadline`, `P9Auth`, `EncryptedDrive` pass; the `*Bad` /
-  `*Shared` variants fail the expected property.
+  `SeedSessionsDeadline`, `P9Auth`, `EncryptedDrive`, `WritableFeed` pass;
+  the `*Bad` / `*Shared` variants fail the expected property.
 
 The models are finite abstractions; there is no refinement proof from the
 models to the C.  `formal/README.md` states exactly what is assumed.

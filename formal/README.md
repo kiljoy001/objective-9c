@@ -86,6 +86,7 @@ The two witnesses are the off-by-one forms the code rejects.
 | `SeedSessions.tla` | one vs many concurrent seed sessions, `request ~> served` | `AtMostServers`; liveness when `Servers ≥ |Peers|` (the code defaults to 8, `o9hxmaxsessions`, max 64) or a deadline forces the holder out |
 | `P9Auth.tla` | 9P attach/version/clunk/read, mutating requests refused | `ReadOnly`, `NoAuth`, `FidHeld` (one `Fs` per connection) |
 | `EncryptedDrive.tla` | public feed key syncs ciphertext; decryption gated by the encryption key | `NoPlainWithoutKey`, `NoPlainBeforeSync` |
+| `WritableFeed.tla` | writer append, seed idle refresh, client sync | `Ordered`; `Liveness` (append ~> visible) |
 
 The `*Bad` / `*Shared` configs are the pre-fix or alternative condition; TLC
 finds the failure, which is what makes the guard or the isolation
@@ -96,6 +97,7 @@ ProtomuxBad.cfg     ->  Invariant IdBounded is violated
 UdxBad.cfg          ->  Invariant OOOBounded is violated
 P9AuthShared.cfg    ->  Invariant FidHeld is violated
 EncryptedDriveBad.cfg -> Invariant NoPlainWithoutKey is violated
+WritableFeedBad.cfg ->  Temporal properties were violated
 SeedSessionsBad.cfg ->  Temporal properties were violated
 ```
 

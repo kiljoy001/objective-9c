@@ -1,0 +1,26 @@
+{
+  "files": [
+    "formal/tla/WritableFeed.tla",
+    "formal/tla/WritableFeed.cfg",
+    "formal/tla/WritableFeedBad.cfg"
+  ],
+  "queries": [
+    {"category": "proof_textbooks", "q": "eventual consistency writer reader visibility append"},
+    {"category": "proof_textbooks", "q": "liveness property fairness producer consumer"},
+    {"category": "z3_tla_docs", "q": "TLA+ WF_vars liveness eventually"},
+    {"category": "z3_tla_docs", "q": "TLC temporal property violation configuration"}
+  ],
+  "hits": [
+    {"category": "z3_tla_docs", "title": "Learn TLA+ - Hillel Wayne", "part": 156},
+    {"category": "z3_tla_docs", "title": "Specifying Systems: The TLA+ Language and Tools - Leslie Lamport", "part": 515},
+    {"category": "z3_tla_docs", "title": "Specifying Systems: The TLA+ Language and Tools - Leslie Lamport", "part": 565}
+  ],
+  "none": [
+    {"category": "proof_textbooks", "q": "eventual consistency writer reader visibility append", "reason": "the corpus has no direct writer/seed/reader visibility model; the property is encoded as a small TLA+ liveness spec"},
+    {"category": "proof_textbooks", "q": "liveness property fairness producer consumer", "reason": "no direct producer-consumer fairness lemma in the corpus"}
+  ],
+  "verified": [
+    "formal/tla/WritableFeed.cfg",
+    "formal/tla/WritableFeedBad.cfg"
+  ]
+}
