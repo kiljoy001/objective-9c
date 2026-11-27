@@ -328,6 +328,8 @@ ackpkt(Udx *u, UdxPkt *p)
 		u->mtu = p->probe_size;
 		u->mtu_probes = 0;
 		p->probe = 0;
+		if(getenv("o9hxdebug") != nil)
+			fprint(2, "udx mtu probe acked -> %d\n", u->mtu);
 		if(u->mtu >= u->mtu_max)
 			u->mtu_state = UdxMtuComplete;
 		else {
@@ -466,6 +468,9 @@ flush(Udx *u)
 		} else if(now - p->sentms >= p->rto){
 			if(p->probe){
 				p->probe = 0;
+				if(getenv("o9hxdebug") != nil)
+					fprint(2, "udx mtu probe lost %d/%d at %d\n",
+						u->mtu_probes, UdxMtuProbes, u->mtu_probe);
 				if(u->mtu_probes >= UdxMtuProbes)
 					u->mtu_state = UdxMtuComplete;
 				else
