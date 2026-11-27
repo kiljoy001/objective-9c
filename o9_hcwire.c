@@ -1538,6 +1538,9 @@ hx_onmsg(void *ctx, PMChan *c, int type, u8 *buf, int len)
 		if(rdu(&r, &flags) < 0 || rdu(&r, &fork) < 0
 		|| rdu(&r, &length) < 0 || rdu(&r, &remoteLength) < 0)
 			return -1;
+		if(h->dbg)
+			fprint(2, "hypercore: sync len %llud fork %llud want %llud flags %llud\n",
+				length, fork, h->wantlen, flags);
 		if(h->wantlen > 0){
 			if(length < h->wantlen){
 				snprint(h->err, sizeof h->err,
