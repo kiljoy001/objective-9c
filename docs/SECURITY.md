@@ -99,9 +99,12 @@ starve a packet.  The TLA+ models assume fair delivery.
    what would need to be true if it is ever reintroduced: one `Fs` per
    connection, never shared.
 2. **Seed sessions are bounded**: `srvproto` enforces a 60 s idle limit and
-   a 10 min total limit (`o9hxidlems`, `o9hxsessionms`).  A second
-   concurrent peer still needs one `serveudx` proc each; the deadline is the
-   containment, not concurrency.
+   a 10 min total limit (`o9hxidlems`, `o9hxsessionms`) for a UDX session
+   (and between frames on a TCP connection).  The TCP listener already
+   spawns one proc per connection, so a silent TCP client only holds its
+   own proc; the deadline is what bounds the single UDX session.  A second
+   concurrent UDX peer still needs one `serveudx` proc each; the deadline
+   is containment, not concurrency.
 3. **Close is a join**: `udx_close` waits for `rdead`, the reader sets it
    under `u->lk`, and the holepunch receive path stops on `closed`.  The
    buffers are freed only after the reader has left.
