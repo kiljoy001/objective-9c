@@ -1392,7 +1392,23 @@ hc_open(HCFeed **fp, char *dir)
 		f->writable = 1;
 		free(sec);
 	}
-	if(loadhead(f) < 0 || loadblocks(f) < 0 || loadtree(f) < 0 || loadroots(f) < 0){
+	if(loadhead(f) < 0){
+		werrstr("loadhead failed");
+		hc_close(f);
+		return -1;
+	}
+	if(loadblocks(f) < 0){
+		werrstr("loadblocks failed");
+		hc_close(f);
+		return -1;
+	}
+	if(loadtree(f) < 0){
+		werrstr("loadtree failed");
+		hc_close(f);
+		return -1;
+	}
+	if(loadroots(f) < 0){
+		werrstr("loadroots failed");
 		hc_close(f);
 		return -1;
 	}
