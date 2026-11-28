@@ -934,47 +934,49 @@ loadhead(HCFeed *f)
 	uvlong len;
 
 	pathjoin(path, sizeof path, f->dir, "head.tab");
-	print("loadhead start %s\n", path);
 	if(readall(path, (uchar**)&text, &len) < 0){
-		print("loadhead: read head failed\n");
+		werrstr("lh read head");
 		return -1;
 	}
-	print("loadhead: read %lud bytes\n", len);
 	v = getkv(text, "key");
 	if(v == nil || fromhex(v, f->key, 32) < 0){
-		print("loadhead: key failed\n");
+		werrstr("lh key");
 		free(v); free(text); return -1;
 	}
 	free(v);
 	v = getkv(text, "discovery");
 	if(v == nil || fromhex(v, f->discovery, 32) < 0){
-		print("loadhead: discovery failed\n");
+		werrstr("lh discovery");
 		free(v); free(text); return -1;
 	}
 	free(v);
 	v = getkv(text, "length");
-	if(v == nil){ free(text); return -1; }
+	if(v == nil){ werrstr("lh length"); free(text); return -1; }
 	f->length = strtoull(v, nil, 10);
 	free(v);
 	v = getkv(text, "byteLength");
-	if(v == nil){ free(text); return -1; }
+	if(v == nil){ werrstr("lh byteLength"); free(text); return -1; }
 	f->bytelen = strtoull(v, nil, 10);
 	free(v);
 	v = getkv(text, "fork");
-	if(v == nil){ free(text); return -1; }
+	if(v == nil){ werrstr("lh fork"); free(text); return -1; }
 	f->fork = strtoull(v, nil, 10);
 	free(v);
 	v = getkv(text, "treeHash");
-	if(v == nil || fromhex(v, f->treehash, 32) < 0){ free(v); free(text); return -1; }
+	if(v == nil || fromhex(v, f->treehash, 32) < 0){
+		werrstr("lh treeHash");
+		free(v); free(text); return -1;
+	}
 	free(v);
 	v = getkv(text, "signature");
-	if(v == nil){ free(text); return -1; }
+	if(v == nil){ werrstr("lh signature"); free(text); return -1; }
 	{
 		int sl = strlen(v);
 		int sr = fromhex(v, f->signature, sl / 2);
 
 		print("loadhead: sig hex %d bytes %d\n", sl, sr);
 		if(sl % 2 != 0 || sl / 2 > HCSigMax || sr != sl / 2){
+			werrstr("lh sig parse sl=%d sr=%d", sl, sr);
 			free(v);
 			free(text);
 			return -1;
@@ -1404,7 +1406,6 @@ hc_open(HCFeed **fp, char *dir)
 		free(sec);
 	}
 	if(loadhead(f) < 0){
-		werrstr("loadhead failed");
 		hc_close(f);
 		return -1;
 	}
