@@ -344,8 +344,14 @@ a: alpha   b: bravo
 list: a.txt b.txt
 ```
 
-The writer still does not emit patch signatures for a subset of signers;
-it signs with every available signer.
+`hc_sign_patch` / `Feed.partialSignature(from)` produces a v1 partial
+signature blob: every available signer signs the new tree and the blob
+carries every new tree node as the top-level patch map.  `hc_verify_patch`
+checks the quorum signatures, the per-proof patch length and the node map.
+A new reader still uses the full feed head; the patch blob is the artifact
+for a verifier that has the old tree.  Selecting only the minimal node set
+(and signing from a subset of signers) remains a delegated-signer
+optimization.
 
 ## Publishing a drive
 

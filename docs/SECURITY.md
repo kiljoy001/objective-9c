@@ -164,7 +164,9 @@ starve a packet.  The TLA+ models assume fair delivery.
    key is the derived content-manifest hash, and the client derives that
    manifest from the metadata manifest before trusting the blob signers.
    A multi-signer drive is not encrypted, and the direct TCP client is not
-   manifest-aware.
+   manifest-aware.  Partial (patch) signatures can be generated with the
+   new node map and verified against the new tree; the feed head itself
+   stays a full signature so a fresh reader can verify without history.
 
 ## 5. Formal evidence
 
