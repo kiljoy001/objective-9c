@@ -1,0 +1,106 @@
+// sdp.o9 - the small SDP subset a SIP audio call needs (RFC 4566/3264).
+//
+// One audio stream, G.711 plus RFC 4733 DTMF.  The body is text and
+// inert, like every other SIP value; the port in m=audio is the only
+// thing the media path acts on.
+import "string.o9";
+
+class SdpOffer {
+    method string audio(string ip, int64 port) {
+        string crlf;
+        string out;
+
+        crlf = cat(chr(13), "\n");
+        out = "v=0";
+        out = cat(out, crlf);
+        out = cat(out, "o=- 1 1 IN IP4 ");
+        out = cat(out, ip);
+        out = cat(out, crlf);
+        out = cat(out, "s=o9");
+        out = cat(out, crlf);
+        out = cat(out, "c=IN IP4 ");
+        out = cat(out, ip);
+        out = cat(out, crlf);
+        out = cat(out, "t=0 0");
+        out = cat(out, crlf);
+        out = cat(out, "m=audio ");
+        out = cat(out, intstr(port));
+        out = cat(out, " RTP/AVP 0 8 101");
+        out = cat(out, crlf);
+        out = cat(out, "a=rtpmap:0 PCMU/8000");
+        out = cat(out, crlf);
+        out = cat(out, "a=rtpmap:8 PCMA/8000");
+        out = cat(out, crlf);
+        out = cat(out, "a=rtpmap:101 telephone-event/8000");
+        out = cat(out, crlf);
+        out = cat(out, "a=fmtp:101 0-15");
+        out = cat(out, crlf);
+        out = cat(out, "a=ptime:20");
+        out = cat(out, crlf);
+        out = cat(out, "a=sendrecv");
+        out = cat(out, crlf);
+        return out;
+    }
+}
+
+class SdpAnswer {
+    prop string ip;
+    prop int64 port;
+    prop string payloads;
+
+    method SdpAnswer() {
+        ip = "";
+        port = 0;
+        payloads = "";
+    }
+
+    internal method int64 number(string s) {
+        int64 v;
+        int64 i;
+        string c;
+
+        v = 0;
+        i = 0;
+        while(i < len(s)) {
+            c = slice(s, i, 1);
+            if(cmp(c, "0") == 0) { v = v * 10; i = i + 1; }
+            else if(cmp(c, "1") == 0) { v = v * 10 + 1; i = i + 1; }
+            else if(cmp(c, "2") == 0) { v = v * 10 + 2; i = i + 1; }
+            else if(cmp(c, "3") == 0) { v = v * 10 + 3; i = i + 1; }
+            else if(cmp(c, "4") == 0) { v = v * 10 + 4; i = i + 1; }
+            else if(cmp(c, "5") == 0) { v = v * 10 + 5; i = i + 1; }
+            else if(cmp(c, "6") == 0) { v = v * 10 + 6; i = i + 1; }
+            else if(cmp(c, "7") == 0) { v = v * 10 + 7; i = i + 1; }
+            else if(cmp(c, "8") == 0) { v = v * 10 + 8; i = i + 1; }
+            else if(cmp(c, "9") == 0) { v = v * 10 + 9; i = i + 1; }
+            else { i = len(s); }
+        }
+        return v;
+    }
+
+    method bool parse(string sdp) {
+        String s;
+        String ln;
+        String rest;
+        string line;
+        string p;
+        int64 i;
+
+        s = new String(sdp);
+        i = 0;
+        while(i < s.length()) {
+            line = s.line(i);
+            ln = new String(line);
+            if(ln.startsWith("m=audio ")) {
+                rest = new String(ln.after("m=audio "));
+                p = rest.field(" ", 0);
+                port = number(p);
+                payloads = rest.after("RTP/AVP ");
+            } else if(ln.startsWith("c=IN IP4 ")) {
+                ip = ln.after("c=IN IP4 ");
+            }
+            i = i + 1;
+        }
+        return port > 0 && len(ip) > 0;
+    }
+}

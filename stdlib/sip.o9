@@ -10,6 +10,7 @@
 import "net.o9";
 import "string.o9";
 import "collections.o9";
+import "sdp.o9";
 
 class SipURI {
     prop string scheme;
@@ -534,6 +535,57 @@ class SipTransport {
         return conn.local();
     }
 
+    method string host() {
+        string l;
+        String s;
+        int64 p;
+
+        l = local();
+        s = new String(l);
+        p = s.indexOf("!");
+        if(p < 0) {
+            p = s.indexOf(":");
+        }
+        if(p < 0) {
+            return l;
+        }
+        return s.slice(0, p);
+    }
+
+    method SipMessage exchange(SipMessage m) {
+        SipMessage r;
+        string raw;
+        int64 tries;
+        bool got;
+
+        r = new SipMessage();
+        tries = 0;
+        raw = "";
+        got = false;
+        while(tries < 4 && !got) {
+            send(m.text());
+            raw = recv(65535);
+            if(len(raw) > 0) {
+                got = true;
+            } else {
+                tries = tries + 1;
+            }
+        }
+        if(len(raw) == 0) {
+            return r;
+        }
+        r.parse(raw);
+        while(r.code > 0 && r.code < 200) {
+            raw = recv(65535);
+            if(len(raw) == 0) {
+                return r;
+            }
+            r = new SipMessage();
+            r.parse(raw);
+        }
+        return r;
+    }
+
     method bool setTimeout(int64 ms) {
         return conn.setTimeout(ms);
     }
@@ -614,36 +666,10 @@ class SipRegister {
 
     internal method SipMessage exchange(SipTransport t, SipMessage m) {
         SipMessage r;
-        string raw;
-        int64 tries;
-        bool got;
 
-        r = new SipMessage();
-        tries = 0;
-        raw = "";
-        got = false;
-        while(tries < 4 && !got) {
-            t.send(m.text());
-            raw = t.recv(65535);
-            if(len(raw) > 0) {
-                got = true;
-            } else {
-                tries = tries + 1;
-            }
-        }
-        if(len(raw) == 0) {
+        r = t.exchange(m);
+        if(r.code == 0) {
             errmsg = "no response";
-            return r;
-        }
-        r.parse(raw);
-        while(r.code > 0 && r.code < 200) {
-            raw = t.recv(65535);
-            if(len(raw) == 0) {
-                errmsg = "no final response";
-                return r;
-            }
-            r = new SipMessage();
-            r.parse(raw);
         }
         return r;
     }
@@ -703,6 +729,249 @@ class SipRegister {
         }
         if(code < 200 || code >= 300) {
             errmsg = cat(cat("register failed: ", intstr(code)), cat(" ", reason));
+            return false;
+        }
+        return true;
+    }
+}
+
+class SipInvite {
+    prop int64 code;
+    prop string reason;
+    prop string errmsg;
+    prop string callid;
+    prop string fromtag;
+    prop string totag;
+    prop int64 cseq;
+    prop string branch;
+    prop string remoteIp;
+    prop int64 remotePort;
+    prop string server;
+    prop string user;
+    prop string local;
+    prop string dest;
+
+    method SipInvite() {
+        code = 0;
+        reason = "";
+        errmsg = "";
+        callid = "";
+        fromtag = "";
+        totag = "";
+        cseq = 1;
+        branch = "";
+        remoteIp = "";
+        remotePort = 0;
+        server = "";
+        user = "";
+        local = "";
+        dest = "";
+    }
+
+    internal method string tagOf(string header) {
+        String s;
+        String r;
+        string v;
+        int64 p;
+        int64 e;
+
+        s = new String(header);
+        p = s.indexOf("tag=");
+        if(p < 0) {
+            return "";
+        }
+        v = s.slice(p + 4, len(header) - p - 4);
+        r = new String(v);
+        e = r.indexOf(";");
+        if(e >= 0) {
+            return r.slice(0, e);
+        }
+        return v;
+    }
+
+    internal method string via(string br) {
+        return cat(cat("SIP/2.0/UDP ", local), cat(";branch=", cat(br, ";rport")));
+    }
+
+    internal method SipMessage makeInvite(string auth, string hname,
+        int64 seq, string br, string body) {
+        SipMessage m;
+        string fromhdr;
+        string to;
+
+        fromhdr = cat(cat("<sip:", cat(user, "@")), cat(server, ">"));
+        to = cat(cat("<sip:", cat(dest, "@")), cat(server, ">"));
+        m = new SipMessage();
+        m.request = true;
+        m.verb = "INVITE";
+        m.uri = cat(cat("sip:", dest), cat("@", server));
+        m.version = "SIP/2.0";
+        m.addHeader("Via", via(br));
+        m.addHeader("Max-Forwards", "70");
+        m.addHeader("From", cat(cat(fromhdr, ";tag="), fromtag));
+        m.addHeader("To", to);
+        m.addHeader("Call-ID", callid);
+        m.addHeader("CSeq", cat(intstr(seq), " INVITE"));
+        m.addHeader("Contact", cat(cat("<sip:", cat(user, "@")), cat(local, ">")));
+        m.addHeader("User-Agent", "o9c-sip");
+        m.addHeader("Allow", "INVITE, ACK, CANCEL, BYE, OPTIONS, REGISTER, NOTIFY");
+        m.addHeader("Supported", "100rel, timer");
+        if(len(auth) > 0) {
+            m.addHeader(hname, auth);
+        }
+        m.addHeader("Content-Type", "application/sdp");
+        m.addHeader("Content-Length", intstr(len(body)));
+        m.body = body;
+        return m;
+    }
+
+    internal method SipMessage makeAck(int64 seq, string br) {
+        SipMessage m;
+        string fromhdr;
+        string to;
+
+        fromhdr = cat(cat("<sip:", cat(user, "@")), cat(server, ">"));
+        to = cat(cat("<sip:", cat(dest, "@")), cat(server, ">"));
+        if(len(totag) > 0) {
+            to = cat(to, cat(";tag=", totag));
+        }
+        m = new SipMessage();
+        m.request = true;
+        m.verb = "ACK";
+        m.uri = cat(cat("sip:", dest), cat("@", server));
+        m.version = "SIP/2.0";
+        m.addHeader("Via", via(br));
+        m.addHeader("Max-Forwards", "70");
+        m.addHeader("From", cat(cat(fromhdr, ";tag="), fromtag));
+        m.addHeader("To", to);
+        m.addHeader("Call-ID", callid);
+        m.addHeader("CSeq", cat(intstr(seq), " ACK"));
+        m.addHeader("Content-Length", "0");
+        return m;
+    }
+
+    internal method SipMessage makeBye(int64 seq, string br) {
+        SipMessage m;
+        string fromhdr;
+        string to;
+
+        fromhdr = cat(cat("<sip:", cat(user, "@")), cat(server, ">"));
+        to = cat(cat("<sip:", cat(dest, "@")), cat(server, ">"));
+        if(len(totag) > 0) {
+            to = cat(to, cat(";tag=", totag));
+        }
+        m = new SipMessage();
+        m.request = true;
+        m.verb = "BYE";
+        m.uri = cat(cat("sip:", dest), cat("@", server));
+        m.version = "SIP/2.0";
+        m.addHeader("Via", via(br));
+        m.addHeader("Max-Forwards", "70");
+        m.addHeader("From", cat(cat(fromhdr, ";tag="), fromtag));
+        m.addHeader("To", to);
+        m.addHeader("Call-ID", callid);
+        m.addHeader("CSeq", cat(intstr(seq), " BYE"));
+        m.addHeader("Content-Length", "0");
+        return m;
+    }
+
+    method bool invite(SipTransport t, string srv, string usr, string pass,
+        string dst, string body) {
+        SipMessage m;
+        SipMessage r;
+        SipMessage ack;
+        SipDigest d;
+        SdpAnswer sdp;
+        String lc;
+        string auth;
+        string chal;
+        string hname;
+        string cnonce;
+        int64 seq;
+
+        errmsg = "";
+        code = 0;
+        server = srv;
+        user = usr;
+        dest = dst;
+        local = t.local();
+        lc = new String(local);
+        local = lc.replace("!", ":");
+        if(len(local) == 0) {
+            errmsg = "transport has no local address";
+            return false;
+        }
+        callid = cat(cat("o9", intstr(getpid())), cat("@", srv));
+        fromtag = cat("o9", intstr(getpid()));
+        totag = "";
+        cseq = 1;
+        seq = 1;
+        branch = cat(cat("z9hG4bKo9", intstr(getpid())), intstr(seq));
+        m = makeInvite("", "", seq, branch, body);
+        r = t.exchange(m);
+        code = r.code;
+        reason = r.reason;
+        if(code == 401 || code == 407) {
+            if(code == 401) {
+                chal = r.header("WWW-Authenticate");
+                hname = "Authorization";
+            } else {
+                chal = r.header("Proxy-Authenticate");
+                hname = "Proxy-Authorization";
+            }
+            totag = tagOf(r.header("To"));
+            ack = makeAck(seq, branch);
+            t.send(ack.text());
+            d = new SipDigest();
+            if(!d.parse(chal)) {
+                errmsg = "malformed digest challenge";
+                return false;
+            }
+            seq = seq + 1;
+            cnonce = cat("o9", intstr(getpid()));
+            auth = d.authorization(user, pass, "INVITE",
+                cat(cat("sip:", dest), cat("@", server)), "00000001", cnonce);
+            branch = cat(cat("z9hG4bKo9", intstr(getpid())), intstr(seq));
+            m = makeInvite(auth, hname, seq, branch, body);
+            r = t.exchange(m);
+            code = r.code;
+            reason = r.reason;
+        }
+        if(code < 200 || code >= 300) {
+            errmsg = cat(cat("invite failed: ", intstr(code)), cat(" ", reason));
+            return false;
+        }
+        cseq = seq;
+        totag = tagOf(r.header("To"));
+        sdp = new SdpAnswer();
+        if(!sdp.parse(r.body)) {
+            errmsg = "no audio in SDP answer";
+            return false;
+        }
+        remoteIp = sdp.ip;
+        remotePort = sdp.port;
+        branch = cat(cat("z9hG4bKo9", intstr(getpid())), "ack");
+        ack = makeAck(cseq, branch);
+        t.send(ack.text());
+        return true;
+    }
+
+    method bool bye(SipTransport t) {
+        SipMessage m;
+        SipMessage r;
+        string br;
+
+        if(cseq <= 0) {
+            errmsg = "no call";
+            return false;
+        }
+        br = cat(cat("z9hG4bKo9", intstr(getpid())), "bye");
+        m = makeBye(cseq + 1, br);
+        r = t.exchange(m);
+        code = r.code;
+        reason = r.reason;
+        if(code < 200 || code >= 300) {
+            errmsg = cat(cat("bye failed: ", intstr(code)), cat(" ", reason));
             return false;
         }
         return true;
