@@ -461,11 +461,11 @@ verify_manifest_head(HCFeed *f)
 	for(i = 0; i < (int)nproof; i++){
 		uchar *sp;
 
-		if(mget(p, o, &o, &signer) < 0 || o + 64 > f->siglen)
+		if(mget(p, f->siglen, &o, &signer) < 0 || o + 64 > f->siglen)
 			return -1;
 		sp = p + o;
 		o += 64;
-		if(mget(p, o, &o, &patch) < 0)
+		if(mget(p, f->siglen, &o, &patch) < 0)
 			return -1;
 		USED(patch);
 		if(signer < (uvlong)f->man.nsigners && !seen[signer]){
@@ -478,11 +478,11 @@ verify_manifest_head(HCFeed *f)
 		} else
 			print("vmh proof %d signer %llud duplicate/oob\n", i, signer);
 	}
-	if(mget(p, o, &o, &count) < 0 || count > 128)
+	if(mget(p, f->siglen, &o, &count) < 0 || count > 128)
 		return -1;
 	for(i = 0; i < (int)count; i++){
 		uvlong idx, size;
-		if(mget(p, o, &o, &idx) < 0 || mget(p, o, &o, &size) < 0
+		if(mget(p, f->siglen, &o, &idx) < 0 || mget(p, f->siglen, &o, &size) < 0
 		|| f->siglen - o < 32)
 			return -1;
 		o += 32;
