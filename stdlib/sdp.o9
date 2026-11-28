@@ -82,6 +82,7 @@ class SdpAnswer {
         String s;
         String ln;
         String rest;
+        String ipv;
         string line;
         string p;
         int64 i;
@@ -98,6 +99,8 @@ class SdpAnswer {
                 payloads = rest.after("RTP/AVP ");
             } else if(ln.startsWith("c=IN IP4 ")) {
                 ip = ln.after("c=IN IP4 ");
+                ipv = new String(ip);
+                ip = ipv.trim();
             }
             i = i + 1;
         }

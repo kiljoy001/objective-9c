@@ -82,80 +82,6 @@ function NetUdpBindRaw(string local, string remote) string {
     return out;
 }
 
-function NetUdpAnnounceRaw(string local) string {
-    string out;
-    c {
-        char ctl[128], buf[256], num[32];
-        char *l, *p;
-        int cfd, lfd, k;
-
-        out = o9_string_new("", 0);
-        l = o9_string_data(local);
-        cfd = open("/net/udp/clone", ORDWR);
-        if(cfd >= 0){
-            k = read(cfd, num, sizeof num - 1);
-            if(k > 0){
-                num[k] = 0;
-                p = strchr(num, '\n');
-                if(p != nil)
-                    *p = 0;
-                snprint(ctl, sizeof ctl, "/net/udp/%s/ctl", num);
-                lfd = open(ctl, OWRITE);
-                if(lfd >= 0){
-                    snprint(buf, sizeof buf, "announce %s", l);
-                    k = write(lfd, buf, strlen(buf));
-                    close(lfd);
-                    if(k >= 0){
-                        snprint(buf, sizeof buf, "%d\n/net/udp/%s", cfd, num);
-                        out = o9_string_from_c(buf);
-                        cfd = -1;
-                    }
-                }
-            }
-            if(cfd >= 0)
-                close(cfd);
-        }
-    }
-    return out;
-}
-
-function NetUdpAcceptRaw(string token) string {
-    string out;
-    c {
-        char *tok, *p, *dir, num[32], path[160], buf[192];
-        int afd, lfd, dfd, k;
-
-        out = o9_string_new("", 0);
-        tok = o9_string_data(token);
-        if(tok[0] != '\0'){
-            p = strchr(tok, '\n');
-            if(p != nil){
-                afd = atoi(tok);
-                dir = p + 1;
-                snprint(path, sizeof path, "%s/listen", dir);
-                lfd = open(path, OREAD);
-                if(lfd >= 0){
-                    k = read(lfd, num, sizeof num - 1);
-                    close(lfd);
-                    if(k > 0){
-                        num[k] = 0;
-                        p = strchr(num, '\n');
-                        if(p != nil)
-                            *p = 0;
-                        snprint(path, sizeof path, "/net/udp/%s/data", num);
-                        dfd = open(path, ORDWR);
-                        if(dfd >= 0){
-                            snprint(buf, sizeof buf, "%d\n/net/udp/%s\n%d", dfd, num, afd);
-                            out = o9_string_from_c(buf);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    return out;
-}
-
 function NetAnnounceRaw(string address) string {
     string out;
     c {
@@ -541,18 +467,20 @@ function FactotumHasRaw(string mount, string query) int64 {
 class NetConn {
     private string address;
     private string token;
-    private string aux;
     private string pending;
 
     method NetConn(string addr) {
         address = addr;
         token = "";
-        aux = "";
         pending = "";
     }
 
     method string endpoint() {
         return address;
+    }
+
+    method string tokenText() {
+        return token;
     }
 
     method bool dial() {
@@ -566,35 +494,6 @@ class NetConn {
         Task<string> t = spawn proc NetUdpBindRaw(local, remote);
         token = t.await();
         return len(token) > 0;
-    }
-
-    // Announce a local UDP port without blocking.
-    method bool announce(string local) {
-        Task<string> t = spawn proc NetUdpAnnounceRaw(local);
-        token = t.await();
-        return len(token) > 0;
-    }
-
-    // Accept the next incoming UDP peer.  Blocks until the peer sends.
-    method bool accept() {
-        Task<string> t = spawn proc NetUdpAcceptRaw(token);
-        String s;
-        string r;
-        string dfd;
-        string dir;
-        string cfd;
-
-        r = t.await();
-        s = new String(r);
-        dfd = s.field("\n", 0);
-        dir = s.field("\n", 1);
-        cfd = s.field("\n", 2);
-        if(len(dfd) == 0 || len(dir) == 0) {
-            return false;
-        }
-        token = cat(cat(dfd, "\n"), dir);
-        aux = cfd;
-        return true;
     }
 
     method bool isOpen() {
@@ -668,17 +567,11 @@ class NetConn {
 
     method bool close() {
         Task<int64> t;
-        Task<int64> a;
         bool ok;
 
         t = spawn NetCloseRaw(token);
         ok = t.await() == 0;
         token = "";
-        if(len(aux) > 0) {
-            a = spawn NetCloseRaw(aux);
-            a.await();
-            aux = "";
-        }
         return ok;
     }
 

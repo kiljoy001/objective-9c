@@ -1,0 +1,122 @@
+// Live call against the test FreeSWITCH peer: REGISTER, INVITE 9196 (echo),
+// one RTP stream of PCMU frames, then BYE.
+//
+// Manual interop test: it needs the FreeSWITCH peer and /tmp/sip.conf.
+//   server=192.168.1.116
+//   user=1000
+//   pass=<the default_password from vars.xml>
+//
+// RTP reads block on 9front (the UDP ctl has no timeout), so the reader is
+// a detached task that writes its count to /tmp/rtp.count; the process
+// exits after BYE and stops the blocked reader.
+import "sip.o9";
+import "sdp.o9";
+import "rtp.o9";
+import "config.o9";
+
+function RtpCountRaw(string token, string path) int64 {
+    int64 n;
+    string in;
+    Task<string> t;
+
+    n = 0;
+    writefile(path, "");
+    while(true) {
+        t = spawn NetReadRaw(token, 2048);
+        in = t.await();
+        if(len(in) == 0) {
+            return n;
+        }
+        n = n + 1;
+        appendfile(path, "1");
+    }
+}
+
+main {
+    Config c;
+    string server;
+    string user;
+    string pass;
+    string addr;
+    SipTransport t;
+    SipRegister reg;
+    SipInvite inv;
+    SdpOffer offer;
+    string body;
+    string localIp;
+    string rtpLocal;
+    string rtpRemote;
+    int64 rtpPort;
+    NetConn rtp;
+    Task<int64> rt;
+    RtpPacket pkt;
+    RtpPacket got;
+    String pay;
+    string in;
+    int64 i;
+    int64 sent;
+    int64 recvd;
+    bool ok;
+    bool bound;
+
+    c = new Config("/tmp/sip.conf");
+    if(!c.load()) {
+        print("no /tmp/sip.conf\n");
+    } else {
+        server = c.get("server", "192.168.1.116");
+        user = c.get("user", "1000");
+        pass = c.get("pass", "");
+        addr = cat(cat("udp!", server), "!5060");
+
+        t = new SipTransport();
+        print("open ", t.open(addr), "\n");
+        t.setTimeout(3000);
+        localIp = t.host();
+        print("local ", t.local(), " ip ", localIp, "\n");
+
+        reg = new SipRegister();
+        print("register ", reg.register(t, server, user, pass, 300),
+            " ", reg.code, " ", reg.reason, "\n");
+
+        rtpPort = 30000 + (getpid() % 500) * 2;
+        offer = new SdpOffer();
+        body = offer.audio(localIp, rtpPort);
+        inv = new SipInvite();
+        ok = inv.invite(t, server, user, pass, "9196", body);
+        print("invite ", ok, " ", inv.code, " ", inv.reason,
+            " remote ", inv.remoteIp, "!", intstr(inv.remotePort), "\n");
+        if(ok) {
+            pkt = new RtpPacket();
+            pkt.ssrc = getpid();
+            pkt.pt = 0;
+            pay = new String("A");
+            pkt.payload = pay.repeat(160);
+            rtpLocal = cat(cat(localIp, "!"), intstr(rtpPort));
+            rtpRemote = cat(cat(inv.remoteIp, "!"), intstr(inv.remotePort));
+            rtp = new NetConn("udp");
+            bound = rtp.bind(rtpLocal, rtpRemote);
+            print("rtp bind ", bound, " local ", rtpLocal,
+                " remote ", rtpRemote, "\n");
+            if(bound) {
+                writefile("/tmp/rtp.count", "0");
+                rt = spawn proc RtpCountRaw(rtp.tokenText(), "/tmp/rtp.count");
+                sent = 0;
+                i = 0;
+                while(i < 50) {
+                    pkt.seq = i;
+                    pkt.ts = i * 160;
+                    rtp.write(pkt.build());
+                    sent = sent + 1;
+                    sleep(20);
+                    i = i + 1;
+                }
+                sleep(500);
+                recvd = len(readfile("/tmp/rtp.count"));
+                print("rtp sent ", sent, " received ", recvd, "\n");
+                rtp.close();
+            }
+            print("bye ", inv.bye(t), " ", inv.code, " ", inv.reason, "\n");
+        }
+        t.close();
+    }
+}
