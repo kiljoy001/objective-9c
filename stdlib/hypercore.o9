@@ -136,6 +136,12 @@ class Feed {
         return hcverify(dir);
     }
 
+    // Drop blocks at and after `length`, bump the fork, and sign the new
+    // head.  This is a local writer operation; a running seed refreshes.
+    method int64 truncate(int64 length) {
+        return hctruncate(dir, length);
+    }
+
     method int64 verifyAll() {
         return hcverify(dir);
     }

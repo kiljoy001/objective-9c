@@ -57,6 +57,10 @@ void	hc_unlock(HCFeed *f);
 /* Reload an append-only feed after another writer commits.  Returns 1 if
  * the view changed, 0 if it did not, -1 on a bad/incomplete head. */
 int	hc_refresh(HCFeed *f);
+/* Truncate a writable feed to a prefix and bump its fork.  The new head is
+ * signed after the prefix files are written.  Not crash-atomic across the
+ * data/blocks/tree/head set; run it while no other writer is active. */
+int	hc_truncate(HCFeed *f, uvlong length);
 int	hc_blocklen(HCFeed *f, uvlong index, uvlong *n);
 int	hc_blockhash(HCFeed *f, uvlong index, uchar out[32]);
 int	hc_verify(HCFeed *f);

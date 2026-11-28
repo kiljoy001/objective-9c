@@ -218,6 +218,94 @@ main(void)
 blinddone:
 		;
 	}
+	/* Truncate a writable feed: prefix, fork bump, re-sign, append. */
+	{
+		HCFeed *t;
+		uchar *b;
+		uvlong bn;
+		char m[32];
+
+		b = nil;
+		if(hc_create_seed(&t, "/tmp/o9-hypercore-trunc-c", seed) < 0){
+			print("FAIL trunc create: %r\n");
+			fail = 1;
+		} else {
+			for(i = 0; i < 4; i++){
+				snprint(m, sizeof m, "b%d", i);
+				hc_append(t, (uchar*)m, strlen(m), &idx);
+			}
+			if(hc_truncate(t, 2) < 0 || t->length != 2 || t->fork != 1){
+				print("FAIL truncate\n");
+				fail = 1;
+			} else if(hc_get(t, 0, &b, &bn) < 0 || bn != 2
+			|| memcmp(b, "b0", 2) != 0 || hc_get(t, 2, &b, &bn) == 0){
+				print("FAIL truncate blocks\n");
+				fail = 1;
+			} else
+				print("ok truncate\n");
+			free(b);
+			if(hc_append(t, (uchar*)"new", 3, &idx) < 0
+			|| t->length != 3 || t->fork != 1
+			|| hc_get(t, 2, &b, &bn) < 0 || bn != 3
+			|| memcmp(b, "new", 3) != 0){
+				print("FAIL truncate append\n");
+				fail = 1;
+			} else
+				print("ok truncate append\n");
+			free(b);
+			if(hc_verify(t) < 0){
+				print("FAIL truncate verify\n");
+				fail = 1;
+			} else print("ok truncate verify\n");
+			hc_close(t);
+			if(hc_open(&t, "/tmp/o9-hypercore-trunc-c") < 0
+			|| t->fork != 1 || t->length != 3 || hc_verify(t) < 0
+			|| hc_get(t, 2, &b, &bn) < 0 || bn != 3
+			|| memcmp(b, "new", 3) != 0){
+				print("FAIL truncate reopen\n");
+				fail = 1;
+			} else {
+				print("ok truncate reopen\n");
+				free(b);
+			}
+			if(t != nil)
+				hc_close(t);
+		}
+	}
+
+	/* The same truncate/append path on an encrypted feed. */
+	{
+		HCFeed *t;
+		uchar ek[32], *b;
+		uvlong bn;
+		char m[32];
+
+		b = nil;
+		for(i = 0; i < 32; i++)
+			ek[i] = 32 + i;
+		if(hc_create_seed_enc(&t, "/tmp/o9-hypercore-trunc-enc-c", seed, ek) < 0){
+			print("FAIL trunc enc create: %r\n");
+			fail = 1;
+		} else {
+			for(i = 0; i < 3; i++){
+				snprint(m, sizeof m, "e%d", i);
+				hc_append(t, (uchar*)m, strlen(m), &idx);
+			}
+			if(hc_truncate(t, 1) < 0 || t->length != 1 || t->fork != 1
+			|| hc_append(t, (uchar*)"encnew", 6, &idx) < 0
+			|| hc_verify(t) < 0
+			|| hc_get(t, 1, &b, &bn) < 0 || bn != 6
+			|| memcmp(b, "encnew", 6) != 0){
+				print("FAIL trunc enc\n");
+				fail = 1;
+			} else {
+				print("ok trunc enc\n");
+				free(b);
+			}
+			hc_close(t);
+		}
+	}
+
 	print(fail ? "FAILURES\n" : "ALL PASS\n");
 	exits(fail ? "fail" : nil);
 }

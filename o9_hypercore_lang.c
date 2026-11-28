@@ -423,6 +423,23 @@ o9_hc_verify(O9String *dir)
 	return r < 0 ? 0 : 1;
 }
 
+vlong
+o9_hc_truncate(O9String *dir, vlong length)
+{
+	HCFeed *f;
+	int r;
+
+	if(dir == nil || length < 0)
+		return -1;
+	if(hc_open(&f, feeddir(dir)) < 0)
+		return -1;
+	r = hc_truncate(f, (uvlong)length);
+	if(r == 0)
+		r = hc_verify(f) < 0 ? -1 : 0;
+	hc_close(f);
+	return r;
+}
+
 O9String*
 o9_hc_proof(O9String *dir, vlong index)
 {

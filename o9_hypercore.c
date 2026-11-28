@@ -12,6 +12,9 @@
 #include "tweetnacl_p9.h"
 #include "o9_hypercore.h"
 
+/* Not declared by plan9port's libc.h, but present in both libc's. */
+extern int rename(const char*, const char*);
+
 /*
  * A local, cryptographically real Hypercore-compatible feed.
  *
@@ -1060,6 +1063,137 @@ hc_refresh(HCFeed *f)
 	hc_unlock(f);
 	free(nf);
 	return 1;
+}
+
+/* Copy the first n bytes to a temp file and rename it over path. */
+static int
+copyprefix(char *path, uvlong n)
+{
+	char tmp[600], buf[8192];
+	int in, out, m;
+	uvlong got;
+
+	snprint(tmp, sizeof tmp, "%s.tmp", path);
+	in = open(path, OREAD);
+	if(in < 0)
+		return -1;
+	out = create(tmp, OWRITE, 0666);
+	if(out < 0){
+		close(in);
+		return -1;
+	}
+	got = 0;
+	while(got < n){
+		m = read(in, buf, sizeof buf);
+		if(m <= 0)
+			break;
+		if((uvlong)m > n - got)
+			m = n - got;
+		if(write(out, buf, m) != m){
+			close(in);
+			close(out);
+			remove(tmp);
+			return -1;
+		}
+		got += m;
+	}
+	close(in);
+	close(out);
+	if(got != n || remove(path) < 0 || rename(tmp, path) < 0){
+		remove(tmp);
+		return -1;
+	}
+	return 0;
+}
+
+static int
+nodeinprefix(HCNode *n, uvlong length)
+{
+	uvlong d, o, f;
+
+	d = flatdepth(n->index);
+	if(d > 62)
+		return 0;
+	f = 1ULL << d;
+	o = flatoffset(n->index, d);
+	return o + 1 <= length / f;
+}
+
+int
+hc_truncate(HCFeed *f, uvlong length)
+{
+	char path[600];
+	HCNode *nn;
+	uvlong bytelen;
+	int i, j;
+
+	if(!f->writable){
+		werrstr("feed is read-only (missing secret)");
+		return -1;
+	}
+	if(f->enc && !f->haskey){
+		werrstr("feed is encrypted and its key is not here");
+		return -1;
+	}
+	if(length > f->length)
+		return -1;
+	if(length == f->length)
+		return 0;
+	hc_lock(f);
+	bytelen = length == 0 ? 0 : f->boff[length-1] + f->blen[length-1];
+	nn = mallocz(f->nnodes * sizeof *nn, 1);
+	if(nn == nil && f->nnodes != 0){
+		hc_unlock(f);
+		return -1;
+	}
+	j = 0;
+	for(i = 0; i < f->nnodes; i++)
+		if(nodeinprefix(&f->nodes[i], length))
+			nn[j++] = f->nodes[i];
+
+	/* Write the prefix files before the new head becomes visible. */
+	pathjoin(path, sizeof path, f->dir, "data");
+	if(copyprefix(path, bytelen) < 0){
+		free(nn);
+		hc_unlock(f);
+		return -1;
+	}
+	pathjoin(path, sizeof path, f->dir, "blocks");
+	if(copyprefix(path, 16 * length) < 0){
+		free(nn);
+		hc_unlock(f);
+		return -1;
+	}
+	pathjoin(path, sizeof path, f->dir, "tree");
+	if(copyprefix(path, (uvlong)j * 48) < 0){
+		free(nn);
+		hc_unlock(f);
+		return -1;
+	}
+
+	free(f->nodes);
+	f->nodes = nn;
+	f->nnodes = j;
+	f->mnodes = j;
+	f->length = length;
+	f->bytelen = bytelen;
+	f->fork++;
+	free(f->roots);
+	f->roots = nil;
+	f->nroots = 0;
+	f->mroots = 0;
+	if(loadroots(f) < 0){
+		hc_unlock(f);
+		return -1;
+	}
+	treehash(f->roots, f->nroots, f->treehash);
+	signhead(f);
+	if(savehead(f) < 0){
+		hc_unlock(f);
+		return -1;
+	}
+	hc_unlock(f);
+	return 0;
 }
 
 int
