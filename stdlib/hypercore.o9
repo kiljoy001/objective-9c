@@ -148,6 +148,12 @@ class Feed {
         return hctruncate(dir, length);
     }
 
+    // A v1 partial (patch) signature blob from `from` to the current head,
+    // signed by every available signer (hex).
+    method string partialSignature(int64 from) {
+        return hcpartialsign(dir, from);
+    }
+
     method int64 verifyAll() {
         return hcverify(dir);
     }

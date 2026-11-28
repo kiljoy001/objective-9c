@@ -483,6 +483,53 @@ o9_hc_truncate(O9String *dir, vlong length)
 }
 
 O9String*
+o9_hc_partial_sign(O9String *dir, vlong from)
+{
+	HCFeed *f;
+	uchar *sig;
+	char *hex;
+	int n, sl;
+	O9String *r;
+
+	if(dir == nil || from < 0)
+		return nil;
+	if(hc_open(&f, feeddir(dir)) < 0)
+		return nil;
+	n = f->nnodes * 50 + 256;
+	sig = mallocz(n, 1);
+	if(sig == nil){
+		hc_close(f);
+		return nil;
+	}
+	if(hc_sign_patch(f, (uvlong)from, sig, n, &sl) < 0){
+		free(sig);
+		hc_close(f);
+		return nil;
+	}
+	hex = mallocz(2*sl + 1, 1);
+	if(hex == nil){
+		free(sig);
+		hc_close(f);
+		return nil;
+	}
+	{
+		static char hx[] = "0123456789abcdef";
+		int i;
+
+		for(i = 0; i < sl; i++){
+			hex[2*i] = hx[sig[i] >> 4];
+			hex[2*i+1] = hx[sig[i] & 15];
+		}
+		hex[2*sl] = 0;
+	}
+	r = o9_string_new(hex, 2*sl);
+	free(hex);
+	free(sig);
+	hc_close(f);
+	return r;
+}
+
+O9String*
 o9_hc_proof(O9String *dir, vlong index)
 {
 	HCFeed *f;

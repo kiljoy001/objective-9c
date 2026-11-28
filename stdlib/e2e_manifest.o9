@@ -17,6 +17,8 @@ main {
     print("len: ", hclen(dir), "\n");
     string key = hckey(dir);
     print("key: ", key, "\n");
+    string psig = hcpartialsign(dir, 1);
+    print("partial: ", psig != nil && len(psig) > 128, "\n");
 
     Seed s = new Seed();
     bool served = s.serve(dir, "tcp!127.0.0.1!0");

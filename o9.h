@@ -397,6 +397,7 @@ extern O9String* o9_hc_root(O9String *dir);
 extern O9String* o9_hc_signature(O9String *dir);
 extern vlong     o9_hc_verify(O9String *dir);
 extern vlong     o9_hc_truncate(O9String *dir, vlong length);
+extern O9String* o9_hc_partial_sign(O9String *dir, vlong from);
 extern O9String* o9_hc_proof(O9String *dir, vlong index);
 extern vlong     o9_hc_verifyproof(O9String *key, O9String *proof);
 extern O9String* o9_hc_discovery_from_key(O9String *keyhex);

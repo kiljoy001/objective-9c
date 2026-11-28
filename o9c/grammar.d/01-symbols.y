@@ -235,6 +235,7 @@ static Builtin builtins[] = {
     {"hcsig",     "o9_hc_signature",    1, "string", {"string", nil}},
     {"hcverify",  "o9_hc_verify",       1, "int64",  {"string", nil}},
     {"hctruncate","o9_hc_truncate",     2, "int64",  {"string", "int64"}},
+    {"hcpartialsign","o9_hc_partial_sign",2,"string",{"string","int64"}},
     {"hcproof",   "o9_hc_proof",        2, "string", {"string", "int64"}},
     {"hcverifyproof", "o9_hc_verifyproof", 2, "int64", {"string", "string"}},
     {"hcdriveadd", "o9_hc_drive_add",   4, "int64",  {"string", "string", "string", "string"}},
