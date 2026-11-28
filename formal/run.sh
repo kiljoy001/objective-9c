@@ -51,11 +51,13 @@ if [ ! -f "$jar" ]; then
 	exit 1
 fi
 
-tlcn=0
 tlc() {
-	tlcn=$((tlcn + 1))
+	md=$(mktemp -d "${TMPDIR:-/tmp}/o9tlc.XXXXXX")
 	java -cp "$jar" tlc2.TLC -deadlock -workers 2 \
-		-metadir "/tmp/o9tlc.$$.$tlcn" "$@" 2>&1
+		-metadir "$md" "$@" 2>&1
+	st=$?
+	rm -rf "$md"
+	return $st
 }
 
 check_ok() {
