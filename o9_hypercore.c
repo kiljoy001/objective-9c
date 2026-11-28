@@ -934,13 +934,21 @@ loadhead(HCFeed *f)
 	uvlong len;
 
 	pathjoin(path, sizeof path, f->dir, "head.tab");
-	if(readall(path, (uchar**)&text, &len) < 0)
+	if(readall(path, (uchar**)&text, &len) < 0){
+		fprint(2, "loadhead: read head %r\n");
 		return -1;
+	}
 	v = getkv(text, "key");
-	if(v == nil || fromhex(v, f->key, 32) < 0){ free(v); free(text); return -1; }
+	if(v == nil || fromhex(v, f->key, 32) < 0){
+		fprint(2, "loadhead: key v=%p\n", v);
+		free(v); free(text); return -1;
+	}
 	free(v);
 	v = getkv(text, "discovery");
-	if(v == nil || fromhex(v, f->discovery, 32) < 0){ free(v); free(text); return -1; }
+	if(v == nil || fromhex(v, f->discovery, 32) < 0){
+		fprint(2, "loadhead: discovery\n");
+		free(v); free(text); return -1;
+	}
 	free(v);
 	v = getkv(text, "length");
 	if(v == nil){ free(text); return -1; }
