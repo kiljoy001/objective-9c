@@ -30,6 +30,7 @@ policy is, and which liveness properties hold.
 | File names | Hyperbee metadata inside the authenticated feed | none beyond read access |
 | Version checkout | a signed tree head at the requested metadata length | the snapshot length is the read boundary |
 | Live append | the writer holds the feed secret; the seed reopens and verifies the new head | appends are local to the writer/seed filesystem |
+| v1 multisig | Ed25519 over `manifestHash || treeHash || length || fork`; patch proofs are parsed | quorum of declared signers |
 
 There is no username/password, token, or per-peer policy.  Possession of
 the key is the authorization to read, and the sync layer here is read-only,
@@ -151,8 +152,13 @@ starve a packet.  The TLA+ models assume fair delivery.
    seed refreshes under the feed lock, re-verifies the head, and sends a
    new sync.  There is no remote write request, so a peer cannot turn a
    read capability into an append.  A checkout pins the fork it first saw
-   and fails if the feed is reorged underneath it.  Multi-signer patch
-   signatures remain unimplemented.
+   and fails if the feed is reorged underneath it.
+9. **v1 multi-signer signatures use the manifest hash**: the old code
+   checked them against the compat namespace/key form.  Patch proofs are
+   accepted and their signatures are checked over the new tree; the
+   auxiliary patch nodes are parsed but not needed because the upgrade
+   carries the new roots.  The writer has no multi-signer manifest
+   generator, so this is verification interop, not a new signing path.
 
 ## 5. Formal evidence
 

@@ -144,7 +144,9 @@ invariants are unaffected.
   grouping or the Ed25519 historical head.  `e2e_drive_checkout.o9`
   exercises the paths at lengths 1, 3 and 4, including an encrypted
   capability; the tree code itself remains tested, not proved.
-  `docs/SECURITY.md` evaluates the seed-admission and 9P results.
+- The v1 multisig/patch verifier is covered by `hcwire_verify_test`, not
+  by a TLA/Z3 model.  `docs/SECURITY.md` evaluates the seed-admission and
+  9P results.
 
 
 ## CI proof gate

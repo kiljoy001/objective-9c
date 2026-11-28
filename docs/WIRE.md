@@ -286,9 +286,24 @@ the new history.  The encrypted nonce input is `(index, blinded fork)`, so
 the fork bump is what keeps a reused index from reusing a nonce; the bound
 is in `formal/z3/reorg.smt2`.
 
-Multi-signer patch signatures (a reorg signed by a subset of manifest
-signers) remain unimplemented; compat/single-signer heads, appends and
-full-head truncation do not need them.
+### Multi-signer signatures
+
+A v1 manifest signer signs
+`treeSignable(manifestHash, treeHash, length, fork)`; a single signer that
+disallows patch can send the bare 64-byte signature, otherwise the upgrade
+carries a compact multisig blob.  The blob lists `(signer, signature,
+patchLength)` proofs and a top-level node array.  `verify_multisig` now:
+
+- uses the manifest hash (v1) rather than the compat namespace/key form;
+- accepts a patch proof (`patchLength > 0`);
+- parses the auxiliary patch nodes, but does not need them to reconstruct
+  the tree: the upgrade already carries the new roots, and the signer's
+  signature over the new tree signable is the binding check.
+
+The writer still emits only compat/single-signer heads and has no
+multi-signer manifest generator, so it never produces patch signatures for
+others.  `o9c/test/hcwire_verify_test.c` covers bare, patch, tampered and
+wrong-tree v1 signatures.
 
 ## Publishing a drive
 
@@ -615,8 +630,10 @@ off range same: 0
 - writes are append-only by default: `hcdriveput` appends blobs, one
   metadata entry and a fresh flat index
 - `hc_truncate` drops a suffix, rewrites the prefix, increments the fork
-  and signs a new head; multi-signer patch signatures are still rejected
-  (`verify_multisig` accepts patch 0)
+  and signs a new head
+- v1 multi-signer signatures, including patch proofs, are verified against
+  the new tree signable; the writer still emits only compat/single-signer
+  heads and has no multi-signer manifest generator
 - the writer model assumes one writer at a time; a seed refreshes its open copy on the idle pass
   (`hc_refresh`, about two seconds) and a client should call
   `Swarm.refresh()` before reading a live append
