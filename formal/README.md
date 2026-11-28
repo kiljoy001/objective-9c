@@ -76,6 +76,20 @@ sat    an inclusive `block <= blobversion` guard fetches one past the end
 
 The two witnesses are the off-by-one forms the code rejects.
 
+## Z3 — `formal/z3/reorg.smt2`
+
+`hc_truncate` refuses a longer feed, increments the fork, and signs the new
+head.  The fork bump is load-bearing for encryption: an index reused after
+a truncate must not reuse the old nonce prefix.
+
+```
+unsat  truncate guard length <= current -> it cannot grow the feed
+unsat  new fork > old fork -> the two forks are distinct
+unsat  same index, different fork -> different nonce prefix
+sat    same fork and index -> repeated nonce prefix
+sat    an unchecked truncate to a larger length
+```
+
 ## TLA+ — `formal/tla/`
 
 | module | model | property |

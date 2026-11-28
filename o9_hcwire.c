@@ -687,6 +687,8 @@ void
 hx_set_checkout(HXCore *h, uvlong length)
 {
 	h->wantlen = length;
+	h->wantfork = 0;
+	h->checkoutPinned = 0;
 }
 
 void
@@ -1553,6 +1555,16 @@ hx_onmsg(void *ctx, PMChan *c, int type, u8 *buf, int len)
 				snprint(h->err, sizeof h->err,
 					"checkout %llud is beyond the feed (%llud)",
 					h->wantlen, length);
+				h->failed = 1;
+				return -1;
+			}
+			if(!h->checkoutPinned){
+				h->wantfork = fork;
+				h->checkoutPinned = 1;
+			} else if(fork != h->wantfork){
+				snprint(h->err, sizeof h->err,
+					"checkout fork changed (%llud -> %llud)",
+					h->wantfork, fork);
 				h->failed = 1;
 				return -1;
 			}

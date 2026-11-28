@@ -113,6 +113,8 @@ struct HXCore {
 	uvlong	remoteFork;
 	uvlong	remoteLength;
 	uvlong	wantlen;	/* signed checkout length; 0 = live */
+	uvlong	wantfork;	/* fork captured by the first checkout sync */
+	int	checkoutPinned;
 	char	err[160];
 };
 

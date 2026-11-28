@@ -208,3 +208,28 @@ Repository search: `grep -rniE "writable|append|refresh" formal` found no
 existing model.  Results: `WritableFeed.cfg` has no error; the bad config
 violates liveness; `formal/run.sh` PASS.  As before, this is a finite
 model, not a refinement proof.
+
+### 2026-11-27 — truncate/reorg boundaries
+
+New obligation: `formal/z3/reorg.smt2`.  It proves that truncation never
+grows the feed, the fork strictly increases, and a reused index under the
+new fork gets a different nonce prefix.  The `sat` blocks are the unchecked
+grow and the unchanged-fork nonce reuse.
+
+Retrieval:
+
+1. `proof_textbooks` `fork identifier nonce domain separation` — **no
+   hits** for this construction.
+2. `proof_textbooks` `monotonic counter prevents reuse` — **no hits**.
+3. `z3_tla_docs` `bit-vector concat equality injective` → *The Z3 Guide*,
+   Part 403; *Programming Z3*, Part 117 — **used** for the
+   `concat`/`bvxor` refutation.
+
+Repository search: `grep -rniE "fork|truncate" formal` found the existing
+nonce and checkout lemmas but no fork-bump obligation.
+
+Results: `z3 -smt2 formal/z3/reorg.smt2` gives
+`unsat unsat unsat sat sat`; `formal/run.sh` PASS.  The C test
+`hypercore_test.c` covers plain and encrypted truncate/re-append/reopen.
+Patch signatures (multi-signer reorg proofs) remain unimplemented; this
+obligation covers the single-signer fork bump.

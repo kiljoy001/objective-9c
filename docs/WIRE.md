@@ -267,9 +267,28 @@ epublish: 0   eserve: 1   eopen: 1   ea0: alpha
 eput: 0       erefresh: 0  eb: bravo2  ea1: alpha
 ```
 
+`hc_truncate` (and `Feed.truncate`) drops blocks at and after a length,
+filters the stored tree to that prefix, rewrites `data`/`blocks`/`tree`,
+increments the fork and signs the new head.  The C vector test covers a
+plain and an encrypted truncate, a re-append at a reused index, and a
+reopen:
+
+```
+ok truncate       ok truncate append   ok truncate verify
+ok truncate reopen
+ok trunc enc
+```
+
+A seed refresh sees the new fork and length and sends a sync; a live client
+invalidates and upgrades.  A checkout pins the fork from its first sync and
+fails if the feed is reorged underneath it, rather than silently following
+the new history.  The encrypted nonce input is `(index, blinded fork)`, so
+the fork bump is what keeps a reused index from reusing a nonce; the bound
+is in `formal/z3/reorg.smt2`.
+
 Multi-signer patch signatures (a reorg signed by a subset of manifest
-signers) remain unimplemented; compat/single-signer heads and append-only
-writes do not need them.
+signers) remain unimplemented; compat/single-signer heads, appends and
+full-head truncation do not need them.
 
 ## Publishing a drive
 
@@ -593,9 +612,11 @@ off range same: 0
 
 ## Limits
 
-- writes are append-only: `hcdriveput` appends blobs, one metadata entry and
-  a fresh flat index; there is no truncate/reorg yet, and multi-signer
-  patch signatures are still rejected (`verify_multisig` accepts patch 0)
+- writes are append-only by default: `hcdriveput` appends blobs, one
+  metadata entry and a fresh flat index
+- `hc_truncate` drops a suffix, rewrites the prefix, increments the fork
+  and signs a new head; multi-signer patch signatures are still rejected
+  (`verify_multisig` accepts patch 0)
 - the writer model assumes one writer at a time; a seed refreshes its open copy on the idle pass
   (`hc_refresh`, about two seconds) and a client should call
   `Swarm.refresh()` before reading a live append

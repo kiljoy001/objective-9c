@@ -145,12 +145,14 @@ starve a packet.  The TLA+ models assume fair delivery.
    proofs are generated against it.  Metadata scans stop before `version`;
    blob fetches stop before the highest block any visible entry references.
    A read-only seed without the secret can only serve the current tree.
-8. **Append-only writes stay local to the writer**: `hc_appendv` commits a
-   batch under one head; `hcdriveput` appends a blob and an entry/index
-   pair.  A seed refreshes under the feed lock, re-verifies the head, and
-   sends a new sync.  There is no remote write request, so a peer cannot
-   turn a read capability into an append.  Multi-signer patch signatures
-   and truncate/reorg are not implemented.
+8. **Writes stay local to the writer**: `hc_appendv` commits a batch under
+   one head; `hcdriveput` appends a blob and an entry/index pair;
+   `hc_truncate` drops a suffix, bumps the fork and signs a new head.  A
+   seed refreshes under the feed lock, re-verifies the head, and sends a
+   new sync.  There is no remote write request, so a peer cannot turn a
+   read capability into an append.  A checkout pins the fork it first saw
+   and fails if the feed is reorged underneath it.  Multi-signer patch
+   signatures remain unimplemented.
 
 ## 5. Formal evidence
 
@@ -158,7 +160,8 @@ starve a packet.  The TLA+ models assume fair delivery.
 
 - Z3: 12 proved bounds, 6 pre-fix witnesses; 3 nonce-uniqueness lemmas and
   the index-only collision witness; 3 checkout-boundary lemmas and their
-  inclusive-scan witnesses.
+  inclusive-scan witnesses; 3 truncate/fork lemmas and their unchecked
+  witnesses.
 - TLC: `Noise`, `Protomux`, `Udx`, `SeedSessions`,
   `SeedSessionsDeadline`, `P9Auth`, `EncryptedDrive`, `WritableFeed` pass;
   the `*Bad` / `*Shared` variants fail the expected property.

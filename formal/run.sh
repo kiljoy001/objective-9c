@@ -36,6 +36,15 @@ else
 	fail=1
 fi
 
+out=$(z3 -smt2 "$here/z3/reorg.smt2" | grep -E '^(sat|unsat)$' | tr '\n' ' ')
+want='unsat unsat unsat sat sat '
+if [ "$out" = "$want" ]; then
+	note 'z3: reorg boundaries 3 proved, 2 expected unchecked witnesses'
+else
+	note "z3: UNEXPECTED reorg sequence: $out"
+	fail=1
+fi
+
 # ---- TLC -------------------------------------------------------------------
 if [ ! -f "$jar" ]; then
 	note "tlc: missing $jar (set TLA2TOOLS_JAR)"

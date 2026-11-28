@@ -1,0 +1,22 @@
+{
+  "files": [
+    "formal/z3/reorg.smt2"
+  ],
+  "queries": [
+    {"category": "proof_textbooks", "q": "fork identifier nonce domain separation"},
+    {"category": "proof_textbooks", "q": "monotonic counter prevents reuse"},
+    {"category": "z3_tla_docs", "q": "bit-vector concat equality injective"},
+    {"category": "z3_tla_docs", "q": "bitvector distinct concat equality"}
+  ],
+  "hits": [
+    {"category": "z3_tla_docs", "title": "The Z3 Guide - Microsoft Research", "part": 403},
+    {"category": "z3_tla_docs", "title": "Programming Z3 - Bjorner, de Moura, Nachmanson, Wintersteiger", "part": 117}
+  ],
+  "none": [
+    {"category": "proof_textbooks", "q": "fork identifier nonce domain separation", "reason": "no corpus entry for this specific fork/nonce construction"},
+    {"category": "proof_textbooks", "q": "monotonic counter prevents reuse", "reason": "no direct counter-reuse lemma; the obligation is encoded in bit-vectors"}
+  ],
+  "verified": [
+    "formal/z3/reorg.smt2"
+  ]
+}
