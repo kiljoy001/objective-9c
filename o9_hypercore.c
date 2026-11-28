@@ -525,7 +525,7 @@ hc_verify_patch(HCFeed *f, uchar *sig, int siglen, uvlong from)
 	uvlong nproof, signer, patch, count, plen;
 	int o, i, ok, seen[16];
 
-	if(!f->hasman || sig == NULL || siglen <= 0 || from > f->length)
+	if(!f->hasman || sig == nil || siglen <= 0 || from > f->length)
 		return -1;
 	hc_manifest_hash(f, mh);
 	memmove(msg, mh, 32);
