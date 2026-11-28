@@ -318,8 +318,15 @@ hash equals the core key, and uses it for upgrades.  `opendrive` already has
 the same path for drives.
 
 `o9c/test/hypercore_test.c` covers a two-of-two local feed (create, append,
-verify, reopen, truncate) and `stdlib/e2e_manifest.o9` serves/reads one over
-TCP.  `o9c/test/hcwire_verify_test.c` covers v1 single-proof and patch
+verify, reopen, truncate).  On dev9p, `stdlib/e2e_manifest.o9` serves a
+two-of-two feed over TCP and reads it back through the manifest handshake:
+
+```
+new: 0   add0: 0   add1: 1   len: 2
+serve: 1   open: 1   flen: 2
+block0: 68656c6c6f
+block1: 776f726c642121
+```  `o9c/test/hcwire_verify_test.c` covers v1 single-proof and patch
 signatures, tampering and a wrong tree.
 
 The writer still has no multi-signer **drive** content-manifest generator,
