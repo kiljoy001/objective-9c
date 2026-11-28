@@ -353,6 +353,21 @@ for a verifier that has the old tree.  Selecting only the minimal node set
 (and signing from a subset of signers) remains a delegated-signer
 optimization.
 
+`hcpublishmanifestenc(... ekey)` / `Publisher.publishManifestEnc` create
+the same metadata/blob manifest pair with default-encrypted blocks.  The
+capability is the metadata manifest hash plus the 32-byte key.  On dev9p:
+
+```
+epublish: 0   ecap: 128   at-rest: 0
+eserve: 1   eopen: 1
+ea: alpha   eb: bravo
+```
+
+The direct TCP client (`Remote`/`hxdial`) requests the metadata manifest,
+checks its hash against the drive key, derives the content manifest, checks
+the header content key, and verifies blob upgrades with the derived
+signers.
+
 ## Publishing a drive
 
 `hcpublish(srcdir, srcmanifest, metadir, blobdir, mseed, bseed)` turns a
@@ -686,8 +701,11 @@ off range same: 0
 - a multi-signer drive is published (`hcpublishmanifest`,
   `Publisher.publishManifest`): the metadata feed and a blob feed with the
   derived content manifest
-- a multi-signer drive is not encrypted yet, and the direct TCP client
-  (`Remote`/`hxdial`) is not manifest-aware (the swarm path is)
+- multi-signer drives can be encrypted (`hcpublishmanifestenc`); the
+  capability is the metadata manifest hash plus the encryption key
+- the direct TCP client (`Remote`/`hxdial`) now requests and verifies the
+  metadata manifest, derives the content manifest, and checks the header
+  content key, like the swarm path
 - the writer model assumes one writer at a time; a seed refreshes its open copy on the idle pass
   (`hc_refresh`, about two seconds) and a client should call
   `Swarm.refresh()` before reading a live append
