@@ -2299,6 +2299,7 @@ srvmanifest(PMChan *chan, HCFeed *f, uvlong req)
 	p = body;
 	p += putuint(p, HXManFlag);
 	p += putuint(p, req);
+	p += putuint(p, f->fork);
 	memmove(p, mb, n);
 	p += n;
 	pm_send(chan, 3, body, p - body);
