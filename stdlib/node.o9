@@ -62,9 +62,6 @@ class DriveNode {
         blobdir = "";
         key = "";
         version = 0;
-        pub = nil;
-        seed = nil;
-        client = nil;
         clientKey = "";
         errmsg = "";
         mkdir(root);
@@ -75,6 +72,12 @@ class DriveNode {
             bseed = edkeygen();
             save();
         }
+        pub = new Publisher(dir, mseed, bseed);
+        pub.version = version;
+        pub.key = key;
+        pub.encKey = encKey;
+        seed = new Seed();
+        client = new Swarm();
     }
 
     internal method void load() {
@@ -134,17 +137,6 @@ class DriveNode {
         c.save();
     }
 
-    internal method bool ensurePublisher() {
-        if(pub != nil) {
-            return true;
-        }
-        pub = new Publisher(dir, mseed, bseed);
-        pub.version = version;
-        pub.key = key;
-        pub.encKey = encKey;
-        return true;
-    }
-
     method void setManifest(string seedHex, int64 q, int64 allow) {
         isManifest = true;
         manifestSeeds = seedHex;
@@ -171,9 +163,9 @@ class DriveNode {
         bool ok;
         int64 apv;
 
-        if(!ensurePublisher()) {
-            return false;
-        }
+        pub.version = version;
+        pub.key = key;
+        pub.encKey = encKey;
         if(allowPatch) { apv = 1; } else { apv = 0; }
         if(isManifest) {
             if(encKey != "") {
@@ -221,15 +213,12 @@ class DriveNode {
     }
 
     method bool serve() {
-        if(pub != nil && pub.serving) {
+        if(pub.serving || seed.address() != "") {
             return true;
         }
         if(metadir == "" || blobdir == "") {
             errmsg = "node has no published generation";
             return false;
-        }
-        if(seed == nil) {
-            seed = new Seed();
         }
         if(seed.serveDriveNet(metadir, blobdir)) {
             return true;
@@ -239,11 +228,7 @@ class DriveNode {
     }
 
     method bool open(string capability) {
-        if(client != nil) {
-            client.close();
-            client = nil;
-        }
-        client = new Swarm();
+        client.close();
         if(client.open(capability)) {
             clientKey = capability;
             return true;
@@ -253,11 +238,7 @@ class DriveNode {
     }
 
     method bool openAt(string capability, int64 at) {
-        if(client != nil) {
-            client.close();
-            client = nil;
-        }
-        client = new Swarm();
+        client.close();
         if(client.openAt(capability, at)) {
             clientKey = capability;
             return true;
@@ -275,37 +256,37 @@ class DriveNode {
     }
 
     method int64 refresh() {
-        if(client == nil) { return -1; }
+        if(!client.ok()) { return -1; }
         return client.refresh();
     }
 
     method string read(string path) {
-        if(client == nil) { return nil; }
+        if(!client.ok()) { return nil; }
         return client.read(path);
     }
 
     method string readText(string path) {
-        if(client == nil) { return nil; }
+        if(!client.ok()) { return nil; }
         return client.readText(path);
     }
 
     method string readAll(string path) {
-        if(client == nil) { return nil; }
+        if(!client.ok()) { return nil; }
         return client.readAll(path);
     }
 
     method string list(string path) {
-        if(client == nil) { return nil; }
+        if(!client.ok()) { return nil; }
         return client.list(path);
     }
 
     method string stat(string path) {
-        if(client == nil) { return nil; }
+        if(!client.ok()) { return nil; }
         return client.stat(path);
     }
 
     method string range(string path, int64 off, int64 len) {
-        if(client == nil) { return nil; }
+        if(!client.ok()) { return nil; }
         return client.range(path, off, len);
     }
 
@@ -318,7 +299,7 @@ class DriveNode {
     }
 
     method string capability() {
-        if(pub != nil && pub.capability() != "") {
+        if(pub.capability() != "") {
             return pub.capability();
         }
         if(key == "") { return ""; }
@@ -327,43 +308,30 @@ class DriveNode {
     }
 
     method string driveKey() {
-        if(pub != nil && pub.driveKey() != "") {
+        if(pub.driveKey() != "") {
             return pub.driveKey();
         }
         return key;
     }
 
     method string address() {
-        if(pub != nil && pub.serving) {
+        if(pub.serving) {
             return pub.address();
         }
-        if(seed != nil) {
-            return seed.address();
-        }
-        return "";
+        return seed.address();
     }
 
     method string err() {
         if(errmsg != "") { return errmsg; }
-        if(pub != nil && pub.err() != "") { return pub.err(); }
-        if(client != nil) { return client.err(); }
-        if(seed != nil) { return seed.err(); }
-        return "";
+        if(pub.err() != "") { return pub.err(); }
+        if(client.ok()) { return client.err(); }
+        return seed.err();
     }
 
     method void close() {
-        if(pub != nil) {
-            pub.close();
-            pub = nil;
-        }
-        if(seed != nil) {
-            seed.close();
-            seed = nil;
-        }
-        if(client != nil) {
-            client.close();
-            client = nil;
-        }
+        pub.close();
+        seed.close();
+        client.close();
     }
 }
 
