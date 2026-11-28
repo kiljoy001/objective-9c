@@ -688,6 +688,44 @@ off all: 700000    off same: 0
 off range same: 0
 ```
 
+## Node classes
+
+`stdlib/node.o9` makes a drive a single object:
+
+```o9
+DriveNode n = new DriveNode("/var/o9", "site");
+n.publish(srcdir, man);          // compat, or publishEncrypted
+n.open(n.capability());          // DHT reader
+n.readText("/index.html");
+n.append("/hello.txt", "hi");    // live append; seed refreshes
+n.refresh();
+n.close();
+```
+
+`DriveNode` persists its `mseed`, `bseed`, encryption key, latest
+meta/blob directories, key and version in `<root>/<name>/node.conf`, so a
+new process reopens the same drive.  It owns a `Publisher`, a `Seed`, and
+a `Swarm` client; `publish`, `append`, `serve`, `open`, `openAt`,
+`checkout`, `read`/`readText`/`readAll`, `list`, `stat`, `range`,
+`capability`, `address`, `partialSignature` and `close` delegate to them.
+
+`ManifestNode(root, name, signerSeeds, quorum, allowPatch)` configures the
+same object for a v1 multi-signer manifest; `publishEncrypted` adds
+default encryption and `partialSignature(from)` signs the metadata feed.
+
+`HostNode(root)` manages named drives: `add(name)`, `serveAll()`, `close()`.
+Each drive is a `DriveNode` with its own seed and key.
+
+On dev9p:
+
+```
+publish: 1   key: c0b5aaa8...0ea655   open: 1   a: alpha
+put b: 0     refresh: 0               b: bravo
+
+mpublish: 1  mopen: 1  ma: alpha  mpart: 1
+hpublish: 1  hserve: 1 hopen: 1   ha: alpha
+```
+
 ## Limits
 
 - writes are append-only by default: `hcdriveput` appends blobs, one
