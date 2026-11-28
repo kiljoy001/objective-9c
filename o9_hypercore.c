@@ -252,6 +252,8 @@ decblock(HCFeed *f, uvlong index, uchar *cipher, uvlong n,
 	return 0;
 }
 
+static int nodeinprefix(HCNode*, uvlong);
+
 static uchar manns[32], defsignerns[32], hyperdrivens[32];
 static int mannsready;
 
@@ -516,6 +518,57 @@ verify_manifest_head(HCFeed *f)
 	return ok >= (int)f->man.quorum ? 0 : -1;
 }
 
+int
+hc_verify_patch(HCFeed *f, uchar *sig, int siglen, uvlong from)
+{
+	uchar mh[32], msg[80];
+	uvlong nproof, signer, patch, count, plen;
+	int o, i, ok, seen[16];
+
+	if(!f->hasman || sig == NULL || siglen <= 0 || from > f->length)
+		return -1;
+	hc_manifest_hash(f, mh);
+	memmove(msg, mh, 32);
+	memmove(msg + 32, f->treehash, 32);
+	put64le(msg + 64, f->length);
+	put64le(msg + 72, f->fork);
+	plen = f->length - from;
+	o = 0;
+	memset(seen, 0, sizeof seen);
+	ok = 0;
+	if(mget(sig, siglen, &o, &nproof) < 0 || nproof == 0 || nproof > 16)
+		return -1;
+	for(i = 0; i < (int)nproof; i++){
+		uchar *sp;
+
+		if(mget(sig, siglen, &o, &signer) < 0 || o + 64 > siglen)
+			return -1;
+		sp = sig + o;
+		o += 64;
+		if(mget(sig, siglen, &o, &patch) < 0 || patch != plen)
+			return -1;
+		if(signer < (uvlong)f->man.nsigners && !seen[signer]
+		&& sigverify(sp, msg, 80, f->man.signers[signer].pk) == 0){
+			seen[signer] = 1;
+			ok++;
+		}
+	}
+	if(mget(sig, siglen, &o, &count) < 0 || count > 65536)
+		return -1;
+	for(i = 0; i < (int)count; i++){
+		uvlong idx, size;
+
+		if(mget(sig, siglen, &o, &idx) < 0
+		|| mget(sig, siglen, &o, &size) < 0
+		|| siglen - o < 32)
+			return -1;
+		o += 32;
+	}
+	if(plen > 0 && count == 0)
+		return -1;
+	return ok >= (int)f->man.quorum ? 0 : -1;
+}
+
 static void
 leafhash(uchar *data, uvlong n, uchar out[32])
 {
@@ -633,6 +686,61 @@ hc_sign_tree(HCFeed *f, uchar th[32], uvlong length, uvlong fork,
 		o += mput(out + o, 0);	/* no patch */
 	}
 	o += mput(out + o, 0);		/* patch node array */
+	if(outlen != nil)
+		*outlen = o;
+	return 0;
+}
+
+int
+hc_sign_patch(HCFeed *f, uvlong from, uchar *out, int max, int *outlen)
+{
+	uchar msg[80], sm[144], mh[32];
+	u64 smlen;
+	uvlong i, patch;
+	int j, o, avail, count;
+
+	if(!f->hasman || from > f->length)
+		return -1;
+	hc_manifest_hash(f, mh);
+	memmove(msg, mh, 32);
+	memmove(msg + 32, f->treehash, 32);
+	put64le(msg + 64, f->length);
+	put64le(msg + 72, f->fork);
+	avail = 0;
+	for(j = 0; j < f->man.nsigners; j++)
+		if(f->man.signers[j].hask)
+			avail++;
+	if(avail < (int)f->man.quorum || avail > 16)
+		return -1;
+	patch = f->length - from;
+	count = 0;
+	for(i = 0; i < (uvlong)f->nnodes; i++)
+		if(nodeinprefix(&f->nodes[i], f->length))
+			count++;
+	if(max < 16 + avail * 80 + 10 + count * 50)
+		return -1;
+	o = 0;
+	o += mput(out + o, avail);
+	for(j = 0; j < f->man.nsigners; j++){
+		if(!f->man.signers[j].hask)
+			continue;
+		o += mput(out + o, j);
+		crypto_sign(sm, &smlen, msg, 80, f->man.signers[j].sk);
+		memmove(out + o, sm, 64);
+		o += 64;
+		o += mput(out + o, patch);
+	}
+	o += mput(out + o, count);
+	for(i = 0; i < (uvlong)f->nnodes; i++){
+		HCNode *n = &f->nodes[i];
+
+		if(!nodeinprefix(n, f->length))
+			continue;
+		o += mput(out + o, n->index);
+		o += mput(out + o, n->size);
+		memmove(out + o, n->hash, 32);
+		o += 32;
+	}
 	if(outlen != nil)
 		*outlen = o;
 	return 0;

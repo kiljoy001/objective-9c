@@ -74,6 +74,10 @@ int	hc_has_manifest(HCFeed *f);
 int	hc_manifest_bytes(HCFeed *f, uchar *out, int max);
 int	hc_sign_tree(HCFeed *f, uchar th[32], uvlong length, uvlong fork,
 		uchar *out, int max, int *outlen);
+/* A v1 partial (patch) signature: every available signer signs the new
+ * tree and the blob carries the new node map for the verifier's upgrade. */
+int	hc_sign_patch(HCFeed *f, uvlong from, uchar *out, int max, int *outlen);
+int	hc_verify_patch(HCFeed *f, uchar *sig, int siglen, uvlong from);
 int	hc_open(HCFeed **f, char *dir);
 void	hc_close(HCFeed *f);
 

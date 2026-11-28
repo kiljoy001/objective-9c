@@ -339,6 +339,17 @@ blinddone:
 				print("FAIL manifest verify\n");
 				fail = 1;
 			} else print("ok manifest verify\n");
+			{
+				uchar pb[8192];
+				int pn;
+
+				if(hc_sign_patch(t, 1, pb, sizeof pb, &pn) < 0
+				|| pn <= 64 || hc_verify_patch(t, pb, pn, 1) < 0){
+					print("FAIL manifest patch signature\n");
+					fail = 1;
+				} else
+					print("ok manifest patch signature\n");
+			}
 			hc_close(t);
 			if(hc_open(&t, "/tmp/o9-hypercore-man-c") < 0){
 				print("FAIL manifest reopen: %r\n");
