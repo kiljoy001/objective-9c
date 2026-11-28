@@ -934,19 +934,21 @@ loadhead(HCFeed *f)
 	uvlong len;
 
 	pathjoin(path, sizeof path, f->dir, "head.tab");
+	print("loadhead start %s\n", path);
 	if(readall(path, (uchar**)&text, &len) < 0){
-		fprint(2, "loadhead: read head %r\n");
+		print("loadhead: read head failed\n");
 		return -1;
 	}
+	print("loadhead: read %lud bytes\n", len);
 	v = getkv(text, "key");
 	if(v == nil || fromhex(v, f->key, 32) < 0){
-		fprint(2, "loadhead: key v=%p\n", v);
+		print("loadhead: key failed\n");
 		free(v); free(text); return -1;
 	}
 	free(v);
 	v = getkv(text, "discovery");
 	if(v == nil || fromhex(v, f->discovery, 32) < 0){
-		fprint(2, "loadhead: discovery\n");
+		print("loadhead: discovery failed\n");
 		free(v); free(text); return -1;
 	}
 	free(v);
@@ -971,7 +973,7 @@ loadhead(HCFeed *f)
 		int sl = strlen(v);
 		int sr = fromhex(v, f->signature, sl / 2);
 
-		fprint(2, "loadhead: sig hex %d bytes %d\n", sl, sr);
+		print("loadhead: sig hex %d bytes %d\n", sl, sr);
 		if(sl % 2 != 0 || sl / 2 > HCSigMax || sr != sl / 2){
 			free(v);
 			free(text);
