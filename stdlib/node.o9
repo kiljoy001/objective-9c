@@ -86,13 +86,17 @@ class DriveNode {
             bseed = c.get("bseed", "");
             encKey = c.get("encKey", "");
             manifestSeeds = c.get("manifestSeeds", "");
-            quorum = NodeInt(c.get("quorum", "0"));
-            allowPatch = c.get("allowPatch", "0") == "1";
-            isManifest = c.get("isManifest", "0") == "1";
+            string qs = c.get("quorum", "0");
+            string ap = c.get("allowPatch", "0");
+            string im = c.get("isManifest", "0");
+            quorum = NodeInt(qs);
+            allowPatch = ap == "1";
+            isManifest = im == "1";
             metadir = c.get("metadir", "");
             blobdir = c.get("blobdir", "");
             key = c.get("key", "");
-            version = NodeInt(c.get("version", "0"));
+            string vs = c.get("version", "0");
+            version = NodeInt(vs);
         }
     }
 
@@ -104,13 +108,17 @@ class DriveNode {
         c.set("bseed", bseed);
         c.set("encKey", encKey);
         c.set("manifestSeeds", manifestSeeds);
-        c.set("quorum", intstr(quorum));
-        c.set("allowPatch", allowPatch ? "1" : "0");
-        c.set("isManifest", isManifest ? "1" : "0");
+        string qs = intstr(quorum);
+        string ap = allowPatch ? "1" : "0";
+        string im = isManifest ? "1" : "0";
+        string vs = intstr(version);
+        c.set("quorum", qs);
+        c.set("allowPatch", ap);
+        c.set("isManifest", im);
         c.set("metadir", metadir);
         c.set("blobdir", blobdir);
         c.set("key", key);
-        c.set("version", intstr(version));
+        c.set("version", vs);
         c.save();
     }
 
