@@ -136,6 +136,36 @@ class Publisher {
         return serve();
     }
 
+    // Publish a multi-signer generation.  seedHex is concatenated 64-hex
+    // signer seeds; the drive key is the metadata manifest hash.
+    method bool publishManifest(string srcdir, string manifest,
+        string seedHex, int64 quorum, int64 allowPatch) {
+        string m;
+        string b;
+        string k;
+        int64 r;
+
+        version = version + 1;
+        m = dirFor("-meta-", version);
+        b = dirFor("-blob-", version);
+        r = hcpublishmanifest(srcdir, manifest, m, b, seedHex, quorum,
+            allowPatch);
+        if(r != 0) {
+            errmsg = "manifest publish failed";
+            return false;
+        }
+        k = hckey(m);
+        if(key != "" && cmp(k, key) != 0) {
+            errmsg = "publish changed the drive key";
+            return false;
+        }
+        key = k;
+        encKey = "";
+        mdir = m;
+        bdir = b;
+        return serve();
+    }
+
     // Append a file to the current generation.  A running Seed refreshes
     // on its next idle pass; clients should call Swarm.refresh().
     method int64 append(string path, string content) {

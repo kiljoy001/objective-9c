@@ -981,7 +981,8 @@ mkfeed(HCFeed **f, char *dir, uchar seed[32], uchar *enckey)
 
 static vlong
 publish(O9String *srcdir, O9String *srcman, O9String *metadir,
-	O9String *blobdir, O9String *mseed, O9String *bseed, uchar *enckey)
+	O9String *blobdir, O9String *mseed, O9String *bseed, uchar *enckey,
+	uchar **signerSeeds, int nsigners, uvlong quorum, int allowPatch)
 {
 	HCFeed *src, *meta, *blob;
 	PubEntry *ents;
@@ -1017,16 +1018,54 @@ publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 		fprint(2, "publish: manifest %d bytes: [%.*s]\n",
 			(int)strlen(m), (int)(strlen(m) < 120 ? strlen(m) : 120), m);
 
-	if(mkseed(seed, bseed) < 0 || mkfeed(&blob, feeddir(blobdir), seed, enckey) < 0){
-		free(m);
-		hc_close(src);
-		return -1;
-	}
-	if(mkseed(seed, mseed) < 0 || mkfeed(&meta, feeddir(metadir), seed, enckey) < 0){
-		hc_close(blob);
-		free(m);
-		hc_close(src);
-		return -1;
+	if(signerSeeds != nil){
+		HCManifest cm;
+		int j;
+
+		if(hc_create_manifest(&meta, feeddir(metadir), signerSeeds,
+			nsigners, quorum, allowPatch) < 0){
+			free(m);
+			hc_close(src);
+			return -1;
+		}
+		memset(&cm, 0, sizeof cm);
+		cm.version = meta->man.version;
+		cm.allowPatch = meta->man.allowPatch;
+		cm.quorum = meta->man.quorum;
+		cm.nsigners = meta->man.nsigners;
+		cm.signers = mallocz(cm.nsigners * sizeof(HCMSigner), 1);
+		if(cm.signers == nil){
+			hc_close(meta);
+			free(m);
+			hc_close(src);
+			return -1;
+		}
+		for(j = 0; j < cm.nsigners; j++){
+			hc_content_signer_ns(cm.signers[j].ns, meta->key,
+				meta->man.signers[j].ns);
+			memmove(cm.signers[j].pk, meta->man.signers[j].pk, 32);
+		}
+		if(hc_create_manifest_full(&blob, feeddir(blobdir), &cm,
+			signerSeeds) < 0){
+			free(cm.signers);
+			hc_close(meta);
+			free(m);
+			hc_close(src);
+			return -1;
+		}
+		free(cm.signers);
+	} else {
+		if(mkseed(seed, bseed) < 0 || mkfeed(&blob, feeddir(blobdir), seed, enckey) < 0){
+			free(m);
+			hc_close(src);
+			return -1;
+		}
+		if(mkseed(seed, mseed) < 0 || mkfeed(&meta, feeddir(metadir), seed, enckey) < 0){
+			hc_close(blob);
+			free(m);
+			hc_close(src);
+			return -1;
+		}
 	}
 	ents = nil;
 	nent = 0;
@@ -1208,7 +1247,8 @@ vlong
 o9_hc_publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 	O9String *blobdir, O9String *mseed, O9String *bseed)
 {
-	return publish(srcdir, srcman, metadir, blobdir, mseed, bseed, nil);
+	return publish(srcdir, srcman, metadir, blobdir, mseed, bseed, nil,
+		nil, 0, 0, 0);
 }
 
 /*
@@ -1507,6 +1547,44 @@ fail:
 }
 
 vlong
+o9_hc_publish_manifest(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *seeds, vlong quorum,
+	vlong allowPatch)
+{
+	uchar **sd;
+	char *h;
+	int n, i;
+	vlong r;
+
+	if(srcdir == nil || srcman == nil || metadir == nil || blobdir == nil
+	|| seeds == nil)
+		return -1;
+	h = o9_string_data(seeds);
+	n = o9_string_len(seeds);
+	if(n == 0 || n % 64 != 0 || n / 64 > 16)
+		return -1;
+	n /= 64;
+	sd = mallocz(n * sizeof(uchar*), 1);
+	if(sd == nil)
+		return -1;
+	for(i = 0; i < n; i++){
+		sd[i] = mallocz(32, 1);
+		if(sd[i] == nil || hexparse(h + 64*i, sd[i], 32) < 0){
+			while(i >= 0)
+				free(sd[i--]);
+			free(sd);
+			return -1;
+		}
+	}
+	r = publish(srcdir, srcman, metadir, blobdir, nil, nil, nil,
+		sd, n, (uvlong)quorum, allowPatch != 0);
+	for(i = 0; i < n; i++)
+		free(sd[i]);
+	free(sd);
+	return r;
+}
+
+vlong
 o9_hc_publish_enc(O9String *srcdir, O9String *srcman, O9String *metadir,
 	O9String *blobdir, O9String *mseed, O9String *bseed, O9String *ekey)
 {
@@ -1519,5 +1597,6 @@ o9_hc_publish_enc(O9String *srcdir, O9String *srcman, O9String *metadir,
 		werrstr("publish: encryption key is not 32 bytes of hex");
 		return -1;
 	}
-	return publish(srcdir, srcman, metadir, blobdir, mseed, bseed, enckey);
+	return publish(srcdir, srcman, metadir, blobdir, mseed, bseed, enckey,
+		nil, 0, 0, 0);
 }

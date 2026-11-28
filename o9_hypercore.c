@@ -252,7 +252,7 @@ decblock(HCFeed *f, uvlong index, uchar *cipher, uvlong n,
 	return 0;
 }
 
-static uchar manns[32], defsignerns[32];
+static uchar manns[32], defsignerns[32], hyperdrivens[32];
 static int mannsready;
 
 static void
@@ -268,6 +268,10 @@ initmanns(void)
 	crypto_blake2b(manns, 32, buf, 33);
 	buf[32] = 4;			/* DEFAULT_NAMESPACE for signers */
 	crypto_blake2b(defsignerns, 32, buf, 33);
+	crypto_blake2b(base, 32, (uchar*)"hyperdrive", 10);
+	memmove(buf, base, 32);
+	buf[32] = 0;			/* hyperdrive/BLOBS */
+	crypto_blake2b(hyperdrivens, 32, buf, 33);
 	mannsready = 1;
 }
 
@@ -340,28 +344,34 @@ hc_has_manifest(HCFeed *f)
 }
 
 int
-hc_manifest_bytes(HCFeed *f, uchar *out, int max)
+hc_manifest_bytes_of(HCManifest *m, uchar *out, int max)
 {
 	int o, i;
 
-	if(!f->hasman)
-		return -1;
 	o = 0;
-	o += mput(out + o, f->man.version);
-	o += mput(out + o, f->man.allowPatch ? 1 : 0);
+	o += mput(out + o, m->version);
+	o += mput(out + o, m->allowPatch ? 1 : 0);
 	o += mput(out + o, 0);		/* blake2b */
-	o += mput(out + o, f->man.quorum);
-	o += mput(out + o, f->man.nsigners);
-	for(i = 0; i < f->man.nsigners; i++){
+	o += mput(out + o, m->quorum);
+	o += mput(out + o, m->nsigners);
+	for(i = 0; i < m->nsigners; i++){
 		if(o + 66 > max)
 			return -1;
 		o += mput(out + o, 0);	/* ed25519 */
-		memmove(out + o, f->man.signers[i].ns, 32);
+		memmove(out + o, m->signers[i].ns, 32);
 		o += 32;
-		memmove(out + o, f->man.signers[i].pk, 32);
+		memmove(out + o, m->signers[i].pk, 32);
 		o += 32;
 	}
 	return o;
+}
+
+int
+hc_manifest_bytes(HCFeed *f, uchar *out, int max)
+{
+	if(!f->hasman)
+		return -1;
+	return hc_manifest_bytes_of(&f->man, out, max);
 }
 
 static int
@@ -407,18 +417,36 @@ hc_manifest_parse(uchar *b, int n, HCManifest *m)
 	return o;
 }
 
-static void
-hc_manifest_hash(HCFeed *f, uchar out[32])
+void
+hc_manifest_hash_of(HCManifest *m, uchar out[32])
 {
 	uchar buf[2048];
 	int n;
 
 	initmanns();
 	memmove(buf, manns, 32);
-	n = hc_manifest_bytes(f, buf + 32, sizeof buf - 32);
+	n = hc_manifest_bytes_of(m, buf + 32, sizeof buf - 32);
 	if(n < 0)
 		memset(buf + 32, 0, 32), n = 0;
 	crypto_blake2b(out, 32, buf, 32 + n);
+}
+
+void
+hc_content_signer_ns(uchar out[32], uchar meta_key[32], uchar ns[32])
+{
+	uchar buf[96];
+
+	initmanns();
+	memmove(buf, hyperdrivens, 32);
+	memmove(buf + 32, meta_key, 32);
+	memmove(buf + 64, ns, 32);
+	crypto_blake2b(out, 32, buf, 96);
+}
+
+static void
+hc_manifest_hash(HCFeed *f, uchar out[32])
+{
+	hc_manifest_hash_of(&f->man, out);
 }
 
 static int
@@ -1162,16 +1190,16 @@ hc_create_enc(HCFeed **fp, char *dir)
 }
 
 int
-hc_create_manifest(HCFeed **fp, char *dir, uchar **seeds, int nsigners,
-	uvlong quorum, int allowPatch)
+hc_create_manifest_full(HCFeed **fp, char *dir, HCManifest *m, uchar **seeds)
 {
 	HCFeed *f;
-	uchar mh[32], buf[2048], seed[32];
+	uchar mh[32], buf[2048];
 	char path[600], sp[600], keyhex[65], skhex[129];
 	int i, n, dfd;
 
 	*fp = nil;
-	if(nsigners <= 0 || nsigners > 16)
+	if(m == nil || m->nsigners <= 0 || m->nsigners > 16
+	|| m->quorum == 0 || m->quorum > (uvlong)m->nsigners)
 		return -1;
 	if(access(dir, AEXIST) == 0){
 		werrstr("feed already exists: %s", dir);
@@ -1185,45 +1213,40 @@ hc_create_manifest(HCFeed **fp, char *dir, uchar **seeds, int nsigners,
 	if(f == nil)
 		return -1;
 	snprint(f->dir, sizeof f->dir, "%s", dir);
-	initmanns();
 	f->hasman = 1;
-	f->man.version = 1;
-	f->man.allowPatch = allowPatch;
-	f->man.nsigners = nsigners;
-	f->man.quorum = quorum != 0 ? quorum : (uvlong)(nsigners / 2 + 1);
-	if(f->man.quorum > (uvlong)nsigners){
-		free(f);
-		return -1;
-	}
-	f->man.signers = mallocz(nsigners * sizeof(HCMSigner), 1);
+	f->man.version = m->version;
+	f->man.allowPatch = m->allowPatch;
+	f->man.nsigners = m->nsigners;
+	f->man.quorum = m->quorum;
+	f->man.signers = mallocz(m->nsigners * sizeof(HCMSigner), 1);
 	if(f->man.signers == nil){
 		free(f);
 		return -1;
 	}
-	for(i = 0; i < nsigners; i++){
-		if(seeds != nil && seeds[i] != nil)
-			memmove(seed, seeds[i], 32);
-		else
-			randombytes(seed, 32);
+	for(i = 0; i < m->nsigners; i++){
+		if(seeds == nil || seeds[i] == nil){
+			hc_close(f);
+			return -1;
+		}
+		memmove(f->man.signers[i].ns, m->signers[i].ns, 32);
 		crypto_sign_seed_keypair(f->man.signers[i].pk,
-			f->man.signers[i].sk, seed);
-		memmove(f->man.signers[i].ns, defsignerns, 32);
+			f->man.signers[i].sk, seeds[i]);
 		f->man.signers[i].hask = 1;
 	}
-	n = hc_manifest_bytes(f, buf, sizeof buf);
+	n = hc_manifest_bytes_of(&f->man, buf, sizeof buf);
 	if(n < 0)
 		goto fail;
 	pathjoin(path, sizeof path, f->dir, "manifest");
 	if(writeall(path, buf, n) < 0)
 		goto fail;
-	hc_manifest_hash(f, mh);
+	hc_manifest_hash_of(&f->man, mh);
 	memmove(f->key, mh, 32);
 	discoverykey(f->key, f->discovery);
 	tohex(f->key, 32, keyhex);
 	pathjoin(path, sizeof path, f->dir, "key");
 	if(writeall(path, (uchar*)keyhex, 64) < 0)
 		goto fail;
-	for(i = 0; i < nsigners; i++){
+	for(i = 0; i < m->nsigners; i++){
 		tohex(f->man.signers[i].sk, 64, skhex);
 		snprint(sp, sizeof sp, "%s/signer%d.secret", f->dir, i);
 		if(writeallmode(sp, (uchar*)skhex, 128, 0600) < 0)
@@ -1251,6 +1274,33 @@ hc_create_manifest(HCFeed **fp, char *dir, uchar **seeds, int nsigners,
 fail:
 	hc_close(f);
 	return -1;
+}
+
+int
+hc_create_manifest(HCFeed **fp, char *dir, uchar **seeds, int nsigners,
+	uvlong quorum, int allowPatch)
+{
+	HCManifest m;
+	HCMSigner *sg;
+	int i, r;
+
+	if(nsigners <= 0 || nsigners > 16)
+		return -1;
+	initmanns();
+	memset(&m, 0, sizeof m);
+	m.version = 1;
+	m.allowPatch = allowPatch;
+	m.nsigners = nsigners;
+	m.quorum = quorum != 0 ? quorum : (uvlong)(nsigners / 2 + 1);
+	sg = mallocz(nsigners * sizeof *sg, 1);
+	if(sg == nil)
+		return -1;
+	for(i = 0; i < nsigners; i++)
+		memmove(sg[i].ns, defsignerns, 32);
+	m.signers = sg;
+	r = hc_create_manifest_full(fp, dir, &m, seeds);
+	free(sg);
+	return r;
 }
 
 int
