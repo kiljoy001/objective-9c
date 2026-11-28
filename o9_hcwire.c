@@ -12,6 +12,7 @@
 
 static int srvdbg(void);
 static int srvpeaks(HCFeed*, uvlong, HCNode*, int);
+static void manifest_hash(u8*, HXManifest*);
 
 typedef struct Rd Rd;
 struct Rd {
@@ -447,8 +448,14 @@ verify_multisig(HXCore *h, u8 *sig, int siglen, u8 *msg, int mlen)
 		r.n -= 64;
 		if(rdu(&r, &patch) < 0)
 			return -1;
-		if(patch != 0)
-			return -1;	/* patch signatures not supported */
+		/*
+		 * patch > 0 means the proof is a partial signature: the signer
+		 * signed the new tree, and the top-level patch nodes are the
+		 * auxiliary nodes Node uses to reconstruct that tree from the
+		 * old one.  We already have the new roots in this upgrade, so
+		 * the signature over the new signable is the binding check; the
+		 * patch nodes are parsed below and not needed for it.
+		 */
 		if(signer < (uvlong)h->vman->nsigners && !seen[signer]){
 			if(verify_detached(p, msg, mlen,
 				h->vman->signers[signer].pk) == 0){
@@ -466,6 +473,25 @@ verify_multisig(HXCore *h, u8 *sig, int siglen, u8 *msg, int mlen)
 			return -1;
 	}
 	return ok >= (int)h->vman->quorum ? 0 : -1;
+}
+
+int
+hx_test_verify_th(HXManifest *m, u8 th[32], uvlong length, uvlong fork,
+	u8 *sig, int siglen)
+{
+	HXCore h;
+	u8 msg[80];
+
+	memset(&h, 0, sizeof h);
+	h.vman = m;
+	h.compat = 0;
+	manifest_hash(msg, m);
+	memmove(msg + 32, th, 32);
+	put64(msg + 64, length);
+	put64(msg + 72, fork);
+	if(siglen == 64 && m->nsigners == 1 && !m->allowPatch)
+		return verify_detached(sig, msg, 80, m->signers[0].pk);
+	return verify_multisig(&h, sig, siglen, msg, 80);
 }
 
 static int
@@ -504,7 +530,20 @@ verify_upgrade_nodes(HXCore *h, uvlong start, uvlong length, HXNode *nodes,
 			return -1;
 		}
 	} else if(h->vman->version >= 1){
-		if(verify_multisig(h, sig, siglen, msg, o) < 0){
+		/* v1 signers sign caps.treeSignable(manifestHash, ...). */
+		manifest_hash(msg, h->vman);
+		memmove(msg + 32, th, 32);
+		put64(msg + 64, length);
+		put64(msg + 72, fork);
+		o = 80;
+		if(siglen == 64 && h->vman->nsigners == 1
+		&& !h->vman->allowPatch){
+			if(verify_detached(sig, msg, o,
+				h->vman->signers[0].pk) < 0){
+				snprint(h->err, sizeof h->err, "bad tree signature");
+				return -1;
+			}
+		} else if(verify_multisig(h, sig, siglen, msg, o) < 0){
 			snprint(h->err, sizeof h->err, "bad tree signature");
 			return -1;
 		}

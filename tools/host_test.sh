@@ -187,6 +187,14 @@ if [ "${O9_SANITIZE:-0}" != 1 ] && [ "${O9_TSAN:-0}" != 1 ] && \
 		"$BUILD/host_runtime_test"
 fi
 
+echo "host-test: v1 multisig tree signatures"
+$CC -I"$ROOT" -I"$ROOT/o9c/test" -o "$BUILD/hcwire_verify_test.o" \
+	"$ROOT/o9c/test/hcwire_verify_test.c"
+$LD -o "$BUILD/hcwire_verify_test" \
+	"$BUILD/hcwire_verify_test.o" "$BUILD/libo9host.a" \
+	-L"$PLAN9_LIB" -l9 -lthread -lbio -lpthread -lm
+"$BUILD/hcwire_verify_test"
+
 echo "host-test: building o9c"
 rm -rf "$BUILD/o9c-src"
 mkdir -p "$BUILD/o9c-src"

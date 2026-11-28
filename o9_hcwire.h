@@ -123,6 +123,9 @@ void	hx_set_encryption(HXCore*, u8 *enckey);
 /* Pin the view to a signed tree length.  Requests still carry block
  * indices; the server's historical upgrade supplies that tree's roots. */
 void	hx_set_checkout(HXCore*, uvlong length);
+/* Test hook: verify a v1 tree signature/blob against a manifest hash. */
+int	hx_test_verify_th(HXManifest*, u8 th[32], uvlong length, uvlong fork,
+		u8 *sig, int siglen);
 void	hx_open(HXCore*);
 void	hx_prefetch(HXCore*, uvlong first, int count);
 void	hx_request_manifest(HXCore*);
