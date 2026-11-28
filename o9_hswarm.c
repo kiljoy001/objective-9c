@@ -929,7 +929,7 @@ static int
 opendrive(Conn *c, u8 *drivekey, char *err, int errlen)
 {
 	u8 blobkey[32], mk[32];
-	HXManifest cm;
+	HXManifest *cm;
 	PMChan *pc;
 	int tries, compat;
 	uvlong deadline;
@@ -953,7 +953,7 @@ opendrive(Conn *c, u8 *drivekey, char *err, int errlen)
 		snprint(err, errlen, "meta sync: %s", hcerr(&c->drive.meta));
 		return -1;
 	}
-	memset(&cm, 0, sizeof cm);
+	cm = nil;
 	compat = 0;
 	if(c->drive.meta.remoteHasManifest){
 		hx_request_manifest(&c->drive.meta);
@@ -990,11 +990,13 @@ opendrive(Conn *c, u8 *drivekey, char *err, int errlen)
 			return -1;
 		}
 	} else {
-		if(hx_content_manifest(&c->drive.meta, &cm) < 0){
+		cm = mallocz(sizeof *cm, 1);
+		if(cm == nil || hx_content_manifest(&c->drive.meta, cm) < 0){
 			snprint(err, errlen, "content manifest");
+			free(cm);
 			return -1;
 		}
-		hx_manifest_key(blobkey, &cm);
+		hx_manifest_key(blobkey, cm);
 	}
 	{
 		uvlong bv = 0;
@@ -1015,7 +1017,7 @@ opendrive(Conn *c, u8 *drivekey, char *err, int errlen)
 	if(compat)
 		hx_verify_compat(&c->drive.blob);
 	else
-		hx_verify_use(&c->drive.blob, &cm, 1);
+		hx_verify_use(&c->drive.blob, cm, 1);
 	pc = pm_pending(&c->pm, c->drive.blob.discovery, 32);
 	if(pc != nil){
 		if(hx_onopen(&c->drive.blob, pc, pc->hs, pc->hslen) < 0){
