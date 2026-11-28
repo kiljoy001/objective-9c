@@ -342,7 +342,6 @@ hc_has_manifest(HCFeed *f)
 int
 hc_manifest_bytes(HCFeed *f, uchar *out, int max)
 {
-	uvlong v;
 	int o, i;
 
 	if(!f->hasman)
@@ -362,7 +361,6 @@ hc_manifest_bytes(HCFeed *f, uchar *out, int max)
 		memmove(out + o, f->man.signers[i].pk, 32);
 		o += 32;
 	}
-	USED(v);
 	return o;
 }
 
@@ -442,7 +440,7 @@ static int
 verify_manifest_head(HCFeed *f)
 {
 	uchar mh[32], msg[80], *p;
-	uvlong nproof, signer, patch, count, v;
+	uvlong nproof, signer, patch, count;
 	int o, i, ok, seen[16];
 
 	if(!f->hasman || f->siglen <= 0)
@@ -487,7 +485,6 @@ verify_manifest_head(HCFeed *f)
 			return -1;
 		o += 32;
 	}
-	USED(v);
 	return ok >= (int)f->man.quorum ? 0 : -1;
 }
 

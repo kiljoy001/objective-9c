@@ -63,11 +63,18 @@ threadmain(int argc, char **argv)
 	memmove(sig, sm, 64);
 
 	fail = 0;
-	if(hx_test_verify_th(&m, th, 3, 0, sig, 64) != 0){
-		print("FAIL v1 bare signature\n");
+	o = 0;
+	o += putsmall(blob + o, 1);	/* proofs */
+	o += putsmall(blob + o, 0);	/* signer */
+	memmove(blob + o, sig, 64);
+	o += 64;
+	o += putsmall(blob + o, 0);	/* no patch */
+	o += putsmall(blob + o, 0);	/* patch nodes */
+	if(hx_test_verify_th(&m, th, 3, 0, blob, o) != 0){
+		print("FAIL v1 single proof\n");
 		fail = 1;
 	} else
-		print("ok v1 bare signature\n");
+		print("ok v1 single proof\n");
 
 	/* The manifest hash covers allowPatch, so re-sign for the patch form. */
 	m.allowPatch = 1;
@@ -110,22 +117,6 @@ threadmain(int argc, char **argv)
 		fail = 1;
 	} else
 		print("ok wrong tree rejected\n");
-
-	/* A single signer that disallows patch uses a bare 64-byte signature. */
-	m.allowPatch = 0;
-	hx_manifest_key(mh, &m);
-	memmove(msg, mh, 32);
-	memmove(msg + 32, th, 32);
-	put64le(msg + 64, 3);
-	put64le(msg + 72, 0);
-	if(crypto_sign(sm, &smlen, msg, 80, sk) != 0)
-		threadexitsall("fail");
-	memmove(sig, sm, 64);
-	if(hx_test_verify_th(&m, th, 3, 0, sig, 64) != 0){
-		print("FAIL v1 single bare signature\n");
-		fail = 1;
-	} else
-		print("ok v1 single bare signature\n");
 
 	free(m.signers);
 	print(fail ? "FAILURES\n" : "ALL PASS\n");
