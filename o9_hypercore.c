@@ -455,6 +455,8 @@ verify_manifest_head(HCFeed *f)
 		if(mget(p, o, &q, &nproof) < 0 || nproof > 16)
 			return -1;
 		o = q;
+		print("vmh siglen %d nproof %llud quorum %llud\n",
+			f->siglen, nproof, f->man.quorum);
 	}
 	for(i = 0; i < (int)nproof; i++){
 		uchar *sp;
@@ -466,11 +468,15 @@ verify_manifest_head(HCFeed *f)
 		if(mget(p, o, &o, &patch) < 0)
 			return -1;
 		USED(patch);
-		if(signer < (uvlong)f->man.nsigners && !seen[signer]
-		&& sigverify(sp, msg, 80, f->man.signers[signer].pk) == 0){
-			seen[signer] = 1;
-			ok++;
-		}
+		if(signer < (uvlong)f->man.nsigners && !seen[signer]){
+			int vr = sigverify(sp, msg, 80, f->man.signers[signer].pk);
+			print("vmh proof %d signer %llud vr %d\n", i, signer, vr);
+			if(vr == 0){
+				seen[signer] = 1;
+				ok++;
+			}
+		} else
+			print("vmh proof %d signer %llud duplicate/oob\n", i, signer);
 	}
 	if(mget(p, o, &o, &count) < 0 || count > 128)
 		return -1;
