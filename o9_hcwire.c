@@ -536,9 +536,8 @@ verify_upgrade_nodes(HXCore *h, uvlong start, uvlong length, HXNode *nodes,
 		put64(msg + 64, length);
 		put64(msg + 72, fork);
 		o = 80;
-		if(siglen == 64 && h->vman->nsigners == 1
-		&& !h->vman->allowPatch){
-			if(verify_detached(sig, msg, o,
+		if(h->vman->nsigners == 1 && !h->vman->allowPatch){
+			if(siglen != 64 || verify_detached(sig, msg, o,
 				h->vman->signers[0].pk) < 0){
 				snprint(h->err, sizeof h->err, "bad tree signature");
 				return -1;
