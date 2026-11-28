@@ -1,0 +1,464 @@
+// node.o9 — an easy entry point for a Hyperdrive node.
+//
+// A DriveNode owns one published drive: its seeds, metadata/blob feeds,
+// publisher, seed and optional client handle.  HostNode manages several
+// DriveNodes under one directory.  ManifestNode is a DriveNode configured
+// for a v1 multi-signer manifest (and optional encryption).
+//
+// The low-level classes remain available; these compose them so callers do
+// not have to hold six handles and a seed file by hand.
+import "hyperdrive.o9";
+import "publisher.o9";
+import "config.o9";
+import "collections.o9";
+import "string.o9";
+
+function NodeInt(string s) int64 {
+    int64 v;
+
+    c {
+        v = 0;
+        if(o9_string_data(s) != nil)
+            v = strtoll(o9_string_data(s), nil, 10);
+    }
+    return v;
+}
+
+class DriveNode {
+    prop string root;
+    prop string name;
+    prop string dir;
+    prop string conf;
+    prop string mseed;
+    prop string bseed;
+    prop string encKey;
+    prop string manifestSeeds;
+    prop int64 quorum;
+    prop bool allowPatch;
+    prop bool isManifest;
+    prop string metadir;
+    prop string blobdir;
+    prop string key;
+    prop int64 version;
+    prop Publisher pub;
+    prop Seed seed;
+    prop Swarm client;
+    prop string clientKey;
+    prop string errmsg;
+
+    method DriveNode(string r, string n) {
+        root = r;
+        name = n;
+        dir = cat(cat(r, "/"), n);
+        conf = cat(dir, "/node.conf");
+        mseed = "";
+        bseed = "";
+        encKey = "";
+        manifestSeeds = "";
+        quorum = 0;
+        allowPatch = false;
+        isManifest = false;
+        metadir = "";
+        blobdir = "";
+        key = "";
+        version = 0;
+        pub = nil;
+        seed = nil;
+        client = nil;
+        clientKey = "";
+        errmsg = "";
+        mkdir(root);
+        mkdir(dir);
+        load();
+        if(mseed == "") {
+            mseed = edkeygen();
+            bseed = edkeygen();
+            save();
+        }
+    }
+
+    internal method void load() {
+        Config c;
+
+        c = new Config(conf);
+        if(c.load()) {
+            mseed = c.get("mseed", "");
+            bseed = c.get("bseed", "");
+            encKey = c.get("encKey", "");
+            manifestSeeds = c.get("manifestSeeds", "");
+            quorum = NodeInt(c.get("quorum", "0"));
+            allowPatch = c.get("allowPatch", "0") == "1";
+            isManifest = c.get("isManifest", "0") == "1";
+            metadir = c.get("metadir", "");
+            blobdir = c.get("blobdir", "");
+            key = c.get("key", "");
+            version = NodeInt(c.get("version", "0"));
+        }
+    }
+
+    internal method void save() {
+        Config c;
+
+        c = new Config(conf);
+        c.set("mseed", mseed);
+        c.set("bseed", bseed);
+        c.set("encKey", encKey);
+        c.set("manifestSeeds", manifestSeeds);
+        c.set("quorum", intstr(quorum));
+        c.set("allowPatch", allowPatch ? "1" : "0");
+        c.set("isManifest", isManifest ? "1" : "0");
+        c.set("metadir", metadir);
+        c.set("blobdir", blobdir);
+        c.set("key", key);
+        c.set("version", intstr(version));
+        c.save();
+    }
+
+    internal method bool ensurePublisher() {
+        if(pub != nil) {
+            return true;
+        }
+        pub = new Publisher(dir, mseed, bseed);
+        pub.version = version;
+        pub.key = key;
+        pub.encKey = encKey;
+        return true;
+    }
+
+    method void setManifest(string seedHex, int64 q, int64 allow) {
+        isManifest = true;
+        manifestSeeds = seedHex;
+        quorum = q;
+        allowPatch = allow != 0;
+        save();
+    }
+
+    method void enableEncryption() {
+        if(encKey == "") {
+            encKey = edkeygen();
+            save();
+        }
+    }
+
+    method string encryptionKey() {
+        return encKey == "" ? nil : encKey;
+    }
+
+    method bool publish(string srcdir, string manifest) {
+        bool ok;
+
+        if(!ensurePublisher()) {
+            return false;
+        }
+        if(isManifest) {
+            if(encKey != "") {
+                ok = pub.publishManifestEnc(srcdir, manifest, manifestSeeds,
+                    quorum, allowPatch ? 1 : 0, encKey);
+            } else {
+                ok = pub.publishManifest(srcdir, manifest, manifestSeeds,
+                    quorum, allowPatch ? 1 : 0);
+            }
+        } else if(encKey != "") {
+            ok = pub.publishEnc(srcdir, manifest);
+        } else {
+            ok = pub.publish(srcdir, manifest);
+        }
+        if(!ok) {
+            errmsg = pub.err();
+            return false;
+        }
+        version = pub.version;
+        key = pub.driveKey();
+        encKey = pub.encKey;
+        metadir = pub.mdir;
+        blobdir = pub.bdir;
+        save();
+        return true;
+    }
+
+    method bool publishEncrypted(string srcdir, string manifest) {
+        enableEncryption();
+        return publish(srcdir, manifest);
+    }
+
+    method int64 append(string path, string content) {
+        int64 r;
+
+        if(metadir == "" || blobdir == "") {
+            errmsg = "node has no published generation";
+            return -1;
+        }
+        r = hcdriveput(metadir, blobdir, path, content);
+        if(r < 0) {
+            errmsg = "append failed";
+        }
+        return r;
+    }
+
+    method bool serve() {
+        if(pub != nil && pub.serving) {
+            return true;
+        }
+        if(metadir == "" || blobdir == "") {
+            errmsg = "node has no published generation";
+            return false;
+        }
+        if(seed == nil) {
+            seed = new Seed();
+        }
+        if(seed.serveDriveNet(metadir, blobdir)) {
+            return true;
+        }
+        errmsg = seed.err();
+        return false;
+    }
+
+    method bool open(string capability) {
+        if(client != nil) {
+            client.close();
+            client = nil;
+        }
+        client = new Swarm();
+        if(client.open(capability)) {
+            clientKey = capability;
+            return true;
+        }
+        errmsg = client.err();
+        return false;
+    }
+
+    method bool openAt(string capability, int64 at) {
+        if(client != nil) {
+            client.close();
+            client = nil;
+        }
+        client = new Swarm();
+        if(client.openAt(capability, at)) {
+            clientKey = capability;
+            return true;
+        }
+        errmsg = client.err();
+        return false;
+    }
+
+    method bool checkout(int64 at) {
+        if(clientKey == "") {
+            errmsg = "open a drive first";
+            return false;
+        }
+        return openAt(clientKey, at);
+    }
+
+    method int64 refresh() {
+        if(client == nil) { return -1; }
+        return client.refresh();
+    }
+
+    method string read(string path) {
+        if(client == nil) { return nil; }
+        return client.read(path);
+    }
+
+    method string readText(string path) {
+        if(client == nil) { return nil; }
+        return client.readText(path);
+    }
+
+    method string readAll(string path) {
+        if(client == nil) { return nil; }
+        return client.readAll(path);
+    }
+
+    method string list(string path) {
+        if(client == nil) { return nil; }
+        return client.list(path);
+    }
+
+    method string stat(string path) {
+        if(client == nil) { return nil; }
+        return client.stat(path);
+    }
+
+    method string range(string path, int64 off, int64 len) {
+        if(client == nil) { return nil; }
+        return client.range(path, off, len);
+    }
+
+    method string partialSignature(int64 from) {
+        Feed f;
+
+        if(metadir == "") { return nil; }
+        f = new Feed(metadir);
+        return f.partialSignature(from);
+    }
+
+    method string capability() {
+        if(pub != nil && pub.capability() != "") {
+            return pub.capability();
+        }
+        if(key == "") { return ""; }
+        if(encKey != "") { return cat(key, encKey); }
+        return key;
+    }
+
+    method string driveKey() {
+        if(pub != nil && pub.driveKey() != "") {
+            return pub.driveKey();
+        }
+        return key;
+    }
+
+    method string address() {
+        if(pub != nil && pub.serving) {
+            return pub.address();
+        }
+        if(seed != nil) {
+            return seed.address();
+        }
+        return "";
+    }
+
+    method string err() {
+        if(errmsg != "") { return errmsg; }
+        if(pub != nil && pub.err() != "") { return pub.err(); }
+        if(client != nil) { return client.err(); }
+        if(seed != nil) { return seed.err(); }
+        return "";
+    }
+
+    method void close() {
+        if(pub != nil) {
+            pub.close();
+            pub = nil;
+        }
+        if(seed != nil) {
+            seed.close();
+            seed = nil;
+        }
+        if(client != nil) {
+            client.close();
+            client = nil;
+        }
+    }
+}
+
+class HostNode {
+    prop string root;
+    prop list<DriveNode> nodes;
+    prop string errmsg;
+
+    method HostNode(string r) {
+        root = r;
+        nodes = new list<DriveNode>();
+        errmsg = "";
+        mkdir(root);
+    }
+
+    method DriveNode add(string name) {
+        int64 i;
+        DriveNode n;
+
+        i = 0;
+        while(i < nodes.length()) {
+            n = nodes.get(i);
+            if(cmp(n.name, name) == 0) {
+                return n;
+            }
+            i = i + 1;
+        }
+        n = new DriveNode(root, name);
+        nodes.add(n);
+        return n;
+    }
+
+    method DriveNode get(string name) {
+        return add(name);
+    }
+
+    method bool serveAll() {
+        int64 i;
+        DriveNode n;
+
+        i = 0;
+        while(i < nodes.length()) {
+            n = nodes.get(i);
+            if(!n.serve()) {
+                errmsg = cat(cat(n.name, ": "), n.err());
+                return false;
+            }
+            i = i + 1;
+        }
+        return true;
+    }
+
+    method string err() {
+        return errmsg;
+    }
+
+    method void close() {
+        int64 i;
+
+        i = 0;
+        while(i < nodes.length()) {
+            nodes.get(i).close();
+            i = i + 1;
+        }
+    }
+}
+
+class ManifestNode {
+    prop DriveNode node;
+
+    method ManifestNode(string root, string name, string seedHex,
+        int64 quorum, bool allowPatch) {
+        node = new DriveNode(root, name);
+        node.setManifest(seedHex, quorum, allowPatch ? 1 : 0);
+    }
+
+    method bool publish(string srcdir, string manifest) {
+        return node.publish(srcdir, manifest);
+    }
+
+    method bool publishEncrypted(string srcdir, string manifest) {
+        node.enableEncryption();
+        return node.publish(srcdir, manifest);
+    }
+
+    method int64 append(string path, string content) {
+        return node.append(path, content);
+    }
+
+    method bool serve() {
+        return node.serve();
+    }
+
+    method bool open(string capability) {
+        return node.open(capability);
+    }
+
+    method bool openAt(string capability, int64 at) {
+        return node.openAt(capability, at);
+    }
+
+    method bool checkout(int64 at) {
+        return node.checkout(at);
+    }
+
+    method string read(string path) { return node.read(path); }
+    method string readText(string path) { return node.readText(path); }
+    method string readAll(string path) { return node.readAll(path); }
+    method string list(string path) { return node.list(path); }
+    method string stat(string path) { return node.stat(path); }
+    method string range(string path, int64 off, int64 len) {
+        return node.range(path, off, len);
+    }
+    method string partialSignature(int64 from) {
+        return node.partialSignature(from);
+    }
+    method string capability() { return node.capability(); }
+    method string driveKey() { return node.driveKey(); }
+    method string encryptionKey() { return node.encryptionKey(); }
+    method string address() { return node.address(); }
+    method string err() { return node.err(); }
+    method void close() { node.close(); }
+}
