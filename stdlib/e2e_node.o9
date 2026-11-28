@@ -39,5 +39,7 @@ main {
     print("hserve: ", h.serveAll(), "\n");
     print("hopen: ", d.open(d.capability()), " err=", d.err(), "\n");
     print("ha: ", d.readText("/a.txt"), "\n");
+    print("hclosing\n");
     h.close();
+    print("hclosed\n");
 }
