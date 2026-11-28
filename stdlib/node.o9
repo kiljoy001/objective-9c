@@ -121,8 +121,8 @@ class DriveNode {
         c.set("encKey", encKey);
         c.set("manifestSeeds", manifestSeeds);
         qs = intstr(quorum);
-        ap = allowPatch ? "1" : "0";
-        im = isManifest ? "1" : "0";
+        if(allowPatch) { ap = "1"; } else { ap = "0"; }
+        if(isManifest) { im = "1"; } else { im = "0"; }
         vs = intstr(version);
         c.set("quorum", qs);
         c.set("allowPatch", ap);
