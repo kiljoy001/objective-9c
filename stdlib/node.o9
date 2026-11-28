@@ -161,7 +161,10 @@ class DriveNode {
     }
 
     method string encryptionKey() {
-        return encKey == "" ? nil : encKey;
+        if(encKey == "") {
+            return nil;
+        }
+        return encKey;
     }
 
     method bool publish(string srcdir, string manifest) {
