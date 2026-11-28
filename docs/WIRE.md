@@ -329,9 +329,23 @@ block1: 776f726c642121
 ```  `o9c/test/hcwire_verify_test.c` covers v1 single-proof and patch
 signatures, tampering and a wrong tree.
 
-The writer still has no multi-signer **drive** content-manifest generator,
-and does not emit patch signatures for a subset of signers; it signs with
-every available signer.
+A multi-signer **drive** is published with
+`hcpublishmanifest(srcdir, man, metadir, blobdir, signerSeeds, quorum,
+allowPatch)`.  The metadata manifest is the drive key; the blob manifest is
+derived exactly as `hx_content_manifest` does it (same signers, namespaces
+`BLAKE2b(hyperdrive/BLOBS || metaKey || signerNamespace)`), so the metadata
+header's content key is the blob manifest hash.  On dev9p:
+
+```
+publish: 0
+key: dfb2a30e...61d214
+serve: 1   open: 1
+a: alpha   b: bravo
+list: a.txt b.txt
+```
+
+The writer still does not emit patch signatures for a subset of signers;
+it signs with every available signer.
 
 ## Publishing a drive
 
@@ -663,8 +677,11 @@ off range same: 0
   the new tree signable
 - a v1 manifest feed can be created and served (`hcmkmanifest`,
   `Feed.createManifest`); the key is the manifest hash
-- a multi-signer **drive** is not published yet: the metadata feed can have
-  a manifest, but the blob/content-manifest pair has no writer
+- a multi-signer drive is published (`hcpublishmanifest`,
+  `Publisher.publishManifest`): the metadata feed and a blob feed with the
+  derived content manifest
+- a multi-signer drive is not encrypted yet, and the direct TCP client
+  (`Remote`/`hxdial`) is not manifest-aware (the swarm path is)
 - the writer model assumes one writer at a time; a seed refreshes its open copy on the idle pass
   (`hc_refresh`, about two seconds) and a client should call
   `Swarm.refresh()` before reading a live append

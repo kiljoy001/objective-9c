@@ -159,10 +159,12 @@ starve a packet.  The TLA+ models assume fair delivery.
    accepted and their signatures are checked over the new tree; the
    auxiliary patch nodes are parsed but not needed because the upgrade
    carries the new roots.  The writer has no multi-signer manifest
-   generator; manifest feeds themselves are now created and signed
-   locally, but a multi-signer **drive** content manifest is not published
-   yet.  The key of a manifest feed is the manifest hash, so a client that
-   knows the key can verify the manifest before trusting its signers.
+   generator; manifest feeds and multi-signer drives are now created and
+   signed locally.  The drive key is the metadata manifest hash; the blob
+   key is the derived content-manifest hash, and the client derives that
+   manifest from the metadata manifest before trusting the blob signers.
+   A multi-signer drive is not encrypted, and the direct TCP client is not
+   manifest-aware.
 
 ## 5. Formal evidence
 
