@@ -198,6 +198,7 @@ static Builtin builtins[] = {
     {"hcpublish", "o9_hc_publish",        6, "int64",  {"string", "string", "string", "string", "string", "string"}},
     {"hcpublishenc", "o9_hc_publish_enc", 7, "int64",  {"string", "string", "string", "string", "string", "string", "string"}},
     {"hcpublishmanifest", "o9_hc_publish_manifest", 7, "int64", {"string", "string", "string", "string", "string", "int64", "int64"}},
+    {"hcpublishmanifestenc", "o9_hc_publish_manifest_enc", 8, "int64", {"string", "string", "string", "string", "string", "int64", "int64", "string"}},
     {"hxseedserve","o9_hx_seedserve",     2, "int64",  {"string", "string"}},
     {"hxseeddrive","o9_hx_seeddrive",     3, "int64",  {"string", "string", "string"}},
     {"hxseednet", "o9_hx_seednet",        2, "int64",  {"string", "string"}},

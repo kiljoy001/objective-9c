@@ -1298,7 +1298,8 @@ hc_create_enc(HCFeed **fp, char *dir)
 }
 
 int
-hc_create_manifest_full(HCFeed **fp, char *dir, HCManifest *m, uchar **seeds)
+hc_create_manifest_full(HCFeed **fp, char *dir, HCManifest *m, uchar **seeds,
+	uchar *enckey)
 {
 	HCFeed *f;
 	uchar mh[32], buf[2048];
@@ -1373,6 +1374,13 @@ hc_create_manifest_full(HCFeed **fp, char *dir, HCManifest *m, uchar **seeds)
 	f->length = 0;
 	f->bytelen = 0;
 	f->fork = 0;
+	if(enckey != nil){
+		f->enc = 1;
+		f->haskey = 1;
+		memmove(f->enckey, enckey, 32);
+		if(writeenckey(f) < 0)
+			goto fail;
+	}
 	treehash(nil, 0, f->treehash);
 	signhead(f);
 	if(savehead(f) < 0)
@@ -1386,7 +1394,7 @@ fail:
 
 int
 hc_create_manifest(HCFeed **fp, char *dir, uchar **seeds, int nsigners,
-	uvlong quorum, int allowPatch)
+	uvlong quorum, int allowPatch, uchar *enckey)
 {
 	HCManifest m;
 	HCMSigner *sg;
@@ -1406,7 +1414,7 @@ hc_create_manifest(HCFeed **fp, char *dir, uchar **seeds, int nsigners,
 	for(i = 0; i < nsigners; i++)
 		memmove(sg[i].ns, defsignerns, 32);
 	m.signers = sg;
-	r = hc_create_manifest_full(fp, dir, &m, seeds);
+	r = hc_create_manifest_full(fp, dir, &m, seeds, enckey);
 	free(sg);
 	return r;
 }

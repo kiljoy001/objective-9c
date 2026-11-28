@@ -166,6 +166,39 @@ class Publisher {
         return serve();
     }
 
+    // A multi-signer generation with encrypted meta/blob blocks.
+    method bool publishManifestEnc(string srcdir, string manifest,
+        string seedHex, int64 quorum, int64 allowPatch, string ekeyHex) {
+        string m;
+        string b;
+        string k;
+        int64 r;
+
+        version = version + 1;
+        m = dirFor("-meta-", version);
+        b = dirFor("-blob-", version);
+        r = hcpublishmanifestenc(srcdir, manifest, m, b, seedHex, quorum,
+            allowPatch, ekeyHex);
+        if(r != 0) {
+            errmsg = "encrypted manifest publish failed";
+            return false;
+        }
+        k = hckey(m);
+        if(key != "" && cmp(k, key) != 0) {
+            errmsg = "publish changed the drive key";
+            return false;
+        }
+        key = k;
+        encKey = hcencryptionkey(m);
+        if(encKey == nil) {
+            errmsg = "encrypted manifest publish lost its key";
+            return false;
+        }
+        mdir = m;
+        bdir = b;
+        return serve();
+    }
+
     // Append a file to the current generation.  A running Seed refreshes
     // on its next idle pass; clients should call Swarm.refresh().
     method int64 append(string path, string content) {

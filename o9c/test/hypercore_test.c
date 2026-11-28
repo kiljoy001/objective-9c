@@ -321,7 +321,7 @@ blinddone:
 		sd[0] = s0;
 		sd[1] = s1;
 		b = nil;
-		if(hc_create_manifest(&t, "/tmp/o9-hypercore-man-c", sd, 2, 2, 0) < 0){
+		if(hc_create_manifest(&t, "/tmp/o9-hypercore-man-c", sd, 2, 2, 0, nil) < 0){
 			print("FAIL manifest create: %r\n");
 			fail = 1;
 		} else {

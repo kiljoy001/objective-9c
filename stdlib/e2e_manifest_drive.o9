@@ -31,4 +31,23 @@ main {
     print("list: ", sw.list("/"), "\n");
     sw.close();
     s.close();
+
+    // Encrypted two-of-two drive, read through the direct TCP client.
+    string em = cat(base, "-emeta");
+    string eb = cat(base, "-eblob");
+    string ekey = "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef";
+    print("epublish: ", hcpublishmanifestenc(srcdir, man, em, eb, seeds,
+        2, 0, ekey), "\n");
+    string ecap = hccapability(em);
+    print("ecap: ", len(ecap), "\n");
+    String raw = new String(readfile(cat(eb, "/data")));
+    print("at-rest: ", raw.contains("alpha"), "\n");
+    Seed es = new Seed();
+    print("eserve: ", es.serveDrive(em, eb, "tcp!127.0.0.1!0"), "\n");
+    Remote r = new Remote();
+    print("eopen: ", r.open(es.address(), ecap), " err=", r.err(), "\n");
+    print("ea: ", r.readText("/a.txt"), "\n");
+    print("eb: ", r.readText("/b.txt"), "\n");
+    r.close();
+    es.close();
 }

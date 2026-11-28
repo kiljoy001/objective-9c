@@ -64,9 +64,9 @@ int	hc_create_seed_enc(HCFeed **f, char *dir, uchar seed[32],
 		uchar enckey[32]);
 int	hc_create_enc(HCFeed **f, char *dir);
 int	hc_create_manifest(HCFeed **f, char *dir, uchar **seeds, int nsigners,
-		uvlong quorum, int allowPatch);
+		uvlong quorum, int allowPatch, uchar *enckey);
 int	hc_create_manifest_full(HCFeed **f, char *dir, HCManifest *m,
-		uchar **seeds);
+		uchar **seeds, uchar *enckey);
 int	hc_manifest_bytes_of(HCManifest *m, uchar *out, int max);
 void	hc_manifest_hash_of(HCManifest *m, uchar out[32]);
 void	hc_content_signer_ns(uchar out[32], uchar meta_key[32], uchar ns[32]);

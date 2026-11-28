@@ -204,7 +204,7 @@ o9_hc_create_manifest(O9String *dir, O9String *seeds, vlong quorum,
 		}
 	}
 	if(hc_create_manifest(&f, feeddir(dir), sd, n, (uvlong)quorum,
-		allowPatch != 0) < 0){
+		allowPatch != 0, nil) < 0){
 		for(i = 0; i < n; i++)
 			free(sd[i]);
 		free(sd);
@@ -1070,7 +1070,7 @@ publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 		int j;
 
 		if(hc_create_manifest(&meta, feeddir(metadir), signerSeeds,
-			nsigners, quorum, allowPatch) < 0){
+			nsigners, quorum, allowPatch, enckey) < 0){
 			free(m);
 			hc_close(src);
 			return -1;
@@ -1093,7 +1093,7 @@ publish(O9String *srcdir, O9String *srcman, O9String *metadir,
 			memmove(cm.signers[j].pk, meta->man.signers[j].pk, 32);
 		}
 		if(hc_create_manifest_full(&blob, feeddir(blobdir), &cm,
-			signerSeeds) < 0){
+			signerSeeds, enckey) < 0){
 			free(cm.signers);
 			hc_close(meta);
 			free(m);
@@ -1593,12 +1593,12 @@ fail:
 	return -1;
 }
 
-vlong
-o9_hc_publish_manifest(O9String *srcdir, O9String *srcman,
+static vlong
+publishmanifest0(O9String *srcdir, O9String *srcman,
 	O9String *metadir, O9String *blobdir, O9String *seeds, vlong quorum,
-	vlong allowPatch)
+	vlong allowPatch, O9String *ekey)
 {
-	uchar **sd;
+	uchar **sd, ek[32], *ekp;
 	char *h;
 	int n, i;
 	vlong r;
@@ -1623,12 +1623,41 @@ o9_hc_publish_manifest(O9String *srcdir, O9String *srcman,
 			return -1;
 		}
 	}
-	r = publish(srcdir, srcman, metadir, blobdir, nil, nil, nil,
+	ekp = nil;
+	if(ekey != nil && o9_string_len(ekey) != 0){
+		if(o9_string_len(ekey) != 64
+		|| hexparse(o9_string_data(ekey), ek, 32) < 0){
+			for(i = 0; i < n; i++)
+				free(sd[i]);
+			free(sd);
+			return -1;
+		}
+		ekp = ek;
+	}
+	r = publish(srcdir, srcman, metadir, blobdir, nil, nil, ekp,
 		sd, n, (uvlong)quorum, allowPatch != 0);
 	for(i = 0; i < n; i++)
 		free(sd[i]);
 	free(sd);
 	return r;
+}
+
+vlong
+o9_hc_publish_manifest(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *seeds, vlong quorum,
+	vlong allowPatch)
+{
+	return publishmanifest0(srcdir, srcman, metadir, blobdir, seeds,
+		quorum, allowPatch, nil);
+}
+
+vlong
+o9_hc_publish_manifest_enc(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *seeds, vlong quorum,
+	vlong allowPatch, O9String *ekey)
+{
+	return publishmanifest0(srcdir, srcman, metadir, blobdir, seeds,
+		quorum, allowPatch, ekey);
 }
 
 vlong

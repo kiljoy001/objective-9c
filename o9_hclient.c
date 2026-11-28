@@ -184,10 +184,12 @@ hcx_attach_enc(HXHyper *h, u8 *drivekey, u8 *enckey)
 int
 hcx_attach_enc_version(HXHyper *h, u8 *drivekey, u8 *enckey, uvlong version)
 {
-	u8 blobkey[32], mk[32];
+	u8 blobkey[32], mk[32], hdrkey[32];
+	HXManifest *cm;
 	PMChan *pc;
 	int tries;
 
+	cm = nil;
 	memmove(h->drivekey, drivekey, 32);
 	hdv_setup_enc(&h->drive, &h->pm, drivekey, nil, h->ns.hash, enckey);
 	if(version != 0)
@@ -205,10 +207,7 @@ hcx_attach_enc_version(HXHyper *h, u8 *drivekey, u8 *enckey, uvlong version)
 		return -1;
 	}
 
-	if(hb_content_feed(&h->drive.meta, blobkey) == 0){
-		/* legacy/compat drive: the Hyperbee header names the content feed */
-		memmove(h->contentkey, blobkey, 32);
-	} else {
+	if(h->drive.meta.remoteHasManifest){
 		hx_request_manifest(&h->drive.meta);
 		tries = 0;
 		while(!h->drive.meta.manDone && !h->drive.meta.failed && tries++ < 1000)
@@ -223,7 +222,28 @@ hcx_attach_enc_version(HXHyper *h, u8 *drivekey, u8 *enckey, uvlong version)
 			snprint(h->err, sizeof h->err, "manifest does not match drive key");
 			return -1;
 		}
-		hx_content_key(&h->drive.meta, blobkey);
+		hx_verify_use(&h->drive.meta, &h->drive.meta.man, 0);
+		cm = mallocz(sizeof *cm, 1);
+		if(cm == nil || hx_content_manifest(&h->drive.meta, cm) < 0){
+			snprint(h->err, sizeof h->err, "content manifest");
+			free(cm);
+			return -1;
+		}
+		hx_manifest_key(blobkey, cm);
+		if(hb_content_feed(&h->drive.meta, hdrkey) < 0
+		|| memcmp(hdrkey, blobkey, 32) != 0){
+			snprint(h->err, sizeof h->err, "content key mismatch");
+			free(cm->signers);
+			free(cm);
+			return -1;
+		}
+		memmove(h->contentkey, blobkey, 32);
+	} else {
+		hx_verify_compat(&h->drive.meta);
+		if(hb_content_feed(&h->drive.meta, blobkey) < 0){
+			snprint(h->err, sizeof h->err, "no content feed");
+			return -1;
+		}
 		memmove(h->contentkey, blobkey, 32);
 	}
 
@@ -241,6 +261,10 @@ hcx_attach_enc_version(HXHyper *h, u8 *drivekey, u8 *enckey, uvlong version)
 		}
 	}
 	hdv_setupblob(&h->drive, &h->pm, blobkey, h->ns.hash);
+	if(cm != nil)
+		hx_verify_use(&h->drive.blob, cm, 1);
+	else
+		hx_verify_compat(&h->drive.blob);
 	h->drive.blob.pump = pumpcb;
 	h->drive.blob.pumpctx = h;
 	pc = pm_pending(&h->pm, h->drive.blob.discovery, 32);
