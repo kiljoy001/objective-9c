@@ -252,6 +252,236 @@ decblock(HCFeed *f, uvlong index, uchar *cipher, uvlong n,
 	return 0;
 }
 
+static uchar manns[32], defsignerns[32];
+static int mannsready;
+
+static void
+initmanns(void)
+{
+	uchar base[32], buf[33];
+
+	if(mannsready)
+		return;
+	crypto_blake2b(base, 32, (uchar*)"hypercore", 9);
+	memmove(buf, base, 32);
+	buf[32] = 3;			/* MANIFEST namespace */
+	crypto_blake2b(manns, 32, buf, 33);
+	buf[32] = 4;			/* DEFAULT_NAMESPACE for signers */
+	crypto_blake2b(defsignerns, 32, buf, 33);
+	mannsready = 1;
+}
+
+static int
+mput(uchar *p, uvlong n)
+{
+	int i;
+
+	if(n <= 0xfc){
+		p[0] = n;
+		return 1;
+	}
+	if(n <= 0xffff){
+		p[0] = 0xfd;
+		p[1] = n;
+		p[2] = n >> 8;
+		return 3;
+	}
+	if(n <= 0xffffffffULL){
+		p[0] = 0xfe;
+		for(i = 0; i < 4; i++)
+			p[1+i] = n >> (8*i);
+		return 5;
+	}
+	p[0] = 0xff;
+	for(i = 0; i < 8; i++)
+		p[1+i] = n >> (8*i);
+	return 9;
+}
+
+static int
+mget(uchar *b, int n, int *o, uvlong *v)
+{
+	uvlong x;
+	int i, m;
+
+	if(*o >= n)
+		return -1;
+	if(b[*o] <= 0xfc){
+		*v = b[(*o)++];
+		return 0;
+	}
+	if(b[*o] == 0xfd){
+		if(n - *o < 3) return -1;
+		*v = b[*o+1] | b[*o+2] << 8;
+		m = 3;
+	} else if(b[*o] == 0xfe){
+		if(n - *o < 5) return -1;
+		x = 0;
+		for(i = 0; i < 4; i++)
+			x |= (uvlong)b[*o+1+i] << (8*i);
+		*v = x;
+		m = 5;
+	} else {
+		if(n - *o < 9) return -1;
+		x = 0;
+		for(i = 0; i < 8; i++)
+			x |= (uvlong)b[*o+1+i] << (8*i);
+		*v = x;
+		m = 9;
+	}
+	*o += m;
+	return 0;
+}
+
+int
+hc_manifest_bytes(HCFeed *f, uchar *out, int max)
+{
+	uvlong v;
+	int o, i;
+
+	if(!f->hasman)
+		return -1;
+	o = 0;
+	o += mput(out + o, f->man.version);
+	o += mput(out + o, f->man.allowPatch ? 1 : 0);
+	o += mput(out + o, 0);		/* blake2b */
+	o += mput(out + o, f->man.quorum);
+	o += mput(out + o, f->man.nsigners);
+	for(i = 0; i < f->man.nsigners; i++){
+		if(o + 66 > max)
+			return -1;
+		o += mput(out + o, 0);	/* ed25519 */
+		memmove(out + o, f->man.signers[i].ns, 32);
+		o += 32;
+		memmove(out + o, f->man.signers[i].pk, 32);
+		o += 32;
+	}
+	USED(v);
+	return o;
+}
+
+static int
+hc_manifest_parse(uchar *b, int n, HCManifest *m)
+{
+	uvlong version, flags, hash, quorum, nsig, sig, x;
+	int o, i;
+
+	o = 0;
+	if(mget(b, n, &o, &version) < 0 || version == 0)
+		return -1;
+	if(mget(b, n, &o, &flags) < 0 || mget(b, n, &o, &hash) < 0
+	|| mget(b, n, &o, &quorum) < 0 || mget(b, n, &o, &nsig) < 0)
+		return -1;
+	if(hash != 0 || quorum == 0 || nsig == 0 || nsig > 16)
+		return -1;
+	memset(m, 0, sizeof *m);
+	m->version = version;
+	m->allowPatch = flags & 1;
+	m->quorum = quorum;
+	m->nsigners = nsig;
+	m->signers = mallocz(nsig * sizeof(HCMSigner), 1);
+	if(m->signers == nil)
+		return -1;
+	for(i = 0; i < (int)nsig; i++){
+		if(mget(b, n, &o, &sig) < 0 || sig != 0 || n - o < 64){
+			free(m->signers);
+			m->signers = nil;
+			return -1;
+		}
+		memmove(m->signers[i].ns, b + o, 32);
+		o += 32;
+		memmove(m->signers[i].pk, b + o, 32);
+		o += 32;
+	}
+	/* prologue/linked/userData flags are rejected for now */
+	if(flags & ~1){
+		free(m->signers);
+		m->signers = nil;
+		return -1;
+	}
+	USED(x);
+	return o;
+}
+
+static void
+hc_manifest_hash(HCFeed *f, uchar out[32])
+{
+	uchar buf[2048];
+	int n;
+
+	initmanns();
+	memmove(buf, manns, 32);
+	n = hc_manifest_bytes(f, buf + 32, sizeof buf - 32);
+	if(n < 0)
+		memset(buf + 32, 0, 32), n = 0;
+	crypto_blake2b(out, 32, buf, 32 + n);
+}
+
+static int
+sigverify(uchar *sig, uchar *msg, int mlen, uchar pk[32])
+{
+	uchar sm[144], out[144];
+	u64 outlen;
+	int r;
+
+	if(mlen + 64 > (int)sizeof sm)
+		return -1;
+	memmove(sm, sig, 64);
+	memmove(sm + 64, msg, mlen);
+	r = crypto_sign_open(out, &outlen, sm, 64 + mlen, pk);
+	return r == 0 && outlen == (u64)mlen ? 0 : -1;
+}
+
+static int
+verify_manifest_head(HCFeed *f)
+{
+	uchar mh[32], msg[80], *p;
+	uvlong nproof, signer, patch, count, v;
+	int o, i, ok, seen[16];
+
+	if(!f->hasman || f->siglen <= 0)
+		return -1;
+	hc_manifest_hash(f, mh);
+	memmove(msg, mh, 32);
+	memmove(msg + 32, f->treehash, 32);
+	put64le(msg + 64, f->length);
+	put64le(msg + 72, f->fork);
+	p = f->signature;
+	o = f->siglen;
+	memset(seen, 0, sizeof seen);
+	ok = 0;
+	{
+		int q = 0;
+		if(mget(p, o, &q, &nproof) < 0 || nproof > 16)
+			return -1;
+		o = q;
+	}
+	for(i = 0; i < (int)nproof; i++){
+		if(mget(p, o, &o, &signer) < 0 || o + 64 > f->siglen)
+			return -1;
+		if(mget(p, o, &o, &patch) < 0)
+			return -1;
+		USED(patch);
+		if(signer < (uvlong)f->man.nsigners && !seen[signer]
+		&& sigverify(p + o, msg, 80, f->man.signers[signer].pk) == 0){
+			seen[signer] = 1;
+			ok++;
+		}
+		o += 64;
+	}
+	if(mget(p, o, &o, &count) < 0 || count > 128)
+		return -1;
+	for(i = 0; i < (int)count; i++){
+		uvlong idx, size;
+		if(mget(p, o, &o, &idx) < 0 || mget(p, o, &o, &size) < 0
+		|| f->siglen - o < 32)
+			return -1;
+		o += 32;
+	}
+	USED(v);
+	return ok >= (int)f->man.quorum ? 0 : -1;
+}
+
 static void
 leafhash(uchar *data, uvlong n, uchar out[32])
 {
@@ -319,19 +549,67 @@ discoverykey(uchar key[32], uchar out[32])
 	crypto_blake2b_keyed(out, 32, key, 32, (uchar*)"hypercore", 9);
 }
 
+int
+hc_sign_tree(HCFeed *f, uchar th[32], uvlong length, uvlong fork,
+	uchar *out, int max, int *outlen)
+{
+	uchar msg[80], sm[144], mh[32];
+	u64 smlen;
+	int i, o, avail;
+
+	if(!f->hasman){
+		inittreens();
+		memmove(msg, treens, 32);
+		memmove(msg + 32, th, 32);
+		put64le(msg + 64, length);
+		put64le(msg + 72, fork);
+		crypto_sign(sm, &smlen, msg, 80, f->seckey);
+		if(max < 64)
+			return -1;
+		memmove(out, sm, 64);
+		if(outlen != nil)
+			*outlen = 64;
+		return 0;
+	}
+
+	/* v1 manifest: every available signer signs the new tree head. */
+	initmanns();
+	hc_manifest_hash(f, mh);
+	memmove(msg, mh, 32);
+	memmove(msg + 32, th, 32);
+	put64le(msg + 64, length);
+	put64le(msg + 72, fork);
+	avail = 0;
+	for(i = 0; i < f->man.nsigners; i++)
+		if(f->man.signers[i].hask)
+			avail++;
+	if(avail < (int)f->man.quorum || avail > 16)
+		return -1;
+	o = 0;
+	if(max < 16 + avail * 80 + 8)
+		return -1;
+	o += mput(out + o, avail);
+	for(i = 0; i < f->man.nsigners; i++){
+		if(!f->man.signers[i].hask)
+			continue;
+		o += mput(out + o, i);
+		crypto_sign(sm, &smlen, msg, 80, f->man.signers[i].sk);
+		memmove(out + o, sm, 64);
+		o += 64;
+		o += mput(out + o, 0);	/* no patch */
+	}
+	o += mput(out + o, 0);		/* patch node array */
+	if(outlen != nil)
+		*outlen = o;
+	return 0;
+}
+
 static void
 signhead(HCFeed *f)
 {
-	uchar msg[80], sm[144];
-	u64 smlen;
-
-	inittreens();
-	memmove(msg, treens, 32);
-	memmove(msg + 32, f->treehash, 32);
-	put64le(msg + 64, f->length);
-	put64le(msg + 72, f->fork);
-	crypto_sign(sm, &smlen, msg, 80, f->seckey);
-	memmove(f->signature, sm, 64);
+	if(hc_sign_tree(f, f->treehash, f->length, f->fork,
+		f->signature, HCSigMax, &f->siglen) < 0)
+		f->siglen = 0;
 }
 
 static int
@@ -621,7 +899,7 @@ savehead(HCFeed *f)
 	key = mallocz(65, 1);
 	disc = mallocz(65, 1);
 	th = mallocz(65, 1);
-	sig = mallocz(129, 1);
+	sig = mallocz(2 * (f->siglen > 0 ? f->siglen : 1) + 1, 1);
 	if(key == nil || disc == nil || th == nil || sig == nil){
 		free(key); free(disc); free(th); free(sig);
 		return -1;
@@ -629,7 +907,7 @@ savehead(HCFeed *f)
 	tohex(f->key, 32, key);
 	tohex(f->discovery, 32, disc);
 	tohex(f->treehash, 32, th);
-	tohex(f->signature, 64, sig);
+	tohex(f->signature, f->siglen, sig);
 	text = smprint("schema=hypercore\n"
 		"key=%s\n"
 		"discovery=%s\n"
@@ -680,7 +958,18 @@ loadhead(HCFeed *f)
 	if(v == nil || fromhex(v, f->treehash, 32) < 0){ free(v); free(text); return -1; }
 	free(v);
 	v = getkv(text, "signature");
-	if(v == nil || fromhex(v, f->signature, 64) < 0){ free(v); free(text); return -1; }
+	if(v == nil){ free(text); return -1; }
+	{
+		int sl = strlen(v);
+
+		if(sl % 2 != 0 || sl / 2 > HCSigMax
+		|| fromhex(v, f->signature, sl / 2) != sl / 2){
+			free(v);
+			free(text);
+			return -1;
+		}
+		f->siglen = sl / 2;
+	}
 	free(v);
 	free(text);
 	discoverykey(f->key, f->discovery);
@@ -855,6 +1144,98 @@ hc_create_enc(HCFeed **fp, char *dir)
 }
 
 int
+hc_create_manifest(HCFeed **fp, char *dir, uchar **seeds, int nsigners,
+	uvlong quorum, int allowPatch)
+{
+	HCFeed *f;
+	uchar mh[32], buf[2048], seed[32];
+	char path[600], sp[600], keyhex[65], skhex[129];
+	int i, n, dfd;
+
+	*fp = nil;
+	if(nsigners <= 0 || nsigners > 16)
+		return -1;
+	if(access(dir, AEXIST) == 0){
+		werrstr("feed already exists: %s", dir);
+		return -1;
+	}
+	dfd = create(dir, OREAD, DMDIR|0777);
+	if(dfd < 0)
+		return -1;
+	close(dfd);
+	f = mallocz(sizeof *f, 1);
+	if(f == nil)
+		return -1;
+	snprint(f->dir, sizeof f->dir, "%s", dir);
+	initmanns();
+	f->hasman = 1;
+	f->man.version = 1;
+	f->man.allowPatch = allowPatch;
+	f->man.nsigners = nsigners;
+	f->man.quorum = quorum != 0 ? quorum : (uvlong)(nsigners / 2 + 1);
+	if(f->man.quorum > (uvlong)nsigners){
+		free(f);
+		return -1;
+	}
+	f->man.signers = mallocz(nsigners * sizeof(HCMSigner), 1);
+	if(f->man.signers == nil){
+		free(f);
+		return -1;
+	}
+	for(i = 0; i < nsigners; i++){
+		if(seeds != nil && seeds[i] != nil)
+			memmove(seed, seeds[i], 32);
+		else
+			randombytes(seed, 32);
+		crypto_sign_seed_keypair(f->man.signers[i].pk,
+			f->man.signers[i].sk, seed);
+		memmove(f->man.signers[i].ns, defsignerns, 32);
+		f->man.signers[i].hask = 1;
+	}
+	n = hc_manifest_bytes(f, buf, sizeof buf);
+	if(n < 0)
+		goto fail;
+	pathjoin(path, sizeof path, f->dir, "manifest");
+	if(writeall(path, buf, n) < 0)
+		goto fail;
+	hc_manifest_hash(f, mh);
+	memmove(f->key, mh, 32);
+	discoverykey(f->key, f->discovery);
+	tohex(f->key, 32, keyhex);
+	pathjoin(path, sizeof path, f->dir, "key");
+	if(writeall(path, (uchar*)keyhex, 64) < 0)
+		goto fail;
+	for(i = 0; i < nsigners; i++){
+		tohex(f->man.signers[i].sk, 64, skhex);
+		snprint(sp, sizeof sp, "%s/signer%d.secret", f->dir, i);
+		if(writeallmode(sp, (uchar*)skhex, 128, 0600) < 0)
+			goto fail;
+	}
+	pathjoin(path, sizeof path, f->dir, "data");
+	if(writeall(path, nil, 0) < 0)
+		goto fail;
+	pathjoin(path, sizeof path, f->dir, "blocks");
+	if(writeall(path, nil, 0) < 0)
+		goto fail;
+	pathjoin(path, sizeof path, f->dir, "tree");
+	if(writeall(path, nil, 0) < 0)
+		goto fail;
+	f->writable = 1;
+	f->length = 0;
+	f->bytelen = 0;
+	f->fork = 0;
+	treehash(nil, 0, f->treehash);
+	signhead(f);
+	if(savehead(f) < 0)
+		goto fail;
+	*fp = f;
+	return 0;
+fail:
+	hc_close(f);
+	return -1;
+}
+
+int
 hc_create_seed(HCFeed **fp, char *dir, uchar seed[32])
 {
 	HCFeed *f;
@@ -921,9 +1302,10 @@ int
 hc_open(HCFeed **fp, char *dir)
 {
 	HCFeed *f;
-	char path[600];
+	char path[600], *v;
 	uchar *key, *sec;
 	uvlong n;
+	int i;
 
 	*fp = nil;
 	f = mallocz(sizeof(*f), 1);
@@ -937,6 +1319,42 @@ hc_open(HCFeed **fp, char *dir)
 	}
 	free(key);
 	key = nil;
+	pathjoin(path, sizeof path, f->dir, "manifest");
+	f->hasman = 0;
+	if(readall(path, &key, &n) == 0){
+		uchar mh[32];
+		int avail;
+
+		if(n > 2048 || hc_manifest_parse(key, (int)n, &f->man) < 0){
+			free(key);
+			hc_close(f);
+			werrstr("feed manifest is malformed");
+			return -1;
+		}
+		free(key);
+		key = nil;
+		f->hasman = 1;
+		hc_manifest_hash(f, mh);
+		if(memcmp(mh, f->key, 32) != 0){
+			hc_close(f);
+			werrstr("feed key is not the manifest hash");
+			return -1;
+		}
+		avail = 0;
+		for(i = 0; i < f->man.nsigners; i++){
+			char sp[600];
+
+			snprint(sp, sizeof sp, "%s/signer%d.secret", f->dir, i);
+			if(readall(sp, (uchar**)&v, &n) == 0){
+				if(n >= 128 && fromhex(v, f->man.signers[i].sk, 64) == 64){
+					f->man.signers[i].hask = 1;
+					avail++;
+				}
+				free(v);
+			}
+		}
+		f->writable = avail >= (int)f->man.quorum;
+	}
 	pathjoin(path, sizeof path, f->dir, "enckey");
 	f->enc = 0;
 	f->haskey = 0;
@@ -959,8 +1377,9 @@ hc_open(HCFeed **fp, char *dir)
 		key = nil;
 	}
 	pathjoin(path, sizeof path, f->dir, "secret");
-	f->writable = 0;
-	if(readall(path, &sec, &n) == 0){
+	if(!f->hasman)
+		f->writable = 0;
+	if(!f->hasman && readall(path, &sec, &n) == 0){
 		if(n < 128 || fromhex((char*)sec, f->seckey, 64) < 0){
 			free(sec); free(f);
 			return -1;
@@ -977,7 +1396,8 @@ hc_open(HCFeed **fp, char *dir)
 		hc_close(f);
 		return -1;
 	}
-	if(verifyhead(f->key, f->treehash, f->length, f->fork, f->signature) < 0){
+	if((f->hasman ? verify_manifest_head(f)
+	: verifyhead(f->key, f->treehash, f->length, f->fork, f->signature)) < 0){
 		hc_close(f);
 		werrstr("invalid feed head signature");
 		return -1;
@@ -1036,7 +1456,12 @@ hc_refresh(HCFeed *f)
 	f->enc = nf->enc;
 	f->haskey = nf->haskey;
 	memmove(f->treehash, nf->treehash, 32);
-	memmove(f->signature, nf->signature, 64);
+	memmove(f->signature, nf->signature, HCSigMax);
+	f->siglen = nf->siglen;
+	free(f->man.signers);
+	f->man = nf->man;
+	f->hasman = nf->hasman;
+	nf->man.signers = nil;
 	f->length = nf->length;
 	f->bytelen = nf->bytelen;
 	f->fork = nf->fork;
@@ -1253,6 +1678,7 @@ hc_close(HCFeed *f)
 	free(f->blen);
 	free(f->nodes);
 	free(f->roots);
+	free(f->man.signers);
 	free(f);
 }
 
@@ -1522,6 +1948,8 @@ hc_verify0(HCFeed *f)
 	treehash(f->roots, f->nroots, calc.hash);
 	if(memcmp(calc.hash, f->treehash, 32) != 0)
 		return -1;
+	if(f->hasman)
+		return verify_manifest_head(f);
 	return verifyhead(f->key, f->treehash, f->length, f->fork, f->signature);
 }
 
@@ -1563,8 +1991,8 @@ hc_treehashhex(HCFeed *f)
 char*
 hc_signaturehex(HCFeed *f)
 {
-	char *s = mallocz(129, 1);
-	if(s) tohex(f->signature, 64, s);
+	char *s = mallocz(2 * (f->siglen > 0 ? f->siglen : 1) + 1, 1);
+	if(s) tohex(f->signature, f->siglen, s);
 	return s;
 }
 

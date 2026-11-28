@@ -306,6 +306,68 @@ blinddone:
 		}
 	}
 
+	/* A two-signer manifest feed, local append/truncate/reopen. */
+	{
+		HCFeed *t;
+		uchar *sd[2];
+		uchar s0[32], s1[32], *b;
+		uvlong bn;
+		char m[32];
+
+		for(i = 0; i < 32; i++){
+			s0[i] = i + 1;
+			s1[i] = 40 + i;
+		}
+		sd[0] = s0;
+		sd[1] = s1;
+		b = nil;
+		if(hc_create_manifest(&t, "/tmp/o9-hypercore-man-c", sd, 2, 2, 0) < 0){
+			print("FAIL manifest create: %r\n");
+			fail = 1;
+		} else {
+			if(!t->hasman || t->man.nsigners != 2 || t->man.quorum != 2
+			|| t->siglen <= 64 || !t->writable){
+				print("FAIL manifest shape\n");
+				fail = 1;
+			} else
+				print("ok manifest create\n");
+			for(i = 0; i < 3; i++){
+				snprint(m, sizeof m, "m%d", i);
+				hc_append(t, (uchar*)m, strlen(m), &idx);
+			}
+			if(hc_verify(t) < 0){
+				print("FAIL manifest verify\n");
+				fail = 1;
+			} else print("ok manifest verify\n");
+			hc_close(t);
+			if(hc_open(&t, "/tmp/o9-hypercore-man-c") < 0){
+				print("FAIL manifest reopen: %r\n");
+				fail = 1;
+			} else {
+				if(!t->hasman || t->length != 3 || !t->writable
+				|| hc_verify(t) < 0
+				|| hc_get(t, 2, &b, &bn) < 0 || bn != 2
+				|| memcmp(b, "m2", 2) != 0){
+					print("FAIL manifest reopen\n");
+					fail = 1;
+				} else
+					print("ok manifest reopen\n");
+				free(b);
+				b = nil;
+				if(hc_truncate(t, 2) < 0 || hc_append(t, (uchar*)"new", 3, &idx) < 0
+				|| hc_verify(t) < 0
+				|| hc_get(t, 2, &b, &bn) < 0 || bn != 3
+				|| memcmp(b, "new", 3) != 0){
+					print("FAIL manifest truncate\n");
+					fail = 1;
+				} else
+					print("ok manifest truncate\n");
+				free(b);
+				hc_close(t);
+			}
+		}
+	}
+
 	print(fail ? "FAILURES\n" : "ALL PASS\n");
 	exits(fail ? "fail" : nil);
 }

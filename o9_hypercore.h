@@ -9,6 +9,25 @@ struct HCNode {
 	uchar	hash[32];
 };
 
+typedef struct HCMSigner HCMSigner;
+struct HCMSigner {
+	uchar	ns[32];
+	uchar	pk[32];
+	uchar	sk[64];
+	int	hask;
+};
+
+typedef struct HCManifest HCManifest;
+struct HCManifest {
+	int	version;
+	int	allowPatch;
+	uvlong	quorum;
+	int	nsigners;
+	HCMSigner *signers;
+};
+
+enum { HCSigMax = 4096 };
+
 typedef struct HCFeed HCFeed;
 struct HCFeed {
 	QLock	lk;		/* protects the arrays during hc_refresh */
@@ -20,7 +39,10 @@ struct HCFeed {
 	int	enc;
 	int	haskey;		/* enckey is present (a blind copy has enc only) */
 	uchar	treehash[32];
-	uchar	signature[64];
+	uchar	signature[HCSigMax];
+	int	siglen;
+	HCManifest man;
+	int	hasman;
 	uvlong	length;
 	uvlong	bytelen;
 	uvlong	fork;
@@ -41,6 +63,12 @@ int	hc_create_seed(HCFeed **f, char *dir, uchar seed[32]);
 int	hc_create_seed_enc(HCFeed **f, char *dir, uchar seed[32],
 		uchar enckey[32]);
 int	hc_create_enc(HCFeed **f, char *dir);
+int	hc_create_manifest(HCFeed **f, char *dir, uchar **seeds, int nsigners,
+		uvlong quorum, int allowPatch);
+int	hc_has_manifest(HCFeed *f);
+int	hc_manifest_bytes(HCFeed *f, uchar *out, int max);
+int	hc_sign_tree(HCFeed *f, uchar th[32], uvlong length, uvlong fork,
+		uchar *out, int max, int *outlen);
 int	hc_open(HCFeed **f, char *dir);
 void	hc_close(HCFeed *f);
 
