@@ -1,0 +1,48 @@
+// g711.o9 - G.711 mu-law and A-law, the codecs SIP audio still uses.
+//
+// Mu-law is the PCMU payload (RTP pt 0); A-law is PCMA (pt 8).  The
+// values are 8-bit codes; the linear side is signed 16-bit.
+
+class G711 {
+    // mu-law code -> signed 16-bit sample
+    method int64 decode(int64 code) {
+        int64 u;
+        int64 t;
+
+        u = (~code) & 255;
+        t = ((u & 15) << 3) + 132;
+        t = t << ((u & 112) >> 4);
+        if((u & 128) != 0) {
+            return 132 - t;
+        }
+        return t - 132;
+    }
+
+    // signed 16-bit sample -> mu-law code
+    method int64 encode(int64 pcm) {
+        int64 sign;
+        int64 v;
+        int64 exp;
+        int64 mask;
+        int64 mant;
+
+        sign = 0;
+        v = pcm;
+        if(v < 0) {
+            v = -v;
+            sign = 128;
+        }
+        if(v > 32635) {
+            v = 32635;
+        }
+        v = v + 132;
+        exp = 7;
+        mask = 16384;
+        while((v & mask) == 0 && exp > 0) {
+            exp = exp - 1;
+            mask = mask >> 1;
+        }
+        mant = (v >> (exp + 3)) & 15;
+        return (~(sign | (exp << 4) | mant)) & 255;
+    }
+}

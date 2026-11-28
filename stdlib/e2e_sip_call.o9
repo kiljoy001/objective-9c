@@ -1,31 +1,40 @@
-// Live call against the test FreeSWITCH peer: REGISTER, INVITE 9196 (echo),
-// one RTP stream of PCMU frames, then BYE.
+// Manual interop test: a real SIP audio call to the FreeSWITCH peer.
 //
-// Manual interop test: it needs the FreeSWITCH peer and /tmp/sip.conf.
+// /tmp/sip.conf:
 //   server=192.168.1.116
 //   user=1000
 //   pass=<the default_password from vars.xml>
+//   sink=192.168.2.2!4000     (optional; PCM sink on the local host)
+//
+// The test sends a 440 Hz G.711 square wave through 9196 (echo), collects
+// the echoed payloads in /tmp/rtp.ulaw, decodes them to s16le and writes
+// them to the sink so the audio is heard on the machine with speakers.
 //
 // RTP reads block on 9front (the UDP ctl has no timeout), so the reader is
-// a detached task that writes its count to /tmp/rtp.count; the process
-// exits after BYE and stops the blocked reader.
+// a detached task; the process exit after BYE stops it.
 import "sip.o9";
 import "sdp.o9";
 import "rtp.o9";
+import "g711.o9";
+import "audio.o9";
 import "config.o9";
 
-function RtpCountRaw(string token, string path) int64 {
+function RtpCountRaw(string token, string path, string ulawpath) int64 {
     int64 n;
     string in;
     Task<string> t;
 
     n = 0;
     writefile(path, "");
+    writefile(ulawpath, "");
     while(true) {
         t = spawn NetReadRaw(token, 2048);
         in = t.await();
         if(len(in) == 0) {
             return n;
+        }
+        if(len(in) > 12) {
+            appendfile(ulawpath, slice(in, 12, len(in) - 12));
         }
         n = n + 1;
         appendfile(path, "1");
@@ -37,6 +46,7 @@ main {
     string server;
     string user;
     string pass;
+    string sinkAddr;
     string addr;
     SipTransport t;
     SipRegister reg;
@@ -50,12 +60,18 @@ main {
     NetConn rtp;
     Task<int64> rt;
     RtpPacket pkt;
-    RtpPacket got;
-    String pay;
+    G711 g;
+    AudioSink sink;
+    Bytes tone;
+    Bytes ub;
+    Bytes pcm;
+    string ulaw;
     string in;
     int64 i;
     int64 sent;
     int64 recvd;
+    int64 u;
+    int64 s;
     bool ok;
     bool bound;
 
@@ -66,6 +82,7 @@ main {
         server = c.get("server", "192.168.1.116");
         user = c.get("user", "1000");
         pass = c.get("pass", "");
+        sinkAddr = c.get("sink", "192.168.2.2!4000");
         addr = cat(cat("udp!", server), "!5060");
 
         t = new SipTransport();
@@ -78,6 +95,19 @@ main {
         print("register ", reg.register(t, server, user, pass, 300),
             " ", reg.code, " ", reg.reason, "\n");
 
+        g = new G711();
+        tone = new Bytes("");
+        i = 0;
+        while(i < 160) {
+            if((i / 9) % 2 == 0) {
+                s = 8000;
+            } else {
+                s = -8000;
+            }
+            tone.append(cast<byte>(g.encode(s)));
+            i = i + 1;
+        }
+
         rtpPort = 30000 + (getpid() % 500) * 2;
         offer = new SdpOffer();
         body = offer.audio(localIp, rtpPort);
@@ -89,8 +119,7 @@ main {
             pkt = new RtpPacket();
             pkt.ssrc = getpid();
             pkt.pt = 0;
-            pay = new String("A");
-            pkt.payload = pay.repeat(160);
+            pkt.payload = tone.text();
             rtpLocal = cat(cat(localIp, "!"), intstr(rtpPort));
             rtpRemote = cat(cat(inv.remoteIp, "!"), intstr(inv.remotePort));
             rtp = new NetConn("udp");
@@ -98,8 +127,8 @@ main {
             print("rtp bind ", bound, " local ", rtpLocal,
                 " remote ", rtpRemote, "\n");
             if(bound) {
-                writefile("/tmp/rtp.count", "0");
-                rt = spawn proc RtpCountRaw(rtp.tokenText(), "/tmp/rtp.count");
+                rt = spawn proc RtpCountRaw(rtp.tokenText(),
+                    "/tmp/rtp.count", "/tmp/rtp.ulaw");
                 sent = 0;
                 i = 0;
                 while(i < 50) {
@@ -114,6 +143,24 @@ main {
                 recvd = len(readfile("/tmp/rtp.count"));
                 print("rtp sent ", sent, " received ", recvd, "\n");
                 rtp.close();
+
+                ulaw = readfile("/tmp/rtp.ulaw");
+                ub = new Bytes(ulaw);
+                pcm = new Bytes("");
+                i = 0;
+                while(i < len(ulaw)) {
+                    u = cast<int64>(ub.get(i));
+                    s = g.decode(u);
+                    pcm.append(cast<byte>(s & 255));
+                    pcm.append(cast<byte>((s >> 8) & 255));
+                    i = i + 1;
+                }
+                sink = new AudioSink();
+                print("sink ", sink.openTcp(cat("tcp!", sinkAddr)),
+                    " pcm ", len(pcm.text()), "\n");
+                sink.writePcm(pcm.text());
+                sleep(1200);
+                sink.close();
             }
             print("bye ", inv.bye(t), " ", inv.code, " ", inv.reason, "\n");
         }
