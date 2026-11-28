@@ -300,10 +300,31 @@ patchLength)` proofs and a top-level node array.  `verify_multisig` now:
   the tree: the upgrade already carries the new roots, and the signer's
   signature over the new tree signable is the binding check.
 
-The writer still emits only compat/single-signer heads and has no
-multi-signer manifest generator, so it never produces patch signatures for
-others.  `o9c/test/hcwire_verify_test.c` covers bare, patch, tampered and
-wrong-tree v1 signatures.
+### Multi-signer manifest feeds
+
+A manifest feed's key is the hash of its v1 manifest (not an Ed25519 public
+key).  The manifest lists the version, `allowPatch`, quorum, and each
+signer's namespace/public key.  `hc_create_manifest` (and `hcmkmanifest` /
+`Feed.createManifest`) writes the binary manifest, one 0600 secret per
+signer, and an empty feed; the signing blob contains one proof per
+available signer, each over
+`treeSignable(manifestHash, treeHash, length, fork)`.  Append, truncate and
+reopen work with quorum signatures.
+
+A seed advertises `hasManifest` in sync, answers a manifest request with the
+binary manifest, and signs current/historical heads with the feed's signer
+secrets.  `hx_feeddial` (raw feed) requests the manifest, checks that its
+hash equals the core key, and uses it for upgrades.  `opendrive` already has
+the same path for drives.
+
+`o9c/test/hypercore_test.c` covers a two-of-two local feed (create, append,
+verify, reopen, truncate) and `stdlib/e2e_manifest.o9` serves/reads one over
+TCP.  `o9c/test/hcwire_verify_test.c` covers v1 single-proof and patch
+signatures, tampering and a wrong tree.
+
+The writer still has no multi-signer **drive** content-manifest generator,
+and does not emit patch signatures for a subset of signers; it signs with
+every available signer.
 
 ## Publishing a drive
 
@@ -632,8 +653,11 @@ off range same: 0
 - `hc_truncate` drops a suffix, rewrites the prefix, increments the fork
   and signs a new head
 - v1 multi-signer signatures, including patch proofs, are verified against
-  the new tree signable; the writer still emits only compat/single-signer
-  heads and has no multi-signer manifest generator
+  the new tree signable
+- a v1 manifest feed can be created and served (`hcmkmanifest`,
+  `Feed.createManifest`); the key is the manifest hash
+- a multi-signer **drive** is not published yet: the metadata feed can have
+  a manifest, but the blob/content-manifest pair has no writer
 - the writer model assumes one writer at a time; a seed refreshes its open copy on the idle pass
   (`hc_refresh`, about two seconds) and a client should call
   `Swarm.refresh()` before reading a live append

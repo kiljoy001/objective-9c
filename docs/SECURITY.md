@@ -31,6 +31,7 @@ policy is, and which liveness properties hold.
 | Version checkout | a signed tree head at the requested metadata length | the snapshot length is the read boundary |
 | Live append | the writer holds the feed secret; the seed reopens and verifies the new head | appends are local to the writer/seed filesystem |
 | v1 multisig | Ed25519 over `manifestHash || treeHash || length || fork`; patch proofs are parsed | quorum of declared signers |
+| Manifest feed | key = `BLAKE2b(MANIFEST_NS || manifest)`; signer secrets are local 0600 files | quorum of the manifest's signers |
 
 There is no username/password, token, or per-peer policy.  Possession of
 the key is the authorization to read, and the sync layer here is read-only,
@@ -158,7 +159,10 @@ starve a packet.  The TLA+ models assume fair delivery.
    accepted and their signatures are checked over the new tree; the
    auxiliary patch nodes are parsed but not needed because the upgrade
    carries the new roots.  The writer has no multi-signer manifest
-   generator, so this is verification interop, not a new signing path.
+   generator; manifest feeds themselves are now created and signed
+   locally, but a multi-signer **drive** content manifest is not published
+   yet.  The key of a manifest feed is the manifest hash, so a client that
+   knows the key can verify the manifest before trusting its signers.
 
 ## 5. Formal evidence
 
