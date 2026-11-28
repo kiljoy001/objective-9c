@@ -12,9 +12,6 @@
 #include "tweetnacl_p9.h"
 #include "o9_hypercore.h"
 
-/* Not declared by plan9port's libc.h, but present in both libc's. */
-extern int rename(const char*, const char*);
-
 /*
  * A local, cryptographically real Hypercore-compatible feed.
  *
@@ -1065,44 +1062,50 @@ hc_refresh(HCFeed *f)
 	return 1;
 }
 
-/* Copy the first n bytes to a temp file and rename it over path. */
+/*
+ * Rewrite path with its first n bytes.  Plan 9 has create(2) truncation but
+ * no portable rename in the base libc, so keep the prefix in memory; a
+ * truncate is a rare writer operation.
+ */
 static int
 copyprefix(char *path, uvlong n)
 {
-	char tmp[600], buf[8192];
+	uchar *buf;
 	int in, out, m;
 	uvlong got;
 
-	snprint(tmp, sizeof tmp, "%s.tmp", path);
-	in = open(path, OREAD);
-	if(in < 0)
+	buf = mallocz(n + 1, 1);
+	if(buf == nil && n != 0)
 		return -1;
-	out = create(tmp, OWRITE, 0666);
-	if(out < 0){
-		close(in);
+	in = open(path, OREAD);
+	if(in < 0){
+		free(buf);
 		return -1;
 	}
 	got = 0;
 	while(got < n){
-		m = read(in, buf, sizeof buf);
+		m = read(in, buf + got, n - got);
 		if(m <= 0)
 			break;
-		if((uvlong)m > n - got)
-			m = n - got;
-		if(write(out, buf, m) != m){
-			close(in);
-			close(out);
-			remove(tmp);
-			return -1;
-		}
 		got += m;
 	}
 	close(in);
-	close(out);
-	if(got != n || remove(path) < 0 || rename(tmp, path) < 0){
-		remove(tmp);
+	if(got != n){
+		free(buf);
 		return -1;
 	}
+	out = create(path, OWRITE, 0666);
+	if(out < 0){
+		free(buf);
+		return -1;
+	}
+	if(n > 0 && write(out, buf, n) != n){
+		close(out);
+		free(buf);
+		return -1;
+	}
+	close(out);
+	free(buf);
 	return 0;
 }
 
