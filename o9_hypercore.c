@@ -974,9 +974,8 @@ loadhead(HCFeed *f)
 		int sl = strlen(v);
 		int sr = fromhex(v, f->signature, sl / 2);
 
-		print("loadhead: sig hex %d bytes %d\n", sl, sr);
-		if(sl % 2 != 0 || sl / 2 > HCSigMax || sr != sl / 2){
-			werrstr("lh sig parse sl=%d sr=%d", sl, sr);
+		if(sl % 2 != 0 || sl / 2 > HCSigMax || sr < 0){
+			werrstr("lh signature");
 			free(v);
 			free(text);
 			return -1;
@@ -1359,7 +1358,7 @@ hc_open(HCFeed **fp, char *dir)
 
 			snprint(sp, sizeof sp, "%s/signer%d.secret", f->dir, i);
 			if(readall(sp, (uchar**)&v, &n) == 0){
-				if(n >= 128 && fromhex(v, f->man.signers[i].sk, 64) == 64){
+				if(n >= 128 && fromhex(v, f->man.signers[i].sk, 64) == 0){
 					f->man.signers[i].hask = 1;
 					avail++;
 				}
