@@ -79,6 +79,12 @@ class DriveNode {
 
     internal method void load() {
         Config c;
+        string qs;
+        string ap;
+        string im;
+        string vs;
+        Task<int64> tq;
+        Task<int64> tv;
 
         c = new Config(conf);
         if(c.load()) {
@@ -86,34 +92,38 @@ class DriveNode {
             bseed = c.get("bseed", "");
             encKey = c.get("encKey", "");
             manifestSeeds = c.get("manifestSeeds", "");
-            string qs = c.get("quorum", "0");
-            string ap = c.get("allowPatch", "0");
-            string im = c.get("isManifest", "0");
-            Task<int64> tq = spawn NodeInt(qs);
+            qs = c.get("quorum", "0");
+            ap = c.get("allowPatch", "0");
+            im = c.get("isManifest", "0");
+            tq = spawn NodeInt(qs);
             quorum = tq.await();
             allowPatch = ap == "1";
             isManifest = im == "1";
             metadir = c.get("metadir", "");
             blobdir = c.get("blobdir", "");
             key = c.get("key", "");
-            string vs = c.get("version", "0");
-            Task<int64> tv = spawn NodeInt(vs);
+            vs = c.get("version", "0");
+            tv = spawn NodeInt(vs);
             version = tv.await();
         }
     }
 
     internal method void save() {
         Config c;
+        string qs;
+        string ap;
+        string im;
+        string vs;
 
         c = new Config(conf);
         c.set("mseed", mseed);
         c.set("bseed", bseed);
         c.set("encKey", encKey);
         c.set("manifestSeeds", manifestSeeds);
-        string qs = intstr(quorum);
-        string ap = allowPatch ? "1" : "0";
-        string im = isManifest ? "1" : "0";
-        string vs = intstr(version);
+        qs = intstr(quorum);
+        ap = allowPatch ? "1" : "0";
+        im = isManifest ? "1" : "0";
+        vs = intstr(version);
         c.set("quorum", qs);
         c.set("allowPatch", ap);
         c.set("isManifest", im);
