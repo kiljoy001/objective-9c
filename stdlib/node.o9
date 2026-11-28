@@ -422,10 +422,12 @@ class HostNode {
 
     method void close() {
         int64 i;
+        DriveNode n;
 
         i = 0;
         while(i < nodes.length()) {
-            nodes.get(i).close();
+            n = nodes.get(i);
+            n.close();
             i = i + 1;
         }
     }
