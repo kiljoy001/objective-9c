@@ -1932,6 +1932,8 @@ hc_verify0(HCFeed *f)
 	char path[600];
 	int fd, i;
 
+	print("verify0: len %llud nodes %d roots %d hasman %d\n",
+		f->length, f->nnodes, f->nroots, f->hasman);
 	/* verify every leaf against data and every parent against its children */
 	for(i = 0; i < f->length; i++){
 		off = f->boff[i];
@@ -1984,6 +1986,7 @@ hc_verify0(HCFeed *f)
 	treehash(f->roots, f->nroots, calc.hash);
 	if(memcmp(calc.hash, f->treehash, 32) != 0)
 		return -1;
+	print("verify0: tree ok, hasman %d\n", f->hasman);
 	if(f->hasman)
 		return verify_manifest_head(f);
 	return verifyhead(f->key, f->treehash, f->length, f->fork, f->signature);
