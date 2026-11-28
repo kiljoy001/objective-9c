@@ -413,6 +413,7 @@ extern O9String* o9_passkey(O9String *pass, O9String *salt);
 extern O9String* o9_encrypt(O9String *key, O9String *msg);
 extern O9String* o9_hashx(O9String *msg, vlong outlen);
 extern O9String* o9_hmac(O9String *key, O9String *msg);
+extern O9String* o9_md5(O9String *msg);
 extern O9String* o9_chacha(O9String *key, O9String *nonce, vlong counter, O9String *msg);
 extern O9String* o9_poly1305(O9String *key, O9String *msg);
 extern O9String* o9_edexchange(O9String *sechex, O9String *pubhex);

@@ -1,0 +1,39 @@
+// Live REGISTER against the test FreeSWITCH peer.
+//
+// /tmp/sip.conf:
+//   server=192.168.1.116
+//   user=1000
+//   pass=<the default_password from vars.xml>
+import "sip.o9";
+import "config.o9";
+
+main {
+    Config c;
+    string server;
+    string user;
+    string pass;
+    SipTransport t;
+    SipRegister r;
+    string addr;
+
+    c = new Config("/tmp/sip.conf");
+    if(!c.load()) {
+        print("no /tmp/sip.conf\n");
+    } else {
+        server = c.get("server", "192.168.1.116");
+        user = c.get("user", "1000");
+        pass = c.get("pass", "");
+        addr = cat(cat("udp!", server), "!5060");
+
+        t = new SipTransport();
+        print("open ", t.open(addr), "\n");
+        print("local ", t.local(), "\n");
+        t.setTimeout(3000);
+
+        r = new SipRegister();
+        print("register ", r.register(t, server, user, pass, 300), "\n");
+        print("code ", r.code, " ", r.reason, "\n");
+        print("err ", r.errmsg, "\n");
+        t.close();
+    }
+}

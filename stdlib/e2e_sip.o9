@@ -1,0 +1,60 @@
+// SIP message, URI and digest surface; no network.
+import "sip.o9";
+
+main {
+    string req;
+    SipMessage m;
+    SipMessage m2;
+    string out;
+    SipURI u;
+    SipDigest d;
+    string auth;
+    string crlf;
+
+    crlf = cat(chr(13), "\n");
+    req = "REGISTER sip:registrar.example.com SIP/2.0";
+    req = cat(req, crlf);
+    req = cat(req, "Via: SIP/2.0/UDP host.example.com;branch=z9hG4bK776asdhds");
+    req = cat(req, crlf);
+    req = cat(req, "Max-Forwards: 70");
+    req = cat(req, crlf);
+    req = cat(req, "To: Bob <sip:bob@example.com>");
+    req = cat(req, crlf);
+    req = cat(req, "From: Bob <sip:bob@example.com>;tag=1928301774");
+    req = cat(req, crlf);
+    req = cat(req, "Call-ID: a84b4c76e66710@pc33.atlanta.com");
+    req = cat(req, crlf);
+    req = cat(req, "CSeq: 1 REGISTER");
+    req = cat(req, crlf);
+    req = cat(req, "Contact: <sip:bob@host.example.com>");
+    req = cat(req, crlf);
+    req = cat(req, "Content-Length: 0");
+    req = cat(req, crlf);
+    req = cat(req, crlf);
+
+    m = new SipMessage();
+    print("parse ", m.parse(req), "\n");
+    print("method ", m.verb, " uri ", m.uri, " version ", m.version, "\n");
+    print("callid ", m.header("Call-ID"), "\n");
+    print("cseq ", m.header("cseq"), "\n");
+    print("body ", len(m.body), "\n");
+
+    out = m.text();
+    m2 = new SipMessage();
+    m2.parse(out);
+    print("roundtrip ", m2.verb, " ", m2.uri, " ", m2.header("Call-ID"), "\n");
+
+    u = new SipURI();
+    print("uri ", u.parse("sip:alice@example.com:5070;transport=udp"),
+        " host ", u.host, " port ", u.port, " user ", u.user,
+        " params ", u.params, "\n");
+    print("uritext ", u.text(), "\n");
+
+    d = new SipDigest();
+    print("chal ", d.parse(
+        "Digest realm=\"example.com\", nonce=\"dcd98b7102dd2f0e8b11d0f600bfb0c093\", qop=\"auth\", algorithm=MD5"),
+        " realm ", d.realm, " qop ", d.qop, "\n");
+    auth = d.authorization("alice", "secret", "REGISTER",
+        "sip:example.com", "00000001", "0a4f113b");
+    print("auth ", auth, "\n");
+}

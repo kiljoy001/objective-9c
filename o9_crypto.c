@@ -1127,6 +1127,150 @@ o9_hmac(O9String *keyhex, O9String *msg)
 	return o9_string_take(strdup(hex));
 }
 
+/*
+ * md5(msg) -> lowercase hex MD5 (RFC 1321).
+ *
+ * SIP digest authentication (RFC 2617) is still overwhelmingly MD5, so
+ * the runtime needs this even though o9's own crypto is BLAKE2b.  It is
+ * a digest only: no key material, no protocol state.
+ */
+typedef struct Md5 Md5;
+struct Md5 {
+	ulong	h[4];
+	uvlong	bytes;
+	uchar	buf[64];
+	int	nbuf;
+};
+
+static void
+md5_block(Md5 *c, uchar *p)
+{
+	static ulong K[64] = {
+		0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee,
+		0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+		0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
+		0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+		0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa,
+		0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+		0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+		0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+		0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
+		0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+		0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
+		0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+		0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039,
+		0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+		0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
+		0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+	};
+	static int S[64] = {
+		7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+		5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+		4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+		6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+	};
+	ulong a, b, cc, d, f, t, x;
+	ulong m[16];
+	int i, g;
+
+	for(i = 0; i < 16; i++)
+		m[i] = (ulong)p[i*4] | ((ulong)p[i*4+1] << 8) |
+			((ulong)p[i*4+2] << 16) | ((ulong)p[i*4+3] << 24);
+	a = c->h[0];
+	b = c->h[1];
+	cc = c->h[2];
+	d = c->h[3];
+	for(i = 0; i < 64; i++){
+		if(i < 16){
+			f = (b & cc) | (~b & d);
+			g = i;
+		}else if(i < 32){
+			f = (d & b) | (~d & cc);
+			g = (5*i + 1) & 15;
+		}else if(i < 48){
+			f = b ^ cc ^ d;
+			g = (3*i + 5) & 15;
+		}else{
+			f = cc ^ (b | ~d);
+			g = (7*i) & 15;
+		}
+		x = a + f + K[i] + m[g];
+		t = d;
+		d = cc;
+		cc = b;
+		b = b + ((x << S[i]) | (x >> (32 - S[i])));
+		a = t;
+	}
+	c->h[0] += a;
+	c->h[1] += b;
+	c->h[2] += cc;
+	c->h[3] += d;
+}
+
+static void
+md5_update(Md5 *c, uchar *p, vlong n)
+{
+	vlong i;
+
+	c->bytes += n;
+	while(n > 0){
+		i = 64 - c->nbuf;
+		if(i > n)
+			i = n;
+		memmove(c->buf + c->nbuf, p, i);
+		c->nbuf += i;
+		p += i;
+		n -= i;
+		if(c->nbuf == 64){
+			md5_block(c, c->buf);
+			c->nbuf = 0;
+		}
+	}
+}
+
+static void
+md5_final(Md5 *c, uchar out[16])
+{
+	uchar pad[72];
+	uvlong bits;
+	int i, n;
+
+	bits = c->bytes * 8;
+	n = (56 - ((c->bytes + 1) % 64) + 64) % 64;
+	memset(pad, 0, sizeof pad);
+	pad[0] = 0x80;
+	for(i = 0; i < 8; i++)
+		pad[1 + n + i] = (bits >> (8*i)) & 0xff;
+	md5_update(c, pad, 1 + n + 8);
+	for(i = 0; i < 4; i++){
+		out[i*4] = c->h[i] & 0xff;
+		out[i*4+1] = (c->h[i] >> 8) & 0xff;
+		out[i*4+2] = (c->h[i] >> 16) & 0xff;
+		out[i*4+3] = (c->h[i] >> 24) & 0xff;
+	}
+}
+
+O9String*
+o9_md5(O9String *msg)
+{
+	Md5 c;
+	uchar out[16];
+	char hex[33];
+
+	if(msg == nil)
+		return nil;
+	c.h[0] = 0x67452301;
+	c.h[1] = 0xefcdab89;
+	c.h[2] = 0x98badcfe;
+	c.h[3] = 0x10325476;
+	c.bytes = 0;
+	c.nbuf = 0;
+	md5_update(&c, (uchar*)o9_string_data(msg), o9_string_len(msg));
+	md5_final(&c, out);
+	tohex(out, 16, hex);
+	return o9_string_take(strdup(hex));
+}
+
 /* chacha(key, nonce, counter, msg) -> hex ChaCha20-IETF keystream XOR. */
 O9String*
 o9_chacha(O9String *keyhex, O9String *noncehex, vlong counter, O9String *msg)

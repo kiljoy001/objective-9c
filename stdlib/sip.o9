@@ -1,0 +1,710 @@
+// sip.o9 - SIP (RFC 3261) messages, URIs, digest auth and UDP transport.
+//
+// This is the signalling half of a call.  SIP and SDP are text, so they
+// are inert data on arrival like every other o9 network value; RTP is
+// opaque payload.  The media path is a separate UDP socket.
+//
+// The classes here are deliberately small: a message is a start line,
+// ordered headers and a body; a transaction is the caller's loop around
+// send/receive; a registration is one REGISTER exchange with digest.
+import "net.o9";
+import "string.o9";
+import "collections.o9";
+
+class SipURI {
+    prop string scheme;
+    prop string user;
+    prop string host;
+    prop int64 port;
+    prop string params;
+
+    method SipURI() {
+        scheme = "sip";
+        user = "";
+        host = "";
+        port = 5060;
+        params = "";
+    }
+
+    internal method int64 number(string s) {
+        int64 v;
+        int64 i;
+        string c;
+
+        v = 0;
+        i = 0;
+        while(i < len(s)) {
+            c = slice(s, i, 1);
+            if(cmp(c, "0") == 0) { v = v * 10; i = i + 1; }
+            else if(cmp(c, "1") == 0) { v = v * 10 + 1; i = i + 1; }
+            else if(cmp(c, "2") == 0) { v = v * 10 + 2; i = i + 1; }
+            else if(cmp(c, "3") == 0) { v = v * 10 + 3; i = i + 1; }
+            else if(cmp(c, "4") == 0) { v = v * 10 + 4; i = i + 1; }
+            else if(cmp(c, "5") == 0) { v = v * 10 + 5; i = i + 1; }
+            else if(cmp(c, "6") == 0) { v = v * 10 + 6; i = i + 1; }
+            else if(cmp(c, "7") == 0) { v = v * 10 + 7; i = i + 1; }
+            else if(cmp(c, "8") == 0) { v = v * 10 + 8; i = i + 1; }
+            else if(cmp(c, "9") == 0) { v = v * 10 + 9; i = i + 1; }
+            else { i = len(s); }
+        }
+        return v;
+    }
+
+    method bool parse(string text) {
+        String s;
+        String rest;
+        String hp;
+        string reststr;
+        string hostport;
+        string ps;
+        string ui;
+        int64 p;
+        int64 at;
+        int64 semi;
+        int64 colon;
+        int64 uc;
+        int64 rb;
+
+        s = new String(text);
+        p = s.indexOf(":");
+        if(p <= 0) {
+            return false;
+        }
+        scheme = s.slice(0, p);
+        reststr = s.slice(p + 1, len(text) - p - 1);
+        rest = new String(reststr);
+        at = rest.indexOf("@");
+        if(at >= 0) {
+            ui = rest.slice(0, at);
+            String u = new String(ui);
+            uc = u.indexOf(":");
+            if(uc >= 0) {
+                user = u.slice(0, uc);
+            } else {
+                user = ui;
+            }
+            hostport = rest.slice(at + 1, len(reststr) - at - 1);
+        } else {
+            hostport = reststr;
+        }
+        hp = new String(hostport);
+        semi = hp.indexOf(";");
+        if(semi >= 0) {
+            params = hp.slice(semi + 1, len(hostport) - semi - 1);
+            hostport = hp.slice(0, semi);
+            hp = new String(hostport);
+        }
+        if(hp.startsWith("[")) {
+            rb = hp.indexOf("]");
+            if(rb < 0) {
+                return false;
+            }
+            host = hp.slice(1, rb - 1);
+            if(len(hostport) > rb + 1) {
+                String tail = new String(hostport);
+                ps = tail.slice(rb + 2, len(hostport) - rb - 2);
+                port = number(ps);
+            }
+        } else {
+            colon = hp.lastIndexOf(":");
+            if(colon >= 0) {
+                host = hp.slice(0, colon);
+                String tail = new String(hostport);
+                ps = tail.slice(colon + 1, len(hostport) - colon - 1);
+                port = number(ps);
+            } else {
+                host = hostport;
+            }
+        }
+        if(port <= 0) {
+            if(cmp(scheme, "sips") == 0) {
+                port = 5061;
+            } else {
+                port = 5060;
+            }
+        }
+        return len(host) > 0;
+    }
+
+    method string text() {
+        string out;
+        string hp;
+
+        if((cmp(scheme, "sip") == 0 && port == 5060) || (cmp(scheme, "sips") == 0 && port == 5061)) {
+            hp = host;
+        } else {
+            hp = cat(host, cat(":", intstr(port)));
+        }
+        out = cat(scheme, ":");
+        if(len(user) > 0) {
+            out = cat(out, cat(user, "@"));
+        }
+        out = cat(out, hp);
+        if(len(params) > 0) {
+            out = cat(out, cat(";", params));
+        }
+        return out;
+    }
+}
+
+class SipMessage {
+    prop string start;
+    prop string verb;
+    prop string uri;
+    prop int64 code;
+    prop string reason;
+    prop string version;
+    prop list<string> names;
+    prop list<string> values;
+    prop string body;
+    prop bool request;
+
+    method SipMessage() {
+        start = "";
+        verb = "";
+        uri = "";
+        code = 0;
+        reason = "";
+        version = "SIP/2.0";
+        names = new list<string>();
+        values = new list<string>();
+        body = "";
+        request = false;
+    }
+
+    internal method int64 number(string s) {
+        int64 v;
+        int64 i;
+        string c;
+
+        v = 0;
+        i = 0;
+        while(i < len(s)) {
+            c = slice(s, i, 1);
+            if(cmp(c, "0") == 0) { v = v * 10; i = i + 1; }
+            else if(cmp(c, "1") == 0) { v = v * 10 + 1; i = i + 1; }
+            else if(cmp(c, "2") == 0) { v = v * 10 + 2; i = i + 1; }
+            else if(cmp(c, "3") == 0) { v = v * 10 + 3; i = i + 1; }
+            else if(cmp(c, "4") == 0) { v = v * 10 + 4; i = i + 1; }
+            else if(cmp(c, "5") == 0) { v = v * 10 + 5; i = i + 1; }
+            else if(cmp(c, "6") == 0) { v = v * 10 + 6; i = i + 1; }
+            else if(cmp(c, "7") == 0) { v = v * 10 + 7; i = i + 1; }
+            else if(cmp(c, "8") == 0) { v = v * 10 + 8; i = i + 1; }
+            else if(cmp(c, "9") == 0) { v = v * 10 + 9; i = i + 1; }
+            else { i = len(s); }
+        }
+        return v;
+    }
+
+    method void addHeader(string name, string value) {
+        names.add(name);
+        values.add(value);
+    }
+
+    method bool setHeader(string name, string value) {
+        int64 i;
+        String a;
+        String b;
+        string an;
+        string bn;
+
+        i = 0;
+        while(i < names.length()) {
+            a = new String(names.get(i));
+            b = new String(name);
+            an = a.lower();
+            bn = b.lower();
+            if(cmp(an, bn) == 0) {
+                values.set(i, value);
+                return true;
+            }
+            i = i + 1;
+        }
+        addHeader(name, value);
+        return false;
+    }
+
+    method string header(string name) {
+        int64 i;
+        String a;
+        String b;
+        string an;
+        string bn;
+
+        i = 0;
+        while(i < names.length()) {
+            a = new String(names.get(i));
+            b = new String(name);
+            an = a.lower();
+            bn = b.lower();
+            if(cmp(an, bn) == 0) {
+                return values.get(i);
+            }
+            i = i + 1;
+        }
+        return "";
+    }
+
+    method string headerAll(string name) {
+        int64 i;
+        string out;
+        String a;
+        String b;
+        string an;
+        string bn;
+
+        out = "";
+        i = 0;
+        while(i < names.length()) {
+            a = new String(names.get(i));
+            b = new String(name);
+            an = a.lower();
+            bn = b.lower();
+            if(cmp(an, bn) == 0) {
+                if(len(out) > 0) {
+                    out = cat(out, ", ");
+                }
+                out = cat(out, values.get(i));
+            }
+            i = i + 1;
+        }
+        return out;
+    }
+
+    internal method void parseStart(string line) {
+        String s;
+        string f0;
+        string f1;
+        string f2;
+
+        s = new String(line);
+        f0 = s.field(" ", 0);
+        f1 = s.field(" ", 1);
+        f2 = s.field(" ", 2);
+        start = line;
+        if(cmp(f0, "SIP/2.0") == 0) {
+            request = false;
+            version = f0;
+            code = number(f1);
+            reason = s.after(cat(f1, " "));
+        } else {
+            request = true;
+            verb = f0;
+            uri = f1;
+            version = f2;
+        }
+    }
+
+    method bool parse(string raw) {
+        String s;
+        String h;
+        String ln;
+        String vv;
+        string headstr;
+        string line;
+        string name;
+        string value;
+        string nv;
+        int64 p;
+        int64 sep;
+        int64 i;
+        int64 c;
+        int64 last;
+        bool done;
+        string crlf;
+        string crlf2;
+
+        s = new String(raw);
+        crlf = cat(chr(13), "\n");
+        crlf2 = cat(crlf, crlf);
+        p = s.indexOf(crlf2);
+        sep = 4;
+        if(p < 0) {
+            p = s.indexOf("\n\n");
+            sep = 2;
+        }
+        if(p < 0) {
+            headstr = raw;
+            body = "";
+        } else {
+            headstr = s.slice(0, p);
+            body = s.slice(p + sep, len(raw) - p - sep);
+        }
+        h = new String(headstr);
+        i = 0;
+        done = false;
+        while(i < h.length() && !done) {
+            line = h.line(i);
+            if(len(line) == 0) {
+                done = true;
+            } else {
+                ln = new String(line);
+                if(ln.startsWith(" ") || ln.startsWith("\t")) {
+                    last = values.length() - 1;
+                    if(last >= 0) {
+                        value = ln.trim();
+                        values.set(last, cat(values.get(last), cat(" ", value)));
+                    }
+                } else {
+                    if(i == 0) {
+                        parseStart(ln.trim());
+                    } else {
+                        c = ln.indexOf(":");
+                        if(c > 0) {
+                            name = ln.slice(0, c);
+                            String nn = new String(name);
+                            name = nn.trim();
+                            nv = ln.slice(c + 1, len(line) - c - 1);
+                            vv = new String(nv);
+                            value = vv.trim();
+                            addHeader(name, value);
+                        }
+                    }
+                }
+                i = i + 1;
+            }
+        }
+        return true;
+    }
+
+    method string text() {
+        string out;
+        string crlf;
+        int64 i;
+
+        crlf = cat(chr(13), "\n");
+        if(request) {
+            out = cat(cat(cat(verb, " "), cat(uri, " ")), version);
+        } else {
+            out = cat(cat(cat(version, " "), cat(intstr(code), " ")), reason);
+        }
+        out = cat(out, crlf);
+        i = 0;
+        while(i < names.length()) {
+            out = cat(out, cat(cat(names.get(i), ": "), values.get(i)));
+            out = cat(out, crlf);
+            i = i + 1;
+        }
+        out = cat(out, crlf);
+        if(len(body) > 0) {
+            out = cat(out, body);
+        }
+        return out;
+    }
+}
+
+class SipDigest {
+    prop string realm;
+    prop string nonce;
+    prop string qop;
+    prop string algorithm;
+    prop string opaque;
+
+    method SipDigest() {
+        realm = "";
+        nonce = "";
+        qop = "";
+        algorithm = "MD5";
+        opaque = "";
+    }
+
+    internal method string unquote(string v) {
+        String s;
+        string t;
+
+        s = new String(v);
+        t = s.trim();
+        if(len(t) >= 2 && cmp(slice(t, 0, 1), "\"") == 0 && cmp(slice(t, len(t) - 1, 1), "\"") == 0) {
+            return slice(t, 1, len(t) - 2);
+        }
+        return t;
+    }
+
+    method bool parse(string challenge) {
+        String s;
+        String p;
+        string rest;
+        string part;
+        string v;
+        int64 i;
+        int64 eq;
+        bool done;
+
+        s = new String(challenge);
+        rest = s.after(" ");
+        if(len(rest) == 0) {
+            rest = challenge;
+        }
+        p = new String(rest);
+        i = 0;
+        done = false;
+        while(i < 32 && !done) {
+            part = p.field(",", i);
+            if(len(part) == 0) {
+                done = true;
+            } else {
+                String q = new String(part);
+                part = q.trim();
+                String pp = new String(part);
+                eq = pp.indexOf("=");
+                if(eq > 0) {
+                    v = slice(part, eq + 1, len(part) - eq - 1);
+                    String k = new String(part);
+                    string ks = k.slice(0, eq);
+                    String kk = new String(ks);
+                    string key = kk.trim();
+                    v = unquote(v);
+                    if(cmp(key, "realm") == 0) {
+                        realm = v;
+                    } else if(cmp(key, "nonce") == 0) {
+                        nonce = v;
+                    } else if(cmp(key, "qop") == 0) {
+                        qop = v;
+                    } else if(cmp(key, "algorithm") == 0) {
+                        algorithm = v;
+                    } else if(cmp(key, "opaque") == 0) {
+                        opaque = v;
+                    }
+                }
+                i = i + 1;
+            }
+        }
+        return len(nonce) > 0;
+    }
+
+    method string authorization(string user, string pass,
+        string verb, string uri, string nc, string cnonce) {
+        string ha1;
+        string ha2;
+        string resp;
+        string out;
+        string q;
+        string qs;
+        string ncs;
+
+        ha1 = md5(cat(cat(cat(user, ":"), cat(realm, ":")), pass));
+        ha2 = md5(cat(cat(verb, ":"), uri));
+        q = "auth";
+        qs = "";
+        ncs = "";
+        if(len(qop) > 0) {
+            resp = md5(cat(cat(cat(cat(cat(cat(ha1, ":"), nonce),
+                cat(":", nc)), cat(":", cnonce)), cat(":", q)), cat(":", ha2)));
+            qs = cat(", qop=", q);
+            ncs = cat(cat(", nc=", nc), cat(", cnonce=\"", cat(cnonce, "\"")));
+        } else {
+            resp = md5(cat(cat(cat(ha1, ":"), cat(nonce, ":")), ha2));
+        }
+        out = "Digest ";
+        out = cat(out, cat("username=\"", user));
+        out = cat(out, "\", realm=\"");
+        out = cat(out, realm);
+        out = cat(out, "\", nonce=\"");
+        out = cat(out, nonce);
+        out = cat(out, "\", uri=\"");
+        out = cat(out, uri);
+        out = cat(out, "\", response=\"");
+        out = cat(out, resp);
+        out = cat(out, "\", algorithm=MD5");
+        out = cat(out, qs);
+        out = cat(out, ncs);
+        if(len(opaque) > 0) {
+            out = cat(out, cat(", opaque=\"", cat(opaque, "\"")));
+        }
+        return out;
+    }
+}
+
+class SipTransport {
+    prop NetConn conn;
+    prop string address;
+
+    method SipTransport() {
+        conn = new NetConn("");
+        address = "";
+    }
+
+    method bool open(string addr) {
+        address = addr;
+        conn = new NetConn(addr);
+        return conn.dial();
+    }
+
+    method string local() {
+        return conn.local();
+    }
+
+    method bool setTimeout(int64 ms) {
+        return conn.setTimeout(ms);
+    }
+
+    method bool send(string data) {
+        int64 n;
+
+        n = conn.write(data);
+        return n == len(data);
+    }
+
+    method string recv(int64 max) {
+        return conn.read(max);
+    }
+
+    method void close() {
+        conn.close();
+    }
+}
+
+class SipRegister {
+    prop int64 code;
+    prop string reason;
+    prop string errmsg;
+    prop string callid;
+    prop string fromtag;
+    prop int64 cseq;
+
+    method SipRegister() {
+        code = 0;
+        reason = "";
+        errmsg = "";
+        callid = "";
+        fromtag = "";
+        cseq = 1;
+    }
+
+    internal method string branch(int64 seq) {
+        return cat(cat("z9hG4bKo9", intstr(getpid())), intstr(seq));
+    }
+
+    internal method SipMessage request(string server, string user, string local,
+        string uri, string auth, string authheader, string tag, string cid,
+        int64 seq) {
+        SipMessage m;
+        string fromhdr;
+        string via;
+        string contact;
+        string br;
+        string cs;
+
+        br = branch(seq);
+        via = cat(cat("SIP/2.0/UDP ", local), cat(";branch=", cat(br, ";rport")));
+        fromhdr = cat(cat("<sip:", cat(user, "@")), cat(server, ">"));
+        contact = cat(cat("<sip:", cat(user, "@")), cat(local, ">"));
+        cs = cat(intstr(seq), " REGISTER");
+        m = new SipMessage();
+        m.request = true;
+        m.verb = "REGISTER";
+        m.uri = uri;
+        m.version = "SIP/2.0";
+        m.addHeader("Via", via);
+        m.addHeader("Max-Forwards", "70");
+        m.addHeader("From", cat(cat(fromhdr, ";tag="), tag));
+        m.addHeader("To", fromhdr);
+        m.addHeader("Call-ID", cid);
+        m.addHeader("CSeq", cs);
+        m.addHeader("Contact", contact);
+        m.addHeader("Expires", "300");
+        m.addHeader("User-Agent", "o9c-sip");
+        m.addHeader("Allow", "INVITE, ACK, CANCEL, BYE, OPTIONS, REGISTER, NOTIFY");
+        if(len(auth) > 0) {
+            m.addHeader(authheader, auth);
+        }
+        m.addHeader("Content-Length", "0");
+        return m;
+    }
+
+    internal method SipMessage exchange(SipTransport t, SipMessage m) {
+        SipMessage r;
+        string raw;
+        int64 tries;
+        bool got;
+
+        r = new SipMessage();
+        tries = 0;
+        raw = "";
+        got = false;
+        while(tries < 4 && !got) {
+            t.send(m.text());
+            raw = t.recv(65535);
+            if(len(raw) > 0) {
+                got = true;
+            } else {
+                tries = tries + 1;
+            }
+        }
+        if(len(raw) == 0) {
+            errmsg = "no response";
+            return r;
+        }
+        r.parse(raw);
+        while(r.code > 0 && r.code < 200) {
+            raw = t.recv(65535);
+            if(len(raw) == 0) {
+                errmsg = "no final response";
+                return r;
+            }
+            r = new SipMessage();
+            r.parse(raw);
+        }
+        return r;
+    }
+
+    method bool register(SipTransport t, string server, string user,
+        string pass, int64 expires) {
+        SipMessage m;
+        SipMessage r;
+        SipDigest d;
+        string uri;
+        string local;
+        string auth;
+        string chal;
+        string hname;
+        string cnonce;
+        String lc;
+
+        errmsg = "";
+        uri = cat("sip:", server);
+        local = t.local();
+        lc = new String(local);
+        local = lc.replace("!", ":");
+        if(len(local) == 0) {
+            errmsg = "transport has no local address";
+            return false;
+        }
+        callid = cat(cat("o9", intstr(getpid())), cat("@", server));
+        fromtag = cat("o9", intstr(getpid()));
+        cseq = 1;
+        m = request(server, user, local, uri, "", "", fromtag, callid, cseq);
+        m.setHeader("Expires", intstr(expires));
+        r = exchange(t, m);
+        code = r.code;
+        reason = r.reason;
+        if(code == 401 || code == 407) {
+            if(code == 401) {
+                chal = r.header("WWW-Authenticate");
+                hname = "Authorization";
+            } else {
+                chal = r.header("Proxy-Authenticate");
+                hname = "Proxy-Authorization";
+            }
+            d = new SipDigest();
+            if(!d.parse(chal)) {
+                errmsg = "malformed digest challenge";
+                return false;
+            }
+            cseq = cseq + 1;
+            cnonce = cat("o9", intstr(getpid()));
+            auth = d.authorization(user, pass, "REGISTER", uri,
+                "00000001", cnonce);
+            m = request(server, user, local, uri, auth, hname, fromtag, callid, cseq);
+            m.setHeader("Expires", intstr(expires));
+            r = exchange(t, m);
+            code = r.code;
+            reason = r.reason;
+        }
+        if(code < 200 || code >= 300) {
+            errmsg = cat(cat("register failed: ", intstr(code)), cat(" ", reason));
+            return false;
+        }
+        return true;
+    }
+}

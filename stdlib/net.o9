@@ -443,6 +443,16 @@ class NetConn {
         return len(token) > 0;
     }
 
+    // Local endpoint of an open connection, e.g. "192.168.2.2:5070".
+    method string local() {
+        Task<string> t;
+        if(!isOpen()) {
+            return "";
+        }
+        t = spawn proc NetLocalRaw(token);
+        return t.await();
+    }
+
     method string read(int64 max) {
         Task<string> t = spawn proc NetReadRaw(token, max);
         return t.await();

@@ -157,6 +157,7 @@ static Builtin builtins[] = {
     /* raw primitives for protocol construction (stdlib/noise.o9) */
     {"hashx",     "o9_hashx",     2, "string", {"string", "int64"}},
     {"hmac",      "o9_hmac",      2, "string", {"string", "string"}},
+    {"md5",       "o9_md5",       1, "string", {"string", nil}},
     {"chacha",    "o9_chacha",    4, "string", {"string", "string", "int64", "string"}},
     {"poly1305",  "o9_poly1305",  2, "string", {"string", "string"}},
     {"edexchange","o9_edexchange", 2, "string", {"string", "string"}},
