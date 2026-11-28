@@ -54,6 +54,12 @@ class Feed {
         return hcnewseed(dir, seedHex);
     }
 
+    // A v1 multi-signer feed.  seedHex is concatenated 64-hex signer
+    // seeds; quorum 0 defaults to n/2+1.  The feed key is the manifest hash.
+    method int64 createManifest(string seedHex, int64 quorum, bool allowPatch) {
+        return hcmkmanifest(dir, seedHex, quorum, allowPatch);
+    }
+
     // A feed whose stored blocks are Hypercore default-encrypted.
     method int64 createEncrypted() {
         return hcnewenc(dir);

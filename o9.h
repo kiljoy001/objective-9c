@@ -379,6 +379,8 @@ extern O9String* o9_digest(O9String *msg);
 extern vlong     o9_hc_create(O9String *dir);
 extern vlong     o9_hc_create_seed(O9String *dir, O9String *seedhex);
 extern vlong     o9_hc_create_enc(O9String *dir);
+extern vlong     o9_hc_create_manifest(O9String *dir, O9String *seeds,
+		vlong quorum, vlong allowPatch);
 extern O9String* o9_hc_capability(O9String *dir);
 extern O9String* o9_hc_encryptionkey(O9String *dir);
 extern vlong     o9_hc_open_verify(O9String *dir);

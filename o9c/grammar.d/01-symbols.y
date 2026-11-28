@@ -217,6 +217,7 @@ static Builtin builtins[] = {
     {"hcnew",     "o9_hc_create",       1, "int64",  {"string", nil}},
     {"hcnewseed", "o9_hc_create_seed",  2, "int64",  {"string", "string"}},
     {"hcnewenc",  "o9_hc_create_enc",   1, "int64",  {"string", nil}},
+    {"hcmkmanifest","o9_hc_create_manifest",4,"int64",{"string","string","int64","int64"}},
     {"hccapability","o9_hc_capability", 1, "string", {"string", nil}},
     {"hcencryptionkey","o9_hc_encryptionkey", 1, "string", {"string", nil}},
     {"hcopen",    "o9_hc_open_verify",  1, "int64",  {"string", nil}},

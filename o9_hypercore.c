@@ -455,8 +455,6 @@ verify_manifest_head(HCFeed *f)
 		if(mget(p, o, &q, &nproof) < 0 || nproof > 16)
 			return -1;
 		o = q;
-		print("vmh siglen %d nproof %llud quorum %llud\n",
-			f->siglen, nproof, f->man.quorum);
 	}
 	for(i = 0; i < (int)nproof; i++){
 		uchar *sp;
@@ -468,15 +466,11 @@ verify_manifest_head(HCFeed *f)
 		if(mget(p, f->siglen, &o, &patch) < 0)
 			return -1;
 		USED(patch);
-		if(signer < (uvlong)f->man.nsigners && !seen[signer]){
-			int vr = sigverify(sp, msg, 80, f->man.signers[signer].pk);
-			print("vmh proof %d signer %llud vr %d\n", i, signer, vr);
-			if(vr == 0){
-				seen[signer] = 1;
-				ok++;
-			}
-		} else
-			print("vmh proof %d signer %llud duplicate/oob\n", i, signer);
+		if(signer < (uvlong)f->man.nsigners && !seen[signer]
+		&& sigverify(sp, msg, 80, f->man.signers[signer].pk) == 0){
+			seen[signer] = 1;
+			ok++;
+		}
 	}
 	if(mget(p, f->siglen, &o, &count) < 0 || count > 128)
 		return -1;
@@ -944,47 +938,47 @@ loadhead(HCFeed *f)
 
 	pathjoin(path, sizeof path, f->dir, "head.tab");
 	if(readall(path, (uchar**)&text, &len) < 0){
-		werrstr("lh read head");
+		werrstr("invalid feed head: head.tab");
 		return -1;
 	}
 	v = getkv(text, "key");
 	if(v == nil || fromhex(v, f->key, 32) < 0){
-		werrstr("lh key");
+		werrstr("invalid feed head: key");
 		free(v); free(text); return -1;
 	}
 	free(v);
 	v = getkv(text, "discovery");
 	if(v == nil || fromhex(v, f->discovery, 32) < 0){
-		werrstr("lh discovery");
+		werrstr("invalid feed head: discovery");
 		free(v); free(text); return -1;
 	}
 	free(v);
 	v = getkv(text, "length");
-	if(v == nil){ werrstr("lh length"); free(text); return -1; }
+	if(v == nil){ werrstr("invalid feed head: length"); free(text); return -1; }
 	f->length = strtoull(v, nil, 10);
 	free(v);
 	v = getkv(text, "byteLength");
-	if(v == nil){ werrstr("lh byteLength"); free(text); return -1; }
+	if(v == nil){ werrstr("invalid feed head: byteLength"); free(text); return -1; }
 	f->bytelen = strtoull(v, nil, 10);
 	free(v);
 	v = getkv(text, "fork");
-	if(v == nil){ werrstr("lh fork"); free(text); return -1; }
+	if(v == nil){ werrstr("invalid feed head: fork"); free(text); return -1; }
 	f->fork = strtoull(v, nil, 10);
 	free(v);
 	v = getkv(text, "treeHash");
 	if(v == nil || fromhex(v, f->treehash, 32) < 0){
-		werrstr("lh treeHash");
+		werrstr("invalid feed head: treeHash");
 		free(v); free(text); return -1;
 	}
 	free(v);
 	v = getkv(text, "signature");
-	if(v == nil){ werrstr("lh signature"); free(text); return -1; }
+	if(v == nil){ werrstr("invalid feed head: signature"); free(text); return -1; }
 	{
 		int sl = strlen(v);
 		int sr = fromhex(v, f->signature, sl / 2);
 
 		if(sl % 2 != 0 || sl / 2 > HCSigMax || sr < 0){
-			werrstr("lh signature");
+			werrstr("invalid feed head: signature");
 			free(v);
 			free(text);
 			return -1;
@@ -1932,8 +1926,6 @@ hc_verify0(HCFeed *f)
 	char path[600];
 	int fd, i;
 
-	print("verify0: len %llud nodes %d roots %d hasman %d\n",
-		f->length, f->nnodes, f->nroots, f->hasman);
 	/* verify every leaf against data and every parent against its children */
 	for(i = 0; i < f->length; i++){
 		off = f->boff[i];
@@ -1986,7 +1978,6 @@ hc_verify0(HCFeed *f)
 	treehash(f->roots, f->nroots, calc.hash);
 	if(memcmp(calc.hash, f->treehash, 32) != 0)
 		return -1;
-	print("verify0: tree ok, hasman %d\n", f->hasman);
 	if(f->hasman)
 		return verify_manifest_head(f);
 	return verifyhead(f->key, f->treehash, f->length, f->fork, f->signature);

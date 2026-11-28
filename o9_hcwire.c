@@ -489,8 +489,6 @@ hx_test_verify_th(HXManifest *m, u8 th[32], uvlong length, uvlong fork,
 	memmove(msg + 32, th, 32);
 	put64(msg + 64, length);
 	put64(msg + 72, fork);
-	if(siglen == 64 && m->nsigners == 1 && !m->allowPatch)
-		return verify_detached(sig, msg, 80, m->signers[0].pk);
 	return verify_multisig(&h, sig, siglen, msg, 80);
 }
 
@@ -536,13 +534,8 @@ verify_upgrade_nodes(HXCore *h, uvlong start, uvlong length, HXNode *nodes,
 		put64(msg + 64, length);
 		put64(msg + 72, fork);
 		o = 80;
-		if(h->vman->nsigners == 1 && !h->vman->allowPatch){
-			if(siglen != 64 || verify_detached(sig, msg, o,
-				h->vman->signers[0].pk) < 0){
-				snprint(h->err, sizeof h->err, "bad tree signature");
-				return -1;
-			}
-		} else if(verify_multisig(h, sig, siglen, msg, o) < 0){
+		/* v1 always uses the multisig blob, even for one signer. */
+		if(verify_multisig(h, sig, siglen, msg, o) < 0){
 			snprint(h->err, sizeof h->err, "bad tree signature");
 			return -1;
 		}
@@ -2102,7 +2095,7 @@ srvsync(PMChan *chan, HCFeed *f, SLink *l)
 	length = f->length;
 	hc_unlock(f);
 	o = 0;
-	o += putuint(body + o, 1 | 2);	/* canUpgrade | uploading */
+	o += putuint(body + o, 1 | 2 | (hc_has_manifest(f) ? 8 : 0));
 	o += putuint(body + o, fork);
 	o += putuint(body + o, length);
 	o += putuint(body + o, 0);
@@ -2285,22 +2278,6 @@ srvpeaks(HCFeed *f, uvlong length, HCNode *roots, int max)
 	return n;
 }
 
-/* Sign a historical tree head exactly as signhead() signs the live one. */
-static void
-srvsignat(HCFeed *f, u8 th[32], uvlong length, u8 sig[64])
-{
-	u8 ns[32], msg[80], sm[144];
-	u64 smlen;
-
-	namespace(ns, "hypercore", 0);
-	memmove(msg, ns, 32);
-	memmove(msg + 32, th, 32);
-	put64(msg + 64, length);
-	put64(msg + 72, f->fork);
-	crypto_sign(sm, &smlen, msg, 80, f->seckey);
-	memmove(sig, sm, 64);
-}
-
 /*
  * A checkout asks for the signed tree at an older length.  A writable seed
  * recomputes that tree from its stored nodes and signs it on demand; a
@@ -2308,13 +2285,34 @@ srvsignat(HCFeed *f, u8 th[32], uvlong length, u8 sig[64])
  * client fails immediately instead of waiting for a timeout.
  */
 static void
+srvmanifest(PMChan *chan, HCFeed *f, uvlong req)
+{
+	u8 *body, *p, mb[2048];
+	int n;
+
+	n = hc_manifest_bytes(f, mb, sizeof mb);
+	if(n < 0)
+		return;
+	body = mallocz(32 + n, 1);
+	if(body == nil)
+		sysfatal("hypercore serve: %r");
+	p = body;
+	p += putuint(p, HXManFlag);
+	p += putuint(p, req);
+	memmove(p, mb, n);
+	p += n;
+	pm_send(chan, 3, body, p - body);
+	free(body);
+}
+
+static void
 srvupgrade(PMChan *chan, HCFeed *f, uvlong req, uvlong fork,
 	uvlong start, uvlong length)
 {
 	u8 *body, *p, *end;
 	HCNode roots[64];
-	u8 th[32], sig[64];
-	int n, have;
+	u8 th[32], sig[HCSigMax];
+	int n, have, siglen;
 	uvlong signfork;
 
 	hc_lock(f);
@@ -2324,6 +2322,7 @@ srvupgrade(PMChan *chan, HCFeed *f, uvlong req, uvlong fork,
 	}
 	n = 0;
 	have = 0;
+	siglen = 0;
 	signfork = f->fork;
 	if(length == f->length && f->nroots > 0){
 		n = f->nroots;
@@ -2333,8 +2332,9 @@ srvupgrade(PMChan *chan, HCFeed *f, uvlong req, uvlong fork,
 		}
 		memmove(roots, f->roots, n * sizeof(HCNode));
 		memmove(th, f->treehash, 32);
-		memmove(sig, f->signature, 64);
-		have = 1;
+		siglen = f->siglen;
+		memmove(sig, f->signature, siglen);
+		have = siglen > 0;
 	} else if(length > 0 && f->writable){
 		n = srvpeaks(f, length, roots, nelem(roots));
 		if(n <= 0){
@@ -2342,14 +2342,18 @@ srvupgrade(PMChan *chan, HCFeed *f, uvlong req, uvlong fork,
 			return;
 		}
 		treehash(th, (HXNode*)roots, n);
-		srvsignat(f, th, length, sig);
+		if(hc_sign_tree(f, th, length, signfork, sig, sizeof sig,
+			&siglen) < 0){
+			hc_unlock(f);
+			return;
+		}
 		have = 1;
 	}
-	body = mallocz(64 + 128*(n+1) + 64, 1);
+	body = mallocz(64 + 128*(n+1) + siglen + 16, 1);
 	if(body == nil)
 		sysfatal("hypercore serve: %r");
 	p = body;
-	end = body + 64 + 128*(n+1) + 64 - 8;
+	end = body + 64 + 128*(n+1) + siglen + 16 - 8;
 	p += putuint(p, HXUpgrade);
 	p += putuint(p, req);
 	p += putuint(p, signfork);
@@ -2358,9 +2362,9 @@ srvupgrade(PMChan *chan, HCFeed *f, uvlong req, uvlong fork,
 	srvnodearray(&p, end, roots, n);
 	p += putuint(p, 0);		/* additionalNodes */
 	if(have){
-		p += putuint(p, 64);
-		memmove(p, sig, 64);
-		p += 64;
+		p += putuint(p, siglen);
+		memmove(p, sig, siglen);
+		p += siglen;
 	} else
 		p += putuint(p, 0);
 	hc_unlock(f);
@@ -2421,7 +2425,8 @@ srvmsg(void *v, PMChan *c, int type, u8 *buf, int len)
 			if(rdu(&r, &start) < 0 || rdu(&r, &length) < 0)
 				return;
 			srvupgrade(c, l->feed, req, fork, start, length);
-		}
+		} else if(flags & HXManFlag)
+			srvmanifest(c, l->feed, req);
 		return;
 	}
 }
@@ -2904,7 +2909,6 @@ hx_feeddial_enc(char *addr, u8 *key, u8 *enckey, char *err, int errlen)
 	hx_open(&c->core);
 	c->core.pump = fedpump;
 	c->core.pumpctx = c;
-	hx_verify_compat(&c->core);
 
 	deadline = nsec() + 60000000000ULL;
 	for(tries = 0; c->core.remoteLength == 0 && !c->core.failed; tries++){
@@ -2922,6 +2926,26 @@ hx_feeddial_enc(char *addr, u8 *key, u8 *enckey, char *err, int errlen)
 		snprint(err, errlen, "feed: sync failed: %s", c->core.err);
 		goto fail;
 	}
+	if(c->core.remoteHasManifest){
+		u8 mk[32];
+
+		hx_request_manifest(&c->core);
+		for(tries = 0; !c->core.manDone && !c->core.failed
+		&& nsec() < deadline; tries++)
+			if(fedpump(c) < 0)
+				break;
+		if(!c->core.manDone){
+			snprint(err, errlen, "feed: no manifest: %s", c->core.err);
+			goto fail;
+		}
+		hx_manifest_key(mk, &c->core.man);
+		if(memcmp(mk, c->core.key, 32) != 0){
+			snprint(err, errlen, "feed: manifest key mismatch");
+			goto fail;
+		}
+		hx_verify_use(&c->core, &c->core.man, 0);
+	} else
+		hx_verify_compat(&c->core);
 	c->length = c->core.remoteLength;
 	return c;
 

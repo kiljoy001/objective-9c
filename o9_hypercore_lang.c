@@ -176,6 +176,48 @@ o9_hc_create_seed(O9String *dir, O9String *seedhex)
 }
 
 vlong
+o9_hc_create_manifest(O9String *dir, O9String *seeds, vlong quorum,
+	vlong allowPatch)
+{
+	HCFeed *f;
+	uchar **sd;
+	char *h;
+	int n, i;
+
+	if(dir == nil || seeds == nil)
+		return -1;
+	h = o9_string_data(seeds);
+	n = o9_string_len(seeds);
+	if(n == 0 || n % 64 != 0 || n / 64 > 16)
+		return -1;
+	n /= 64;
+	sd = mallocz(n * sizeof(uchar*), 1);
+	if(sd == nil)
+		return -1;
+	for(i = 0; i < n; i++){
+		sd[i] = mallocz(32, 1);
+		if(sd[i] == nil || hexparse(h + 64*i, sd[i], 32) < 0){
+			while(i >= 0)
+				free(sd[i--]);
+			free(sd);
+			return -1;
+		}
+	}
+	if(hc_create_manifest(&f, feeddir(dir), sd, n, (uvlong)quorum,
+		allowPatch != 0) < 0){
+		for(i = 0; i < n; i++)
+			free(sd[i]);
+		free(sd);
+		return -1;
+	}
+	for(i = 0; i < n; i++)
+		free(sd[i]);
+	free(sd);
+	hc_close(f);
+	return 0;
+}
+
+vlong
 o9_hc_create_enc(O9String *dir)
 {
 	HCFeed *f;
