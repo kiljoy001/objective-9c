@@ -1579,7 +1579,7 @@ hx_onmsg(void *ctx, PMChan *c, int type, u8 *buf, int len)
 		h->remoteFork = fork;
 		h->remoteLength = length;
 		h->remoteHasManifest = (flags & 8) != 0;
-		if(h->verify && length != h->verLength)
+		if(h->verify && (length != h->verLength || fork != h->verFork))
 			h->needupgrade = 1;
 		return 0;
 
