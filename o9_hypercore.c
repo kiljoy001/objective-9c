@@ -961,9 +961,10 @@ loadhead(HCFeed *f)
 	if(v == nil){ free(text); return -1; }
 	{
 		int sl = strlen(v);
+		int sr = fromhex(v, f->signature, sl / 2);
 
-		if(sl % 2 != 0 || sl / 2 > HCSigMax
-		|| fromhex(v, f->signature, sl / 2) != sl / 2){
+		fprint(2, "loadhead: sig hex %d bytes %d\n", sl, sr);
+		if(sl % 2 != 0 || sl / 2 > HCSigMax || sr != sl / 2){
 			free(v);
 			free(text);
 			return -1;
