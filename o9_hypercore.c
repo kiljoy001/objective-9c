@@ -334,6 +334,12 @@ mget(uchar *b, int n, int *o, uvlong *v)
 }
 
 int
+hc_has_manifest(HCFeed *f)
+{
+	return f != nil && f->hasman;
+}
+
+int
 hc_manifest_bytes(HCFeed *f, uchar *out, int max)
 {
 	uvlong v;
