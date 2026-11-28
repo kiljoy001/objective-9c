@@ -56,7 +56,7 @@ class Feed {
 
     // A v1 multi-signer feed.  seedHex is concatenated 64-hex signer
     // seeds; quorum 0 defaults to n/2+1.  The feed key is the manifest hash.
-    method int64 createManifest(string seedHex, int64 quorum, bool allowPatch) {
+    method int64 createManifest(string seedHex, int64 quorum, int64 allowPatch) {
         return hcmkmanifest(dir, seedHex, quorum, allowPatch);
     }
 

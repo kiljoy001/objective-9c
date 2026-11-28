@@ -6,11 +6,12 @@ import "hyperdrive.o9";
 main {
     Task<string> t = spawn FormatHexRaw(getpid());
     string dir = cat("/tmp/o9-manifest-", t.await());
-    string seeds =
-        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" +
-        "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f";
+    string seeds = cat(
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f");
+    int64 nopatch = 0;
 
-    print("new: ", hcmkmanifest(dir, seeds, 2, 0), "\n");
+    print("new: ", hcmkmanifest(dir, seeds, 2, nopatch), "\n");
     print("add0: ", hcappend(dir, "hello"), "\n");
     print("add1: ", hcappend(dir, "world!!"), "\n");
     print("len: ", hclen(dir), "\n");
