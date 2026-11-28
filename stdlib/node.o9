@@ -89,14 +89,16 @@ class DriveNode {
             string qs = c.get("quorum", "0");
             string ap = c.get("allowPatch", "0");
             string im = c.get("isManifest", "0");
-            quorum = NodeInt(qs);
+            Task<int64> tq = spawn NodeInt(qs);
+            quorum = tq.await();
             allowPatch = ap == "1";
             isManifest = im == "1";
             metadir = c.get("metadir", "");
             blobdir = c.get("blobdir", "");
             key = c.get("key", "");
             string vs = c.get("version", "0");
-            version = NodeInt(vs);
+            Task<int64> tv = spawn NodeInt(vs);
+            version = tv.await();
         }
     }
 
