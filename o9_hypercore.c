@@ -457,17 +457,20 @@ verify_manifest_head(HCFeed *f)
 		o = q;
 	}
 	for(i = 0; i < (int)nproof; i++){
+		uchar *sp;
+
 		if(mget(p, o, &o, &signer) < 0 || o + 64 > f->siglen)
 			return -1;
+		sp = p + o;
+		o += 64;
 		if(mget(p, o, &o, &patch) < 0)
 			return -1;
 		USED(patch);
 		if(signer < (uvlong)f->man.nsigners && !seen[signer]
-		&& sigverify(p + o, msg, 80, f->man.signers[signer].pk) == 0){
+		&& sigverify(sp, msg, 80, f->man.signers[signer].pk) == 0){
 			seen[signer] = 1;
 			ok++;
 		}
-		o += 64;
 	}
 	if(mget(p, o, &o, &count) < 0 || count > 128)
 		return -1;
