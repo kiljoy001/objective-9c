@@ -169,17 +169,19 @@ class DriveNode {
 
     method bool publish(string srcdir, string manifest) {
         bool ok;
+        int64 apv;
 
         if(!ensurePublisher()) {
             return false;
         }
+        if(allowPatch) { apv = 1; } else { apv = 0; }
         if(isManifest) {
             if(encKey != "") {
                 ok = pub.publishManifestEnc(srcdir, manifest, manifestSeeds,
-                    quorum, allowPatch ? 1 : 0, encKey);
+                    quorum, apv, encKey);
             } else {
                 ok = pub.publishManifest(srcdir, manifest, manifestSeeds,
-                    quorum, allowPatch ? 1 : 0);
+                    quorum, apv);
             }
         } else if(encKey != "") {
             ok = pub.publishEnc(srcdir, manifest);
@@ -434,8 +436,11 @@ class ManifestNode {
 
     method ManifestNode(string root, string name, string seedHex,
         int64 quorum, bool allowPatch) {
+        int64 apv;
+
         node = new DriveNode(root, name);
-        node.setManifest(seedHex, quorum, allowPatch ? 1 : 0);
+        if(allowPatch) { apv = 1; } else { apv = 0; }
+        node.setManifest(seedHex, quorum, apv);
     }
 
     method bool publish(string srcdir, string manifest) {
