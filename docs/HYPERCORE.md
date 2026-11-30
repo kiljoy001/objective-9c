@@ -3,9 +3,12 @@
 This is a local, cryptographically real Hypercore-style append-only log,
 with a drive layer built from Tabula `.tab` files and served over 9P.
 
-It is **not** wire-compatible with Holepunch/Node Hypercore. There is no
-Noise handshake, protomux, Hyperswarm discovery, or Hyperdrive metadata
-feed. Transport and metadata are 9P + `.tab`, by design.
+The feed on disk is not Node's storage layout: it is `key`, `secret`,
+`data`, `blocks`, `tree` and `head.tab` (below), plus `enckey` and `enc`
+when the feed is encrypted, and the `.tab` manifest is this repo's own
+drive index. On the wire, the stdlib carries the Holepunch stack itself —
+Noise, protomux, hypercore sync, a Hyperbee metadata feed, and
+DHT/holepunch/UDX — so a published drive is reachable by key.
 
 ## What is real
 
@@ -24,8 +27,15 @@ feed. Transport and metadata are 9P + `.tab`, by design.
   its peak, bag all peaks into the tree hash, and verify the head signature.
 - Full **verification** of every leaf and parent against the stored data and
   tree, plus the signed head.
+- **Truncate**: drop blocks at and after `length`, rewrite the prefix files,
+  bump `fork`, and sign the new head (`hc_truncate`, `Feed.truncate`).
+- **Default-encrypted feeds** (`Feed.createEncrypted`, `hcpublishenc`):
+  blocks are XSalsa20 ciphertext behind an 8-byte blinded-fork prefix, and
+  the tree covers the ciphertext.
+- **v1 multi-signer feeds** (`Feed.createManifest`,
+  `Feed.partialSignature`); the key is the manifest hash.
 - Append-only **storage** with a key, secret key, data, block index, tree,
-  and head.
+  and head, plus the encryption key when the feed is encrypted.
 
 Our test vectors match Node `hypercore-crypto` for the same seed and blocks.
 
@@ -141,25 +151,48 @@ Hypercore vectors.
 
 - `secret` is created mode 0600. Treat the feed directory as private; anyone
   who can read `secret` can sign new blocks.
-- Block data and manifests are not encrypted. Encrypt at the application layer
-  if needed.
-- No truncate/fork handling yet. The `fork` field is always 0.
-- No network wire protocol. Peers exchange blocks and `.tab` files over 9P.
-- No Hyperdrive metadata feed; the `.tab` manifest is the drive index.
-- Binary file payloads in the 9P view should be hex-encoded at the application
-  layer; the view is text.
+- Blocks and metadata are stored in the clear unless the feed is encrypted.
+  `Feed.createEncrypted` and `hcpublishenc` store XSalsa20 ciphertext; the
+  read capability is then `key || enckey` (128 hex chars, `capability()`),
+  and the publisher keeps the encryption key beside `secret`.
+- `Feed.truncate` is a local writer operation: it needs `secret` (and the
+  encryption key on an encrypted feed), refuses `length > current`, and
+  `o9_hc_truncate` re-verifies afterwards. There is no fork reconciliation:
+  a client follows the signed head a peer serves, and only a pinned checkout
+  fails when the fork changes (`o9_hcwire.c`).
+- The wire protocol exists: Noise XX + secretstream, protomux, hypercore
+  sync, Hyperbee metadata. `Remote` and `FeedRemote` dial a TCP address they
+  are given; `Swarm` finds the key on the DHT and holepunches a UDX
+  connection. There is no 9P listener on the swarm side.
+- Discovery limits: IPv4 only (`DHTAddr.ip[4]`), three fixed bootstrap nodes,
+  and a bounded lookup (4 rounds of 8 queries). No LAN or multicast
+  discovery.
+- Writes stay local: there is no write request on the wire, so a writer and
+  the seed serving its feed must see the same feed files.
+- The 9P view is read-only (`DriveController.writeText` returns -1) and
+  serves the bytes `hcdriveread` returns.
 
 ## The wire protocol lives in the stdlib
 
-The Holepunch wire protocol is being brought into the runtime itself, not
-reached through a file server:
+The Holepunch wire protocol is in the runtime itself, not reached through a
+file server:
 
 - `o9_noise.c` — Noise XX handshake (X25519/Ed25519, BLAKE2b, ChaCha20-
-  Poly1305), byte-identical to hyper9's vectors, which match Node.
-- `o9_secretstream.c` — XChaCha20 secretstream framing.
-- `o9_nstream.c` — handshake followed by the encrypted stream.
+  Poly1305); `o9_secretstream.c` — XChaCha20 secretstream framing;
+  `o9_nstream.c` — handshake followed by the encrypted stream. The vectors
+  are in `stdlib/e2e_nstream.o9`, run by `mk run-test`.
+- `o9_protomux.c` — channel multiplexing; `o9_hcwire.c` — hypercore sync,
+  manifests and Merkle proofs; `o9_hyperbee.c` — the metadata tree;
+  `o9_hdrive.c` — drive entries, blobs and ranges.
+- `o9_hclient.c` — the TCP peer client behind `Remote`; `o9_udx9.c` —
+  reliable UDP; `o9_holepunch.c` and `o9_punch.c` — holepunch framing;
+  `o9_dht.c` — Kademlia; `o9_hswarm.c` — the swarm driver and feed server
+  behind `Swarm` and `Seed.serveDriveNet`.
+- `o9_hypercore_lang.c` publishes a `.tab` drive as a Hyperbee metadata feed
+  plus a 64 KiB blob feed; `Remote`, `Swarm`, `FeedRemote`, `DriveWriter`
+  and `LocalDrive` are the `.o9` surface.
 
-`mk noise-c-test` runs the three vector tests (all PASS), and the host gate
-runs them too.  Next: protomux channels and the Hypercore sync protocol
-over a direct TCP peer, then the Hyperbee metadata feed that turns a feed
-into a drive, then discovery.
+`docs/WIRE.md` documents the layers, the environment knobs and the known
+limits. Still missing: a write request over the wire, a block scheduler (one
+peer answers a read), IPv6 and non-DHT discovery, and a 9P listener on the
+swarm side.
