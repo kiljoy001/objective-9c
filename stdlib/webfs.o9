@@ -1,0 +1,328 @@
+// webfs.o9 — client for the Plan 9 webfs file system (/mnt/web).
+//
+// webfs does the transport, so anything it speaks can be fetched the same
+// way: http, https, gemini, 9p, styx, and hyper (through hyperfs).
+//
+//    Web w = new Web();               // mount is /mnt/web
+//    WebResponse r = w.get("hyper://<key>/hello.txt");
+//    if(r.ok()) { print(r.text()); }
+//    else { print(r.err(), "\n"); }
+//
+// A connection is allocated by opening <mount>/clone and reading a number;
+// writing "url ..." to the clone file sets the URL, and opening
+// <mount>/<n>/body starts the request.  All files are closed before the
+// response is returned, which lets webfs release the connection.
+
+import "string.o9";
+
+class WebResponse {
+    prop string url;
+    prop string contenttype;
+    prop string body;
+    prop string errmsg;
+    prop int64 status;
+
+    method WebResponse(string u, string ct, string b, string e, int64 st) {
+        url = u;
+        contenttype = ct;
+        body = b;
+        errmsg = e;
+        status = st;
+    }
+
+    method int64 ok() {
+        if(status == 0) {
+            return 1;
+        }
+        return 0;
+    }
+
+    method string text() {
+        return body;
+    }
+
+    method string contentType() {
+        return contenttype;
+    }
+
+    method string finalUrl() {
+        return url;
+    }
+
+    method string err() {
+        return errmsg;
+    }
+}
+
+function WebParseIntRaw(string s) int64 {
+    int64 out = 0;
+    c {
+        char *p = o9_string_data(s);
+        if(p != nil)
+            out = strtoll(p, nil, 10);
+    }
+    return out;
+}
+
+// Path of a per-connection file: <mount>/<n>/<name>.
+function WebPathRaw(string mount, string num, string name) string {
+    string out;
+    c {
+        char *m = o9_string_data(mount);
+        char *n = o9_string_data(num);
+        char *f = o9_string_data(name);
+        char *p;
+
+        out = o9_string_new("", 0);
+        p = smprint("%s/%s/%s", m, n, f);
+        if(p != nil){
+            out = o9_string_new(p, strlen(p));
+            free(p);
+        }
+    }
+    return out;
+}
+
+// Reads a whole file into a string; empty when it cannot be opened.
+function WebSlurpRaw(string path) string {
+    string out;
+    c {
+        char *p = o9_string_data(path);
+        char *buf, *nb;
+        long cap, total, n;
+        int fd;
+
+        out = o9_string_new("", 0);
+        if(p != nil && p[0] != '\0' && (fd = open(p, OREAD)) >= 0){
+            cap = 8192;
+            total = 0;
+            buf = malloc(cap + 1);
+            if(buf != nil){
+                while((n = read(fd, buf + total, cap - total)) > 0){
+                    total += n;
+                    if(total >= cap){
+                        cap *= 2;
+                        nb = realloc(buf, cap + 1);
+                        if(nb == nil)
+                            break;
+                        buf = nb;
+                    }
+                }
+                out = o9_string_new(buf, total);
+                free(buf);
+            }
+            close(fd);
+        }
+    }
+    return out;
+}
+
+// Allocates a webfs connection, sets the request up and opens the body.
+// Returns "O<ctl-fd>,<body-fd>,<connection-number>" on success, or
+// "E<message>" on failure.  The caller closes both fds.
+function WebRequestRaw(string mount, string verb, string url, string ctype, string post) string {
+    string out;
+    c {
+        char *m = o9_string_data(mount);
+        char *u = o9_string_data(url);
+        char *meth = o9_string_data(verb);
+        char *ct = o9_string_data(ctype);
+        char *pd = o9_string_data(post);
+        char num[32], path[512], errbuf[256], *p;
+        long plen;
+        int cfd, bfd, n;
+
+        out = o9_string_new("", 0);
+        plen = o9_string_len(post);
+        cfd = -1;
+        bfd = -1;
+
+        if(m == nil || m[0] == '\0'){
+            out = o9_string_new("Eempty mount point", strlen("Eempty mount point"));
+        } else if(u == nil || u[0] == '\0'){
+            out = o9_string_new("Eempty url", strlen("Eempty url"));
+        } else {
+            snprint(path, sizeof path, "%s/clone", m);
+            cfd = open(path, ORDWR);
+            if(cfd < 0){
+                snprint(errbuf, sizeof errbuf, "E%r");
+                out = o9_string_new(errbuf, strlen(errbuf));
+            }
+        }
+
+        if(cfd >= 0){
+            n = read(cfd, num, sizeof num - 1);
+            if(n <= 0){
+                snprint(errbuf, sizeof errbuf, "Eclone: %r");
+                out = o9_string_new(errbuf, strlen(errbuf));
+            } else {
+                num[n] = 0;
+                while(n > 0 && (num[n-1] == '\n' || num[n-1] == ' '))
+                    num[--n] = 0;
+
+                fprint(cfd, "url %s\n", u);
+                if(strcmp(meth, "GET") != 0 && strcmp(meth, "HEAD") != 0)
+                    fprint(cfd, "request %s\n", meth);
+                if(plen > 0 && ct != nil && ct[0] != '\0')
+                    fprint(cfd, "contenttype %s\n", ct);
+                if(plen > 0 && pd != nil){
+                    snprint(path, sizeof path, "%s/%s/postbody", m, num);
+                    bfd = open(path, OWRITE);
+                    if(bfd < 0){
+                        snprint(errbuf, sizeof errbuf, "E%r");
+                        out = o9_string_new(errbuf, strlen(errbuf));
+                    } else {
+                        if(write(bfd, pd, plen) != plen){
+                            snprint(errbuf, sizeof errbuf, "Epost: %r");
+                            out = o9_string_new(errbuf, strlen(errbuf));
+                        }
+                        close(bfd);
+                        bfd = -1;
+                    }
+                }
+                if(out == nil || o9_string_len(out) == 0){
+                    snprint(path, sizeof path, "%s/%s/body", m, num);
+                    bfd = open(path, OREAD);
+                    if(bfd < 0){
+                        snprint(errbuf, sizeof errbuf, "E%r");
+                        out = o9_string_new(errbuf, strlen(errbuf));
+                    } else {
+                        p = smprint("O%d,%d,%s", cfd, bfd, num);
+                        if(p != nil){
+                            out = o9_string_new(p, strlen(p));
+                            free(p);
+                            cfd = -1;
+                            bfd = -1;
+                        }
+                    }
+                }
+            }
+        }
+        if(cfd >= 0)
+            close(cfd);
+        if(bfd >= 0)
+            close(bfd);
+    }
+    return out;
+}
+
+// Reads a body file to end of file.
+function WebReadAllRaw(int64 fd) string {
+    string out;
+    c {
+        char *buf, *nb;
+        long cap, total, n;
+
+        out = o9_string_new("", 0);
+        cap = 8192;
+        total = 0;
+        buf = malloc(cap + 1);
+        if(buf != nil){
+            while((n = read(fd, buf + total, cap - total)) > 0){
+                total += n;
+                if(total >= cap){
+                    cap *= 2;
+                    nb = realloc(buf, cap + 1);
+                    if(nb == nil)
+                        break;
+                    buf = nb;
+                }
+            }
+            out = o9_string_new(buf, total);
+            free(buf);
+        }
+    }
+    return out;
+}
+
+function WebCloseRaw(int64 fd) int64 {
+    int64 out = 0;
+    c {
+        if(fd >= 0)
+            close(fd);
+        out = 0;
+    }
+    return out;
+}
+
+class Web {
+    prop string mount;
+
+    method void at(string m) {
+        mount = m;
+    }
+
+    // One request through webfs; ctype and post are empty for GET/HEAD.
+    method WebResponse fetch(string verb, string url, string ctype, string post) {
+        string mnt = mount;
+        Task<string> tr = spawn WebRequestRaw(mnt, verb, url, ctype, post);
+        string r = tr.await();
+
+        Task<int64> tt = spawn StringStartsWithRaw(r, "O");
+        int64 isok = tt.await();
+        if(isok == 0) {
+            Task<string> te = spawn StringSliceRaw(r, 1, len(r) - 1);
+            string msg = te.await();
+            WebResponse bad = new WebResponse(url, "", "", msg, -1);
+            return bad;
+        }
+
+        Task<string> tr2 = spawn StringSliceRaw(r, 1, len(r) - 1);
+        string rest = tr2.await();
+        Task<int64> tc1 = spawn StringIndexOfRaw(rest, ",");
+        int64 c1 = tc1.await();
+        Task<string> tcf = spawn StringSliceRaw(rest, 0, c1);
+        string cfd = tcf.await();
+        Task<string> ttail = spawn StringSliceRaw(rest, c1 + 1, len(rest) - c1 - 1);
+        string tail = ttail.await();
+        Task<int64> tc2 = spawn StringIndexOfRaw(tail, ",");
+        int64 c2 = tc2.await();
+        Task<string> tbf = spawn StringSliceRaw(tail, 0, c2);
+        string bfd = tbf.await();
+        Task<string> tnum = spawn StringSliceRaw(tail, c2 + 1, len(tail) - c2 - 1);
+        string num = tnum.await();
+
+        Task<int64> tib = spawn WebParseIntRaw(bfd);
+        int64 bfdn = tib.await();
+        Task<string> tb = spawn WebReadAllRaw(bfdn);
+        string body = tb.await();
+
+        Task<string> tct = spawn WebPathRaw(mnt, num, "contenttype");
+        string ctPath = tct.await();
+        Task<string> tctv = spawn WebSlurpRaw(ctPath);
+        string ct = tctv.await();
+        Task<string> turl = spawn WebPathRaw(mnt, num, "parsed/url");
+        string urlPath = turl.await();
+        Task<string> turlv = spawn WebSlurpRaw(urlPath);
+        string finalUrl = turlv.await();
+
+        Task<int64> tcb = spawn WebCloseRaw(bfdn);
+        int64 x1 = tcb.await();
+        Task<int64> tic = spawn WebParseIntRaw(cfd);
+        int64 cfdn = tic.await();
+        Task<int64> tcc = spawn WebCloseRaw(cfdn);
+        int64 x2 = tcc.await();
+
+        Task<string> ttrim = spawn StringTrimRaw(ct);
+        string ctOut = ttrim.await();
+        Task<string> turlTrim = spawn StringTrimRaw(finalUrl);
+        string urlOut = turlTrim.await();
+        if(len(urlOut) == 0) {
+            urlOut = url;
+        }
+        WebResponse resp = new WebResponse(urlOut, ctOut, body, "", 0);
+        return resp;
+    }
+
+    method WebResponse get(string url) {
+        return fetch("GET", url, "", "");
+    }
+
+    method WebResponse head(string url) {
+        return fetch("HEAD", url, "", "");
+    }
+
+    method WebResponse post(string url, string ctype, string data) {
+        return fetch("POST", url, ctype, data);
+    }
+}

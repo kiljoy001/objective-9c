@@ -1,0 +1,47 @@
+import "stdlib/hypercore.o9";
+import "stdlib/hyperdrive.o9";
+
+main {
+    Feed f = new Feed("/tmp/o9-hypercore-feed");
+    print("create=", f.createSeed("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"), "\n");
+    print("key=", f.key(), "\n");
+    print("emptyverify=", f.verify(), "\n");
+    print("discovery=", f.discoveryKey(), "\n");
+    print("append0=", f.append(""), "\n");
+    print("append1=", f.append("hello"), "\n");
+    print("append2=", f.append("world"), "\n");
+    print("append3=", f.append("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), "\n");
+    print("append4=", f.append("final block"), "\n");
+    print("len=", f.length(), "\n");
+    print("get=", f.get(1), "\n");
+    print("root=", f.root(), "\n");
+    print("sig=", f.signature(), "\n");
+    print("verify=", f.verify(), "\n");
+    print("proofverify=", f.verifyProof(f.key(), f.proof(1)), "\n");
+    print("proofwrong=", f.verifyProof("0000000000000000000000000000000000000000000000000000000000000000", f.proof(1)), "\n");
+    print("bytelen=", f.byteLength(), "\n");
+    Block b = f.getBlock(1);
+    print("block=", b.getLength(), " ", b.verify(), "\n");
+    Stream st = new Stream();
+    print("seek=", st.findBlockIndex(f, 7), "\n");
+    print("range=", st.readRange(f, 3, 5), "\n");
+
+    Drive d = new Drive("/tmp/o9-hypercore-feed", "/tmp/o9-hypercore.tab");
+    print("driveadd=", d.add("/hello.txt", "hello world"), "\n");
+    print("driveread=", d.read("/hello.txt"), "\n");
+    print("driveadd2=", d.add("/dir/sub/file.txt", "nested"), "\n");
+    print("driveread2=", d.read("/dir/sub/file.txt"), "\n");
+    String big = new String("0123456789");
+    string blob = big.repeat(7000);
+    print("bigadd=", d.add("/big.bin", blob), "\n");
+    print("biglen=", len(d.read("/big.bin")), "\n");
+
+    Archive a = new Archive("/tmp/o9-hypercore-feed", "/tmp/o9-hypercore.tab");
+    print("count=", a.entryCount(), "\n");
+    Entry e = a.findEntry("/hello.txt");
+    print("entry=", e.getPath(), " ", e.getSize(), "\n");
+    Protocol p = new Protocol();
+    Key k = p.parseUrl(cat("hyper://", cat(f.key(), "/x")));
+    print("url=", k.isValid(), " ", k.getPath(), "\n");
+    print("manifest=\n", d.manifestText(), "\n");
+}

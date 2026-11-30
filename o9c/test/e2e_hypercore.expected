@@ -1,0 +1,64 @@
+create=0
+key=03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8
+emptyverify=1
+discovery=daaf3d66c0c7b35b2a9ca711d5cac1154025f2a37f9dd714ee59a894edaa90a9
+append0=0
+append1=1
+append2=2
+append3=3
+append4=4
+len=5
+get=hello
+root=ad49d958b8a2351e89cd7e8c75c1b0107e6b9b8fad5d3c75714b49e9e5a4a868
+sig=e7133a677163e86ee168f8236b26c086e176fb084d0d803678391d3142a276d99f43e3cca04f1f48e739d7fd06b632f81e2d08647a9468b654277105b637620a
+verify=1
+proofverify=1
+proofwrong=0
+bytelen=121
+block=5 1
+seek=2
+range=lowor
+driveadd=5
+driveread=hello world
+driveadd2=6
+driveread2=nested
+bigadd=7
+biglen=70000
+count=3
+entry=/hello.txt 11
+url=1 /x
+manifest=
+schema=drive
+	col=path
+	col=size
+	col=mode
+	col=mtime
+	col=startBlock
+	col=blockCount
+	col=contentHash
+
+path=/hello.txt
+	size=11
+	mode=0644
+	mtime=0
+	startBlock=5
+	blockCount=1
+	contentHash=256c83b297114d201b30179f3f0ef0cace9783622da5974326b436178aeef610
+
+path=/dir/sub/file.txt
+	size=6
+	mode=0644
+	mtime=0
+	startBlock=6
+	blockCount=1
+	contentHash=48f480f9f67f2a12e8ee85749fb4f2535c7980214d8cbea62c791a8b340d8abf
+
+path=/big.bin
+	size=70000
+	mode=0644
+	mtime=0
+	startBlock=7
+	blockCount=3
+	contentHash=c17dc4b04077c4b16720442bbd41cdfc5f1d0bc002c0eab175a3b7e75537e904
+
+

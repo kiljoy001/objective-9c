@@ -2052,3 +2052,159 @@ Classes:
 - `DatArchive`: Hyperdrive archive combining metadata and content feeds.
 - `DatProtocol`: Parses and validates `dat://` URLs and key formats.
 
+## Hyperdrive (wire)
+
+`hyperdrive.o9` reaches a real Hyperdrive over the network: DHT lookup,
+holepunching, UDX, Noise, protomux, Hypercore and Hyperbee, all in o9c.
+Nothing is mounted and no external service is involved.  The details are in
+[../docs/WIRE.md](../docs/WIRE.md); raw builtins are `hx*` (peer address) and
+`hxswarm*` (key only), with `nz*` for the Noise handshake.
+
+```o9
+import "hyperdrive.o9";
+
+main {
+    Swarm s = new Swarm();
+    if(s.open("3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd")) {
+        print(s.read("/hello.txt"));                 // whole file, hex
+        print(s.range("/hello.txt", 0, 5));          // "68656c6c6f"
+        print(s.stat("/hello.txt"));                 // "16 0 0"
+        print(s.list("/"));                          // one name per line
+        s.close();
+    }
+}
+```
+
+Classes:
+- `Remote`: A drive at a known peer address, dialled directly over TCP (no DHT or holepunch); `open(addr, keyhex)`, `read`, `list`, `stat`, `range`, `err`, `close`.
+- `Swarm`: A drive reached by key alone through the DHT; same surface, `open(keyhex)`.
+- `LocalDrive`: The local `.tab`-manifest drive with the same surface, plus `size`, `mtime`, `isdir`, `count` and `path`, so callers do not care whether bytes came over the wire or from this machine's feed.
+- `NoiseStream` (`noise.o9`): The Noise handshake and cipher stream as an object (`handshake`, `readHandshake`, `send`, `recv`).
+
+`hxswarm` keeps one helper process for the program and one drive slot per
+open key; opening the same key again bumps a refcount, and a failed open
+leaves the other drives alone.
+
+## SIP and RTP
+
+`sip.o9` is the signalling half of an audio call: URI and message objects,
+MD5 digest auth, a UDP transport, REGISTER and one INVITE/ACK/BYE dialog.
+`sdp.o9` builds and parses the one-stream audio SDP, `rtp.o9` is the packet
+header, `g711.o9` is mu-law, and `audio.o9` is a PCM sink. The narrative,
+the e2e tests and the limits are in [../docs/SIP.md](../docs/SIP.md).
+
+```o9
+import "sip.o9";
+
+main {
+    string server = "192.168.1.116";
+    string addr = cat(cat("udp!", server), "!5060");
+    SipTransport t = new SipTransport();
+    print("open ", t.open(addr), "\n");
+    t.setTimeout(3000);
+
+    SipRegister r = new SipRegister();
+    print("register ", r.register(t, server, "1000", "secret", 300), "\n");
+    print("code ", r.code, " ", r.reason, "\n");
+    t.close();
+}
+```
+
+`SipURI` is a `sip:` or `sips:` address split into scheme, user, host, port
+and params.
+
+Methods:
+
+- `SipURI()`
+- `parse(string text) bool`
+- `text() string`
+
+`SipMessage` is one SIP request or response: start line, ordered headers
+and body.
+
+Methods:
+
+- `SipMessage()`
+- `addHeader(string name, string value) void`
+- `setHeader(string name, string value) bool`
+- `header(string name) string`
+- `headerAll(string name) string`
+- `parse(string raw) bool`
+- `text() string`
+
+`SipDigest` is an RFC 2617 MD5 challenge and the matching
+`Authorization`/`Proxy-Authorization` value.
+
+Methods:
+
+- `SipDigest()`
+- `parse(string challenge) bool`
+- `authorization(string user, string pass, string verb, string uri, string nc, string cnonce) string`
+
+`SipTransport` is a connected UDP socket with the SIP send/receive retry
+loop.
+
+Methods:
+
+- `SipTransport()`
+- `open(string addr) bool`
+- `local() string`
+- `host() string`
+- `exchange(SipMessage m) SipMessage`
+- `setTimeout(int64 ms) bool`
+- `send(string data) bool`
+- `recv(int64 max) string`
+- `close() void`
+
+`SipRegister` is one REGISTER exchange, including the 401/407 digest retry.
+
+Methods:
+
+- `SipRegister()`
+- `register(SipTransport t, string server, string user, string pass, int64 expires) bool`
+
+`SipInvite` is one call dialog: INVITE with an SDP body, ACK, the media
+address from the answer, and BYE.
+
+Methods:
+
+- `SipInvite()`
+- `invite(SipTransport t, string srv, string usr, string pass, string dst, string body) bool`
+- `bye(SipTransport t) bool`
+
+`SdpOffer` is the SDP body for one G.711 audio stream.
+
+Methods:
+
+- `audio(string ip, int64 port) string`
+
+`SdpAnswer` is the parsed remote answer: IP, port and payload list.
+
+Methods:
+
+- `SdpAnswer()`
+- `parse(string sdp) bool`
+
+`RtpPacket` is the fixed 12-byte RTP header plus payload.
+
+Methods:
+
+- `RtpPacket()`
+- `build() string`
+- `parse(string data) bool`
+
+`G711` converts between signed 16-bit samples and 8-bit mu-law codes.
+
+Methods:
+
+- `decode(int64 code) int64`
+- `encode(int64 pcm) int64`
+
+`AudioSink` writes signed 16-bit little-endian PCM to a TCP endpoint.
+
+Methods:
+
+- `AudioSink()`
+- `openTcp(string addr) bool`
+- `writePcm(string pcm) int64`
+- `close() void`

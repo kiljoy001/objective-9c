@@ -1,0 +1,809 @@
+// hyperdrive.o9 — Tabula-manifest drive over a Hypercore feed.
+//
+// The drive manifest is a normal .tab file:
+//
+//   schema=drive
+//       col=path
+//       col=size
+//       col=mode
+//       col=mtime
+//       col=startBlock
+//       col=blockCount
+//       col=contentHash
+//
+//   path=/movies/sample.mp4
+//       size=...
+//       mode=0644
+//       mtime=0
+//       startBlock=0
+//       blockCount=1
+//       contentHash=...
+//
+// File bytes live in the feed's blocks.  The local classes below serve a
+// manifest and feed by path; Remote/Swarm use the Holepunch wire protocol.
+//
+// Security model: the drive key (and its discovery key / topic) is the read
+// capability.  Anyone holding it can list the tree and fetch every file;
+// there is no per-peer ACL and no path-level secret.  Hand out a key only
+// if you would hand out the whole drive.  An encrypted drive splits the
+// capability: the drive key locates and verifies the log, and the 32-byte
+// encryption key is what turns blocks into plaintext (key || enckey, 128
+// hex chars, accepted by Swarm.open).  A private drive needs that
+// capability, not an unguessable path.
+
+import "hypercore.o9";
+import "bytes.o9";
+import "string.o9";
+import "view.o9";
+
+// A raw C block is only allowed in a function body, and module functions
+// are entered with spawn, so the stat size comes back through a task.
+function parseIntRaw(string s) int64 {
+    int64 out = 0;
+    c {
+        char *p = o9_string_data(s);
+        if(p != nil)
+            out = strtoll(p, nil, 10);
+    }
+    return out;
+}
+
+class Drive {
+    prop string feedDir;
+    prop string manifest;
+
+    method Drive(string feed, string manifestPath) {
+        feedDir = feed;
+        manifest = manifestPath;
+    }
+
+    method int64 add(string path, string content) {
+        return hcdriveadd(feedDir, manifest, path, content);
+    }
+
+    method string read(string path) {
+        return hcdriveread(feedDir, manifest, path);
+    }
+
+    method string manifestText() {
+        return hcdrivemanifest(feedDir, manifest);
+    }
+}
+
+
+class Entry {
+    prop string path;
+    prop int64 size;
+    prop int64 offset;
+    prop int64 blocks;
+    prop int64 mtime;
+    prop bool isDir;
+
+    method Entry(string p, int64 sz, int64 off, int64 blk, int64 mt, bool dir) {
+        path = p;
+        size = sz;
+        offset = off;
+        blocks = blk;
+        mtime = mt;
+        isDir = dir;
+    }
+
+    method string getPath() { return path; }
+    method int64 getSize() { return size; }
+    method int64 getOffset() { return offset; }
+    method int64 getBlocks() { return blocks; }
+    method int64 getMtime() { return mtime; }
+    method bool isDirectory() { return isDir; }
+}
+
+class Archive {
+    prop string feedDir;
+    prop string manifest;
+
+    method Archive(string feed, string manifestPath) {
+        feedDir = feed;
+        manifest = manifestPath;
+    }
+
+    method int64 addFile(string path, string content) {
+        Drive d = new Drive(feedDir, manifest);
+        return d.add(path, content);
+    }
+
+    method string read(string path) {
+        Drive d = new Drive(feedDir, manifest);
+        return d.read(path);
+    }
+
+    method int64 entryCount() {
+        return hcdrivecount(feedDir, manifest);
+    }
+
+    method Entry getEntry(int64 index) {
+        string p = hcdriveentry(feedDir, manifest, index, "path");
+        if(p == nil) {
+            Entry empty = new Entry("", 0, 0, 0, 0, false);
+        return empty;
+        }
+        int64 size = hcdriveentryint(feedDir, manifest, index, "size");
+        int64 off = hcdriveentryint(feedDir, manifest, index, "startBlock");
+        int64 blocks = hcdriveentryint(feedDir, manifest, index, "blockCount");
+        int64 mt = hcdriveentryint(feedDir, manifest, index, "mtime");
+        Entry e = new Entry(p, size, off, blocks, mt, false);
+        return e;
+    }
+
+    method Entry findEntry(string path) {
+        int64 i = 0;
+        int64 total = entryCount();
+        while(i < total) {
+            Entry e = getEntry(i);
+            if(cmp(e.getPath(), path) == 0) {
+                return e;
+            }
+            i = i + 1;
+        }
+        Entry empty = new Entry("", 0, 0, 0, 0, false);
+        return empty;
+    }
+
+    method Feed getMetadataFeed() {
+        Feed f = new Feed(feedDir);
+        return f;
+    }
+
+    method Feed getContentFeed() {
+        Feed f = new Feed(feedDir);
+        return f;
+    }
+}
+
+class Key {
+    prop string key;
+    prop string discoveryKey;
+    prop string path;
+    prop bool valid;
+
+    method Key(string k, string dk, string p, bool v) {
+        key = k;
+        discoveryKey = dk;
+        path = p;
+        valid = v;
+    }
+
+    method string getKey() { return key; }
+    method string getDiscoveryKey() { return discoveryKey; }
+    method string getPath() { return path; }
+    method bool isValid() { return valid; }
+}
+
+class Protocol {
+    method Protocol() {
+    }
+
+    method Key parseUrl(string url) {
+        String u = new String(url);
+        string rest;
+        if(u.startsWith("dat://")) {
+            rest = slice(url, 6, len(url) - 6);
+        } else if(u.startsWith("hyper://")) {
+            rest = slice(url, 8, len(url) - 8);
+        } else {
+            Key bad = new Key("", "", "", false);
+            return bad;
+        }
+        String r = new String(rest);
+        int64 slash = r.indexOf("/");
+        string key = rest;
+        string path = "/";
+        if(slash >= 0) {
+            key = slice(rest, 0, slash);
+            path = slice(rest, slash, len(rest) - slash);
+        }
+        string disc = hcdrivediscovery(key);
+        if(disc == nil) {
+            Key bad = new Key(key, "", path, false);
+            return bad;
+        }
+        Key good = new Key(key, disc, path, true);
+        return good;
+    }
+}
+
+/*
+ * DriveController turns the drive manifest into a read-only 9P view.
+ * Install it with viewController(controller); serve();
+ */
+class DriveController {
+    ViewController;
+    prop string feedDir;
+    prop string manifest;
+    private Dict<string,FileTree> trees;
+
+    method DriveController(string feed, string manifestPath) {
+        feedDir = feed;
+        manifest = manifestPath;
+    }
+
+    private method string rel(string path) {
+        String p = new String(path);
+        if(p.startsWith("/")) {
+            return p.slice(1, p.length() - 1);
+        }
+        return path;
+    }
+
+    private method void ensureDirs(FileTree tree, string path) {
+        String p = new String(path);
+        int64 pos = 0;
+        int64 rel = 0;
+        while(rel >= 0) {
+            string sub = p.slice(pos, p.length() - pos);
+            String rest = new String(sub);
+            rel = rest.indexOf("/");
+            if(rel >= 0) {
+                int64 slash = pos + rel;
+                if(slash > 0) {
+                    tree.dir(p.slice(0, slash));
+                }
+                pos = slash + 1;
+            }
+        }
+    }
+
+    internal method FileTree display(string id, string caller) {
+        FileTree tree = new FileTree();
+        string text = hcdrivemanifest(feedDir, manifest);
+        String m = new String(text);
+        int64 i = 0;
+        int64 total = m.length() + 1;
+        while(i < total) {
+            string line = m.line(i);
+            if(len(line) > 5 && cmp(slice(line, 0, 5), "path=") == 0) {
+                string path = rel(slice(line, 5, len(line) - 5));
+                ensureDirs(tree, path);
+                tree.live(path, false);
+            }
+            i = i + 1;
+        }
+        trees[id] = tree;
+        return tree;
+    }
+
+    internal method string readText(string id, string path) {
+        String p = new String(path);
+        if(p.startsWith("/")) {
+            return hcdriveread(feedDir, manifest, path);
+        }
+        return hcdriveread(feedDir, manifest, cat("/", path));
+    }
+
+    internal method int64 writeText(string id, string path, int64 offset, string text, bool truncate) {
+        return -1;
+    }
+}
+
+/*
+ * Remote is a drive on another peer, reached over TCP with Noise,
+ * protomux and the hypercore sync protocol (the vendored wire code).
+ * No discovery yet: give it the peer's address.
+ *
+ *     Remote r = new Remote();
+ *     if(r.open("tcp!10.0.2.15!9999", keyhex)) {
+ *         string html = r.read("/index.html");
+ *     }
+ */
+class Remote {
+    prop int64 handle;
+
+    method Remote() {
+        handle = -1;
+    }
+
+    method bool open(string addr, string keyhex) {
+        handle = hxdial(addr, keyhex);
+        return handle >= 0;
+    }
+
+    // A signed snapshot at metadata feed length `version` (read-only).
+    method bool openAt(string addr, string keyhex, int64 version) {
+        handle = hxdialversion(addr, keyhex, version);
+        return handle >= 0;
+    }
+
+    method bool ok() {
+        return handle >= 0;
+    }
+
+    method string read(string path) {
+        return hxread(handle, path);
+    }
+
+    method string list(string path) {
+        return hxlist(handle, path);
+    }
+
+    method string stat(string path) {
+        return hxstat(handle, path);
+    }
+
+    method string range(string path, int64 off, int64 len) {
+        return hxrange(handle, path, off, len);
+    }
+
+    // Whole file of any size.  read() hands the whole body to one builtin;
+    // this walks it in fixed chunks so a large file costs one chunk-sized
+    // string plus the result.
+    method string readAll(string path) {
+        string statline = stat(path);
+        String st = new String(statline);
+        string sizeField = st.field(" ", 0);
+        Task<int64> t = spawn parseIntRaw(sizeField);
+        int64 size;
+        int64 off;
+        string out;
+        bool more;
+
+        size = t.await();
+        out = "";
+        off = 0;
+        more = true;
+        while(off < size && more) {
+            string part = range(path, off, 262144);
+            if(part == nil) {
+                return nil;
+            }
+            if(len(part) == 0) {
+                more = false;
+            } else {
+                out = cat(out, part);
+                off = off + len(part) / 2;
+            }
+        }
+        return out;
+    }
+
+    // The file as text (hex decoded), or nil.
+    method string readText(string path) {
+        string hex = readAll(path);
+        if(hex == nil) {
+            return nil;
+        }
+        Bytes b = new Bytes("");
+        if(!b.fromHex(hex)) {
+            return nil;
+        }
+        return b.text();
+    }
+
+    method string err() {
+        return hxerr(handle);
+    }
+
+    method void close() {
+        hxclose(handle);
+        handle = -1;
+    }
+}
+
+/*
+ * Swarm is a drive reached by key through the DHT and holepunching --
+ * no peer address needed.  Same object surface as Remote.
+ */
+class Swarm {
+    prop int64 handle;
+
+    method Swarm() {
+        handle = -1;
+    }
+
+    method bool open(string keyhex) {
+        handle = hxswarm(keyhex);
+        return handle >= 0;
+    }
+
+    // A signed snapshot at metadata feed length `version`: files whose
+    // metadata entry is at or after `version` are not visible, and the
+    // blob feed is cut at the highest block those entries reference.
+    method bool openAt(string keyhex, int64 version) {
+        handle = hxswarmversion(keyhex, version);
+        return handle >= 0;
+    }
+
+    method bool ok() {
+        return handle >= 0;
+    }
+
+    // Process a queued sync/keepalive so a live append becomes visible to
+    // the next read.  Bounded; returns 0 even if nothing was queued.
+    method int64 refresh() {
+        return hxswarmpump(handle);
+    }
+
+    method string read(string path) {
+        return hxswarmread(handle, path);
+    }
+
+    // Names directly under path, one per line.
+    method string list(string path) {
+        return hxswarmlist(handle, path);
+    }
+
+    // "size isdir mtime".
+    method string stat(string path) {
+        return hxswarmstat(handle, path);
+    }
+
+    // Bytes [off, off+len) as hex.
+    method string range(string path, int64 off, int64 len) {
+        return hxswarmrange(handle, path, off, len);
+    }
+
+    // Whole file of any size.  read() hands the whole body to one builtin;
+    // this walks it in fixed chunks so a large file costs one chunk-sized
+    // string plus the result.
+    method string readAll(string path) {
+        string statline = stat(path);
+        String st = new String(statline);
+        string sizeField = st.field(" ", 0);
+        Task<int64> t = spawn parseIntRaw(sizeField);
+        int64 size;
+        int64 off;
+        string out;
+        bool more;
+
+        size = t.await();
+        out = "";
+        off = 0;
+        more = true;
+        while(off < size && more) {
+            string part = range(path, off, 262144);
+            if(part == nil) {
+                return nil;
+            }
+            if(len(part) == 0) {
+                more = false;
+            } else {
+                out = cat(out, part);
+                off = off + len(part) / 2;
+            }
+        }
+        return out;
+    }
+
+    // The file as text (hex decoded), or nil.
+    method string readText(string path) {
+        string hex = readAll(path);
+        if(hex == nil) {
+            return nil;
+        }
+        Bytes b = new Bytes("");
+        if(!b.fromHex(hex)) {
+            return nil;
+        }
+        return b.text();
+    }
+
+    method string err() {
+        return hxswarmerr(handle);
+    }
+
+    method void close() {
+        hxswarmclose(handle);
+        handle = -1;
+    }
+}
+
+/*
+ * LocalDrive is the local, .tab-manifest drive with the same surface as
+ * Swarm and Remote, so application code does not care whether the bytes
+ * came over the wire or from this machine's feed.
+ */
+// Append to a published drive.  The metadata gets one entry block and a
+// new flat index under a single signed head; the seed picks it up on its
+// next idle refresh and connected clients can call Swarm.refresh().
+class DriveWriter {
+    prop string metadir;
+    prop string blobdir;
+
+    method DriveWriter(string meta, string blob) {
+        metadir = meta;
+        blobdir = blob;
+    }
+
+    method int64 put(string path, string content) {
+        return hcdriveput(metadir, blobdir, path, content);
+    }
+}
+
+class LocalDrive {
+    prop string dir;
+    prop string manifest;
+    prop string errmsg;
+
+    method LocalDrive() {
+        dir = "";
+        manifest = "";
+        errmsg = "";
+    }
+
+    method bool open(string d, string m) {
+        dir = d;
+        manifest = m;
+        if(hcdrivecount(dir, manifest) < 0) {
+            errmsg = "cannot read the drive manifest";
+            return false;
+        }
+        return true;
+    }
+
+    method string read(string path) {
+        return hcdriveread(dir, manifest, path);
+    }
+
+    // Same surface as Swarm and Remote: readAll is read() for a local
+    // drive (there is no range builtin for the .tab form), and readText
+    // decodes the hex body.
+    method string readAll(string path) {
+        return read(path);
+    }
+
+    method string readText(string path) {
+        string hex = read(path);
+        Bytes b;
+
+        if(hex == nil) {
+            return nil;
+        }
+        b = new Bytes("");
+        if(!b.fromHex(hex)) {
+            return nil;
+        }
+        return b.text();
+    }
+
+    method int64 count() {
+        return hcdrivecount(dir, manifest);
+    }
+
+    // Manifest path of entry i, for callers that walk the drive.
+    method string path(int64 i) {
+        return hcdriveentry(dir, manifest, i, "path");
+    }
+
+    method string restFor(string base, string full) {
+        String prefix = new String(cat(base, "/"));
+        String p = new String(full);
+        return p.slice(len(prefix.value), len(p.value) - len(prefix.value));
+    }
+
+    internal method int64 entry(string path) {
+        int64 i;
+        int64 n;
+
+        n = hcdrivecount(dir, manifest);
+        for(i = 0; i < n; i = i + 1) {
+            String p = new String(hcdriveentry(dir, manifest, i, "path"));
+            bool same = p.equals(path);
+            if(same) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    method int64 size(string path) {
+        int64 i;
+
+        i = entry(path);
+        if(i < 0) {
+            return -1;
+        }
+        return hcdriveentryint(dir, manifest, i, "size");
+    }
+
+    method int64 mtime(string path) {
+        int64 i;
+
+        i = entry(path);
+        if(i < 0) {
+            return -1;
+        }
+        return hcdriveentryint(dir, manifest, i, "mtime");
+    }
+
+    // A path with no entry of its own is a directory if entries live under it.
+    method bool isdir(string path) {
+        int64 i;
+        int64 n;
+        string pref;
+        String s = new String(path);
+        bool root = s.equals("") || s.equals("/");
+
+        if(root) {
+            return count() > 0;
+        }
+        if(entry(path) >= 0) {
+            return false;
+        }
+        pref = cat(path, "/");
+        n = hcdrivecount(dir, manifest);
+        for(i = 0; i < n; i = i + 1) {
+            String p = new String(hcdriveentry(dir, manifest, i, "path"));
+            bool under = p.startsWith(pref);
+            if(under) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Names directly under path, one per line; directories end in "/".
+    method string list(string path) {
+        string out;
+        String pre;
+        String prefix;
+        int64 i;
+        int64 n;
+        bool trail;
+        string child;
+
+        pre = new String(path);
+        trail = pre.endsWith("/");
+        if(trail) {
+            prefix = new String(path);
+        } else {
+            prefix = new String(cat(path, "/"));
+        }
+        out = "";
+        n = hcdrivecount(dir, manifest);
+        for(i = 0; i < n; i = i + 1) {
+            String p = new String(hcdriveentry(dir, manifest, i, "path"));
+            bool under = p.startsWith(prefix.value);
+            if(under) {
+                child = component(prefix.value, p.value);
+                bool dup = false;
+                int64 j;
+                for(j = 0; j < i; j = j + 1) {
+                    String q = new String(hcdriveentry(dir, manifest, j, "path"));
+                    bool u2 = q.startsWith(prefix.value);
+                    if(u2) {
+                        string c2 = component(prefix.value, q.value);
+                        String cc = new String(c2);
+                        if(cc.equals(child)) {
+                            dup = true;
+                        }
+                    }
+                }
+                if(!dup) {
+                    if(len(out) > 0) {
+                        out = cat(out, "\n");
+                    }
+                    out = cat(out, child);
+                }
+            }
+        }
+        return out;
+    }
+
+    // The first path component of full below base, with "/" if it is a directory.
+    internal method string component(string base, string full) {
+        String b = new String(base);
+        String f = new String(full);
+        string rest = f.slice(len(b.value), len(f.value) - len(b.value));
+        String r = new String(rest);
+        int64 slash = r.indexOf("/");
+        if(slash < 0) {
+            return rest;
+        }
+        return cat(r.slice(0, slash), "/");
+    }
+
+    method string err() {
+        return errmsg;
+    }
+
+    method void close() {
+        dir = "";
+        manifest = "";
+    }
+}
+
+/*
+ * Seed serves a local hypercore feed on a TCP address.  serve() returns
+ * the bound address, so a client elsewhere can dial it:
+ *
+ *     Seed s = new Seed();
+ *     if(s.serve("/tmp/feed", "tcp!*!0"))
+ *         print(s.address());
+ */
+class Seed {
+    prop int64 handle;
+    prop string addr;
+
+    method Seed() {
+        handle = -1;
+        addr = "";
+    }
+
+    method bool serve(string dir, string bindaddr) {
+        handle = hxseedserve(dir, bindaddr);
+        if(handle < 0) {
+            return false;
+        }
+        addr = hxseedaddr(handle);
+        return true;
+    }
+
+    // Serve a published drive: its metadata feed and its blob feed.
+    method bool serveDrive(string metadir, string blobdir, string bindaddr) {
+        handle = hxseeddrive(metadir, blobdir, bindaddr);
+        if(handle < 0) {
+            return false;
+        }
+        addr = hxseedaddr(handle);
+        return true;
+    }
+
+    // Serve a published drive on the DHT, announced under its own key.
+    method bool serveDriveNet(string metadir, string blobdir) {
+        handle = hxseednet(metadir, blobdir);
+        if(handle < 0) {
+            return false;
+        }
+        addr = hxseedaddr(handle);
+        return true;
+    }
+
+    method string address() {
+        return addr;
+    }
+
+    method string err() {
+        return hxseederr();
+    }
+
+    method void close() {
+        if(handle >= 0) {
+            hxseedclose(handle);
+            handle = -1;
+            addr = "";
+        }
+    }
+}
+
+/*
+ * FeedRemote is a raw hypercore feed at an address: block(i) returns that
+ * block as hex, and length() is the number of blocks at open time.
+ */
+class FeedRemote {
+    prop int64 handle;
+
+    method FeedRemote() {
+        handle = -1;
+    }
+
+    method bool open(string addr, string keyhex) {
+        handle = hxfeed(addr, keyhex);
+        return handle >= 0;
+    }
+
+    method int64 length() {
+        return hxfeedlen(handle);
+    }
+
+    method string block(int64 index) {
+        return hxfeedblock(handle, index);
+    }
+
+    method string err() {
+        return hxfeederr(handle);
+    }
+
+    method void close() {
+        if(handle >= 0) {
+            hxfeedclose(handle);
+            handle = -1;
+        }
+    }
+}

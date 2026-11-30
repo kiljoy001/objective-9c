@@ -37,6 +37,40 @@ threadmain(int, char**)
 	if(strlen(h1) != 64 || strcmp(h1, h2) != 0)
 		sysfatal("hash not stable");
 
+	/* MD5 vectors from RFC 1321 (SIP digest authentication). */
+	{
+		static struct {
+			char *msg;
+			char *hex;
+		} v[] = {
+			{"", "d41d8cd98f00b204e9800998ecf8427e"},
+			{"a", "0cc175b9c0f1b6a831c399e269772661"},
+			{"abc", "900150983cd24fb0d6963f7d28e17f72"},
+			{"message digest", "f96b697d7cb7938d525a2f31aaf161d0"},
+			{"abcdefghijklmnopqrstuvwxyz", "c3fcd3d76192e4007dfb496cca67e13b"},
+			{"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+			 "d174ab98d277d9f5a5611c2c9f419d9f"},
+			{"12345678901234567890123456789012345678901234567890123456789012345678901234567890",
+			 "57edf4a22be3c955ac49da2e2107b67a"},
+		};
+		int i;
+		O9String *s, *d;
+		char *sd;
+
+		for(i = 0; i < nelem(v); i++){
+			s = o9_string_from_c(v[i].msg);
+			d = o9_md5(s);
+			sd = d != nil ? o9_string_cstr(d) : nil;
+			if(sd == nil || strcmp(sd, v[i].hex) != 0)
+				sysfatal("md5(%s) = %s, want %s", v[i].msg,
+					sd != nil ? sd : "<nil>", v[i].hex);
+			free(sd);
+			if(d != nil)
+				o9_string_release(d);
+			o9_string_release(s);
+		}
+	}
+
 	pass = o9_string_from_c("hunter2");
 	salt = o9_string_from_c("e2e.vault.salt");
 	pk = o9_passkey(pass, salt);

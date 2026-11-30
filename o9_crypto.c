@@ -1,7 +1,10 @@
 #include <u.h>
 #include <libc.h>
+#ifndef MONO_PLAN9
 #define MONO_PLAN9
+#endif
 #include "monocypher.h"
+#include "tweetnacl_p9.h"
 #include "o9.h"
 
 /*
@@ -1043,4 +1046,398 @@ o9_vault_close(O9Vault *v)
 		v->arena = nil;
 	}
 	free(v);
+}
+
+/*
+ * Wire-protocol primitives.
+ *
+ * Noise and the hypercore stream need a few raw monocypher operations that
+ * the text API deliberately hid: BLAKE2b with a caller-chosen digest size,
+ * HMAC-BLAKE2b (the Noise HKDF), and the ChaCha20/Poly1305 pair underneath
+ * secretstream.  They are only useful for building protocols, so they are
+ * plain functions with no key/format policy of their own; the policy lives
+ * in stdlib/noise.o9.
+ */
+
+static void
+hmac_blake2b(uchar *out, int outlen, uchar *key, int keylen, uchar *data, int datalen)
+{
+	uchar k[128], ipad[128], opad[128], inner[64];
+	crypto_blake2b_ctx ctx;
+	int i;
+
+	memset(k, 0, sizeof k);
+	if(keylen > 128)
+		crypto_blake2b(k, 64, key, keylen);
+	else if(keylen > 0)
+		memmove(k, key, keylen);
+	for(i = 0; i < 128; i++){
+		ipad[i] = k[i] ^ 0x36;
+		opad[i] = k[i] ^ 0x5c;
+	}
+	crypto_blake2b_init(&ctx, 64);
+	crypto_blake2b_update(&ctx, ipad, 128);
+	if(datalen > 0)
+		crypto_blake2b_update(&ctx, data, datalen);
+	crypto_blake2b_final(&ctx, inner);
+	crypto_blake2b_init(&ctx, 64);
+	crypto_blake2b_update(&ctx, opad, 128);
+	crypto_blake2b_update(&ctx, inner, 64);
+	crypto_blake2b_final(&ctx, out);
+	if(outlen < 64)
+		memset(out + outlen, 0, 64 - outlen);
+}
+
+/* hashx(msg, outlen) -> hex BLAKE2b of outlen bytes (1..64). */
+O9String*
+o9_hashx(O9String *msg, vlong outlen)
+{
+	uchar h[64];
+	char hex[129];
+	char *cmsg;
+	int n;
+
+	if(msg == nil)
+		return nil;
+	n = (int)outlen;
+	if(n < 1) n = 1;
+	if(n > 64) n = 64;
+	cmsg = o9_string_data(msg);
+	crypto_blake2b(h, n, (uchar*)cmsg, o9_string_len(msg));
+	tohex(h, n, hex);
+	return o9_string_take(strdup(hex));
+}
+
+/* hmac(key, msg) -> hex HMAC-BLAKE2b (64-byte tag, Noise HKDF). */
+O9String*
+o9_hmac(O9String *keyhex, O9String *msg)
+{
+	uchar key[64], out[64];
+	char hex[129];
+	int klen;
+
+	if(keyhex == nil || msg == nil)
+		return nil;
+	klen = fromhex(o9_string_data(keyhex), key, sizeof key);
+	if(klen < 0)
+		return nil;
+	hmac_blake2b(out, 64, key, klen, (uchar*)o9_string_data(msg), o9_string_len(msg));
+	crypto_wipe(key, sizeof key);
+	tohex(out, 64, hex);
+	return o9_string_take(strdup(hex));
+}
+
+/*
+ * md5(msg) -> lowercase hex MD5 (RFC 1321).
+ *
+ * SIP digest authentication (RFC 2617) is still overwhelmingly MD5, so
+ * the runtime needs this even though o9's own crypto is BLAKE2b.  It is
+ * a digest only: no key material, no protocol state.
+ */
+typedef struct Md5 Md5;
+struct Md5 {
+	ulong	h[4];
+	uvlong	bytes;
+	uchar	buf[64];
+	int	nbuf;
+};
+
+static void
+md5_block(Md5 *c, uchar *p)
+{
+	static ulong K[64] = {
+		0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee,
+		0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+		0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
+		0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+		0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa,
+		0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+		0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+		0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+		0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
+		0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+		0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
+		0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+		0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039,
+		0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+		0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
+		0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+	};
+	static int S[64] = {
+		7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+		5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+		4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+		6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+	};
+	ulong a, b, cc, d, f, t, x;
+	ulong m[16];
+	int i, g;
+
+	for(i = 0; i < 16; i++)
+		m[i] = (ulong)p[i*4] | ((ulong)p[i*4+1] << 8) |
+			((ulong)p[i*4+2] << 16) | ((ulong)p[i*4+3] << 24);
+	a = c->h[0];
+	b = c->h[1];
+	cc = c->h[2];
+	d = c->h[3];
+	for(i = 0; i < 64; i++){
+		if(i < 16){
+			f = (b & cc) | (~b & d);
+			g = i;
+		}else if(i < 32){
+			f = (d & b) | (~d & cc);
+			g = (5*i + 1) & 15;
+		}else if(i < 48){
+			f = b ^ cc ^ d;
+			g = (3*i + 5) & 15;
+		}else{
+			f = cc ^ (b | ~d);
+			g = (7*i) & 15;
+		}
+		x = a + f + K[i] + m[g];
+		t = d;
+		d = cc;
+		cc = b;
+		b = b + ((x << S[i]) | (x >> (32 - S[i])));
+		a = t;
+	}
+	c->h[0] += a;
+	c->h[1] += b;
+	c->h[2] += cc;
+	c->h[3] += d;
+}
+
+static void
+md5_update(Md5 *c, uchar *p, vlong n)
+{
+	vlong i;
+
+	c->bytes += n;
+	while(n > 0){
+		i = 64 - c->nbuf;
+		if(i > n)
+			i = n;
+		memmove(c->buf + c->nbuf, p, i);
+		c->nbuf += i;
+		p += i;
+		n -= i;
+		if(c->nbuf == 64){
+			md5_block(c, c->buf);
+			c->nbuf = 0;
+		}
+	}
+}
+
+static void
+md5_final(Md5 *c, uchar out[16])
+{
+	uchar pad[72];
+	uvlong bits;
+	int i, n;
+
+	bits = c->bytes * 8;
+	n = (56 - ((c->bytes + 1) % 64) + 64) % 64;
+	memset(pad, 0, sizeof pad);
+	pad[0] = 0x80;
+	for(i = 0; i < 8; i++)
+		pad[1 + n + i] = (bits >> (8*i)) & 0xff;
+	md5_update(c, pad, 1 + n + 8);
+	for(i = 0; i < 4; i++){
+		out[i*4] = c->h[i] & 0xff;
+		out[i*4+1] = (c->h[i] >> 8) & 0xff;
+		out[i*4+2] = (c->h[i] >> 16) & 0xff;
+		out[i*4+3] = (c->h[i] >> 24) & 0xff;
+	}
+}
+
+O9String*
+o9_md5(O9String *msg)
+{
+	Md5 c;
+	uchar out[16];
+	char hex[33];
+
+	if(msg == nil)
+		return nil;
+	c.h[0] = 0x67452301;
+	c.h[1] = 0xefcdab89;
+	c.h[2] = 0x98badcfe;
+	c.h[3] = 0x10325476;
+	c.bytes = 0;
+	c.nbuf = 0;
+	md5_update(&c, (uchar*)o9_string_data(msg), o9_string_len(msg));
+	md5_final(&c, out);
+	tohex(out, 16, hex);
+	return o9_string_take(strdup(hex));
+}
+
+/* chacha(key, nonce, counter, msg) -> hex ChaCha20-IETF keystream XOR. */
+O9String*
+o9_chacha(O9String *keyhex, O9String *noncehex, vlong counter, O9String *msg)
+{
+	uchar key[32], nonce[12], *out;
+	char *hex;
+	int n, klen, nlen;
+
+	if(keyhex == nil || noncehex == nil || msg == nil)
+		return nil;
+	klen = fromhex(o9_string_data(keyhex), key, sizeof key);
+	nlen = fromhex(o9_string_data(noncehex), nonce, sizeof nonce);
+	if(klen != 32 || nlen != 12)
+		return nil;
+	n = o9_string_len(msg);
+	out = malloc(n + 1);
+	hex = malloc(2*n + 1);
+	if(out == nil || hex == nil){
+		free(out);
+		free(hex);
+		return nil;
+	}
+	crypto_chacha20_ietf(out, (uchar*)o9_string_data(msg), n, key, nonce, (uint32_t)counter);
+	tohex(out, n, hex);
+	free(out);
+	crypto_wipe(key, sizeof key);
+	return o9_string_take(hex);
+}
+
+/* poly1305(key, msg) -> hex 16-byte tag. */
+O9String*
+o9_poly1305(O9String *keyhex, O9String *msg)
+{
+	uchar key[32], mac[16];
+	char hex[33];
+
+	if(keyhex == nil || msg == nil)
+		return nil;
+	if(fromhex(o9_string_data(keyhex), key, sizeof key) != 32)
+		return nil;
+	crypto_poly1305(mac, (uchar*)o9_string_data(msg), o9_string_len(msg), key);
+	crypto_wipe(key, sizeof key);
+	tohex(mac, 16, hex);
+	return o9_string_take(strdup(hex));
+}
+
+/* edexchange(sechex, pubhex) -> hex Ed25519 DH (hypercore Noise uses the
+ * Ed25519 group, not X25519: libsodium's crypto_scalarmult_ed25519). */
+O9String*
+o9_edexchange(O9String *sechex, O9String *pubhex)
+{
+	uchar seed[32], sk[64], pk[32], spub[32], out[32];
+	char hex[65];
+
+	if(sechex == nil || pubhex == nil)
+		return nil;
+	if(fromhex(o9_string_data(sechex), seed, sizeof seed) != 32)
+		return nil;
+	if(fromhex(o9_string_data(pubhex), pk, sizeof pk) != 32)
+		return nil;
+	crypto_sign_seed_keypair(spub, sk, seed);
+	if(crypto_scalarmult_ed25519(out, sk, pk) < 0){
+		crypto_wipe(sk, sizeof sk);
+		crypto_wipe(seed, sizeof seed);
+		return nil;
+	}
+	crypto_wipe(sk, sizeof sk);
+	crypto_wipe(seed, sizeof seed);
+	tohex(out, 32, hex);
+	return o9_string_take(strdup(hex));
+}
+
+/* edpub(seedhex) -> hex Ed25519 (SHA-512) public key from a 32-byte seed.
+ * Distinct from pubkey(), which is Monocypher's EdDSA-BLAKE2b key. */
+O9String*
+o9_edpub(O9String *seedhex)
+{
+	uchar seed[32], sk[64], pk[32];
+	char hex[65];
+
+	if(seedhex == nil)
+		return nil;
+	if(fromhex(o9_string_data(seedhex), seed, sizeof seed) != 32)
+		return nil;
+	crypto_sign_seed_keypair(pk, sk, seed);
+	crypto_wipe(sk, sizeof sk);
+	crypto_wipe(seed, sizeof seed);
+	tohex(pk, 32, hex);
+	return o9_string_take(strdup(hex));
+}
+
+/* edkeygen() -> 64-hex Ed25519 (SHA-512) seed, libsodium-compatible. */
+O9String*
+o9_edkeygen(void)
+{
+	uchar seed[32];
+	char hex[65];
+
+	if(o9_randbytes(seed, sizeof seed) < 0)
+		return nil;
+	tohex(seed, 32, hex);
+	crypto_wipe(seed, sizeof seed);
+	return o9_string_take(strdup(hex));
+}
+
+/* edsign(seedhex, msg) -> 128-hex Ed25519 signature.
+ * tweetnacl returns sm = sig || msg, so give it room for both. */
+O9String*
+o9_edsign(O9String *seedhex, O9String *msg)
+{
+	uchar seed[32], sk[64], pk[32];
+	uchar *sm;
+	unsigned long long smlen;
+	char hex[129];
+	int n;
+
+	if(seedhex == nil || msg == nil)
+		return nil;
+	if(fromhex(o9_string_data(seedhex), seed, sizeof seed) != 32)
+		return nil;
+	n = o9_string_len(msg);
+	sm = malloc(n + 64);
+	if(sm == nil){
+		crypto_wipe(seed, sizeof seed);
+		return nil;
+	}
+	crypto_sign_seed_keypair(pk, sk, seed);
+	crypto_wipe(seed, sizeof seed);
+	if(crypto_sign(sm, &smlen, (uchar*)o9_string_data(msg), n, sk) != 0){
+		crypto_wipe(sk, sizeof sk);
+		free(sm);
+		return nil;
+	}
+	crypto_wipe(sk, sizeof sk);
+	tohex(sm, 64, hex);
+	free(sm);
+	return o9_string_take(strdup(hex));
+}
+
+/* edverify(pubhex, msg, sighex) -> 1 valid, 0 invalid. */
+vlong
+o9_edverify(O9String *pubhex, O9String *msg, O9String *sighex)
+{
+	uchar pub[32], sig[64], *sm, *out;
+	unsigned long long outlen;
+	vlong r;
+	int n;
+
+	if(pubhex == nil || msg == nil || sighex == nil)
+		return 0;
+	if(fromhex(o9_string_data(pubhex), pub, sizeof pub) != 32)
+		return 0;
+	if(fromhex(o9_string_data(sighex), sig, sizeof sig) != 64)
+		return 0;
+	n = o9_string_len(msg);
+	sm = malloc(n + 64);
+	out = malloc(n + 64);
+	if(sm == nil || out == nil){
+		free(sm);
+		free(out);
+		return 0;
+	}
+	memmove(sm, sig, 64);
+	if(n > 0)
+		memmove(sm + 64, o9_string_data(msg), n);
+	r = crypto_sign_open(out, &outlen, sm, n + 64, pub) == 0 ? 1 : 0;
+	free(sm);
+	free(out);
+	return r;
 }

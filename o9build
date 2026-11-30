@@ -98,6 +98,7 @@ if(! $o9compiler $src >$cfile)
 
 depincs=`{awk '/^\/\* o9: include / { print "-I" $4 }' $cfile}
 deparchs=`{awk '/^\/\* o9: archive / { print $4 }' $cfile}
+depsrcs=`{awk '/^\/\* o9: source / { print $4 }' $cfile}
 
 # Detect whether this platform's <9p.h> declares srvrelease/srvacquire
 # (9front: yes; 9legacy: no). The generated facade wraps its compat shim in
@@ -124,7 +125,19 @@ rm $probe $probestem.$O >[2]/dev/null
 
 if(! $cc -FV -I$o9include $depincs $srvflags -o $ofile $cfile)
 	exit compile
-if(! $ld -o $out $ofile $o9lib /$objtype/lib/libndb.a $deparchs)
+
+# A dependency may name C sources (deps.tab source=...); the compiler emits
+# them as o9: source hints and they are compiled and linked here.
+depobjs=()
+for(s in $depsrcs){
+	obj=/tmp/o9src.$pid^_^`{basename $s .c}^.$O
+	if(! $cc -FV -I$o9include $depincs $srvflags -o $obj $s)
+		exit compile
+	depobjs=($depobjs $obj)
+}
+
+if(! $ld -o $out $ofile $depobjs $o9lib /$objtype/lib/libndb.a $deparchs)
 	exit link
+rm -f $depobjs >[2]/dev/null
 
 echo 'built '^$out

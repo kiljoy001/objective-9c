@@ -1,0 +1,41 @@
+// audio.o9 - audio sinks for a call.
+//
+// AudioSink is a PCM stream: 16-bit little-endian samples, no file
+// semantics.  The current implementation is a TCP sink (a host running
+// pacat/aplay); a local /dev/audio backend can use the same writePcm
+// surface when the machine has speakers.
+import "net.o9";
+
+class AudioSink {
+    prop NetConn conn;
+    prop string address;
+    prop bool opened;
+
+    method AudioSink() {
+        conn = new NetConn("");
+        address = "";
+        opened = false;
+    }
+
+    // address is a Plan 9 network address, e.g. "tcp!192.168.2.2!4000".
+    method bool openTcp(string addr) {
+        address = addr;
+        conn = new NetConn(addr);
+        opened = conn.dial();
+        return opened;
+    }
+
+    method int64 writePcm(string pcm) {
+        if(!opened) {
+            return -1;
+        }
+        return conn.write(pcm);
+    }
+
+    method void close() {
+        if(opened) {
+            conn.close();
+            opened = false;
+        }
+    }
+}

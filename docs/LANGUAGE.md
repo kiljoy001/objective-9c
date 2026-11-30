@@ -476,7 +476,24 @@ main {
 }
 ```
 
-`spawn f(args)` returns immediately with `Task<T>`. `Task<T>.await()` waits for
+`spawn f(args)` returns immediately with `Task<T>`.  Inside a threaded
+program that task is a *thread in the caller's proc*: if `f` blocks in the
+kernel (a dial, a read, a sleep) the whole program waits with it.  Use
+`spawn proc f(args)` when `f` may block — the task's loop then runs in its
+own proc (libthread `proccreate`), so the caller keeps running:
+
+```o9
+Task<int64> t = spawn proc Slow(400);   // Slow's sleep() stays in its proc
+```
+
+Measured on dev9p: after `spawn proc Slow(400)` the caller's next clock read
+took 0 ms; after `spawn Slow(400)` it took 400 ms.
+
+String arguments are retained by the spawn and released once the task's
+message has been dispatched, so a caller may dispose a string between
+`spawn` and `take()` without handing the task freed memory.  `spawn proc` needs a
+named function or class; a function *object* is already an instance whose
+loop lives where it was created, and the compiler rejects that form. `Task<T>.await()` waits for
 completion and returns the value or propagates the task error through `try`.
 For a one-time result, `t.take()` waits and releases the task handle. Do not
 use `t` after `take()`; use `await()` when the result must be read again.
@@ -484,6 +501,24 @@ use `t` after `take()`; use `await()` when the result must be read again.
 An owned `string` can be released with `value.dispose()` after its contents
 have been copied or retained by a collection or file tree. Do not read the
 string after disposal, or dispose a borrowed value.
+
+### Calling and loop rules worth knowing
+
+These came out of writing the hyperdrive classes (`stdlib/hyperdrive.o9`):
+
+- a top-level `function` is entered with `spawn`; it is not callable inside an
+  expression (`int64 n = f(x);` is a parse error). Use `Task<T>`/`await()`, or
+  put the code in a method;
+- `break` and `continue` are not O9 statements — they exist only inside
+  `c { }` blocks. Close a loop with a flag in the condition instead;
+- `c { }` is only allowed in a function body, not in a method, so a method
+  that needs raw C calls a function and awaits its task;
+- capitalised identifiers are class/type names, so a helper function takes a
+  lowercase name;
+- `String` has `concat`, `repeat`, `slice`, `field`, `before/after` and friends
+  but no `append`; build a string with `cat`;
+- there is no `atoi`; parse inside `c { }` with `strtoll`, the way `webfs.o9`
+  does.
 
 Nested function example:
 
@@ -598,7 +633,73 @@ normal properties and methods.
 
 `use` names resolve through the built-in Plan 9 dependency registry and then
 optional project-root `deps.tab`. Project dependencies must stay under the
-project folder.
+project folder. A `deps.tab` entry may carry:
+
+```
+name=mydep
+	kind=project
+	header=mydep/mydep.h    # included in the generated C
+	include=mydep           # passed to the C compiler as -I
+	source=mydep/mydep.c    # compiled and linked by o9build
+	archive=lib/libmydep.a  # added to the link; also project-relative
+```
+
+`o9build` reads the hints the compiler emits for each used dependency, so a
+project dependency's C sources are compiled with the same include flags and
+linked ahead of `libo9.a`.
+
+### Assembly Sandwich (`asm`)
+
+Objective-9 provides an inline assembly sandwich (`asm { ... }`) inside `function` bodies, turning o9 into a 3-in-1 language (Objective-9 high-level CSP actors + Plan 9 C + native machine assembly). This enables raw machine execution for CPU control registers (`CR3`, `MSR`), bootloaders, kernel primitives, SIMD vectors, fast crypto, and direct Go assembly ingestion (`Go → Go Asm → Native`).
+
+Three dialects are supported:
+1. **Standard / GNU Asm (`asm { ... }`)**:
+   Standard GCC / GNU inline assembly instructions with optional extended operands (`: "=r"(out) : "r"(in) : "clobber"`).
+   ```o9
+   function CpuPause() {
+       asm {
+           pause
+           nop
+       }
+   }
+   ```
+2. **Intel Syntax Asm (`asm "intel" { ... }`)**:
+   Uses Intel instruction formatting (`mnemonic dest, src`). The compiler automatically emits `.intel_syntax noprefix` and restores `.att_syntax prefix` before operand lists:
+   ```o9
+   function ReadRdtsc() int64 {
+       int64 val;
+       asm "intel" {
+           rdtsc
+           shl rdx, 32
+           or rax, rdx
+           : "=a"(val)
+           :
+           : "rdx"
+       }
+       return val;
+   }
+   ```
+3. **Go / Plan 9 Asm (`asm "go" { ... }`)**:
+   Supports Go assembly syntax (`cmd/asm` / Plan 9 `6a`), using uppercase mnemonics (`MOVQ`, `ADDQ`, `XORQ`, `RET`), Plan 9 / Go register names (`AX`, `BX`, `CX`, `DX`, `SP`, `BP`, `SI`, `DI`, `R8`–`R15`, `X0`–`X7`), and source-first operand ordering:
+   ```o9
+   function AddFast(int64 x, int64 y) int64 {
+       int64 out;
+       asm "go" {
+           MOVQ $100, AX
+           ADDQ $23, AX
+           MOVQ AX, %0
+           : "=r"(out)
+           :
+           : "rax"
+       }
+       return out;
+   }
+   ```
+
+Rules:
+- Like `c { ... }`, `asm { ... }` blocks are contained inside `function` bodies.
+- Local variables bind via standard GCC operand constraint syntax (`: "=r"(out) : "r"(in)`).
+- Raw `__asm__` statements inside `asm { ... }` pass through verbatim.
 
 ## Built-in Functions
 

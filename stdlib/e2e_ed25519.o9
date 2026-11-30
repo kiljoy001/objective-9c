@@ -1,0 +1,14 @@
+// RFC 8032 Ed25519 vectors 1 and 2 (libsodium-compatible, SHA-512).
+main {
+    string s1 = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+    string p1 = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    print("pub1  ", edpub(s1), "\n");
+    print("sig1  ", edsign(s1, ""), "\n");
+    print("ver1  ", edverify(p1, "", edsign(s1, "")), "\n");
+    string s2 = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb";
+    string p2 = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c";
+    print("pub2  ", edpub(s2), "\n");
+    print("sig2  ", edsign(s2, "r"), "\n");
+    print("ver2  ", edverify(p2, "r", edsign(s2, "r")), "\n");
+    print("bad   ", edverify(p2, "s", edsign(s2, "r")), "\n");
+}

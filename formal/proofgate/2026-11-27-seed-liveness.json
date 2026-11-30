@@ -1,0 +1,40 @@
+{
+  "files": [
+    "formal/tla/SeedSessions.tla",
+    "formal/tla/SeedSessions.cfg",
+    "formal/tla/SeedSessionsBad.cfg",
+    "formal/tla/SeedSessionsDeadline.cfg",
+    "formal/tla/P9Auth.tla",
+    "formal/tla/P9Auth.cfg",
+    "formal/tla/P9AuthShared.cfg"
+  ],
+  "queries": [
+    {"category": "proof_textbooks", "q": "strong fairness liveness property"},
+    {"category": "proof_textbooks", "q": "weak fairness WF_ SF_ fairness conjunct"},
+    {"category": "proof_textbooks", "q": "inductive invariant preservation safety"},
+    {"category": "proof_textbooks", "q": "resource allocation liveness starvation model checking"},
+    {"category": "proof_textbooks", "q": "temporal logic fairness liveness"},
+    {"category": "proof_textbooks", "q": "model checking safety property"},
+    {"category": "proof_textbooks", "q": "starvation freedom liveness"},
+    {"category": "z3_tla_docs", "q": "SF_vars strong fairness TLA"},
+    {"category": "z3_tla_docs", "q": "leadsto ~> liveness property TLA"},
+    {"category": "z3_tla_docs", "q": "TLC PROPERTY liveness configuration"}
+  ],
+  "hits": [
+    {"category": "proof_textbooks", "title": "Mathematics for Computer Science", "part": 275},
+    {"category": "proof_textbooks", "title": "Boxes and Diamonds: An Open Introduction to Modal Logic", "part": 257},
+    {"category": "z3_tla_docs", "title": "Learn TLA+", "part": 169},
+    {"category": "z3_tla_docs", "title": "Learn TLA+", "part": 156},
+    {"category": "z3_tla_docs", "title": "Specifying Systems: The TLA+ Language and Tools", "part": 256},
+    {"category": "z3_tla_docs", "title": "Specifying Systems: The TLA+ Language and Tools", "part": 602},
+    {"category": "z3_tla_docs", "title": "Specifying Systems: The TLA+ Language and Tools", "part": 578},
+    {"category": "z3_tla_docs", "title": "Specifying Systems: The TLA+ Language and Tools", "part": 565}
+  ],
+  "verified": [
+    "formal/tla/SeedSessions.cfg",
+    "formal/tla/SeedSessionsDeadline.cfg",
+    "formal/tla/SeedSessionsBad.cfg",
+    "formal/tla/P9Auth.cfg",
+    "formal/tla/P9AuthShared.cfg"
+  ]
+}

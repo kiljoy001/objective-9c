@@ -1,0 +1,49 @@
+// Publish a drive, read through CachedSwarm, then read the same paths from
+// the cache with the peer gone and no open() at all.
+import "format.o9";
+import "hyperdrive.o9";
+import "drivecache.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-cache-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+    string cachedir = cat(base, "-cache");
+
+    print("new: ", hcnewseed(srcdir, "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"), "\n");
+    print("add: ", hcdriveadd(srcdir, man, "/hello.txt", "cached hello\n"), "\n");
+    int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
+    print("publish: ", pub, "\n");
+    if(pub != 0) {
+        print("publish failed\n");
+    } else {
+        string mkey = hckey(metadir);
+        Seed s = new Seed();
+        print("serve: ", s.serveDriveNet(metadir, blobdir), "\n");
+
+        CachedSwarm online = new CachedSwarm(mkey, cachedir);
+        print("open: ", online.open(), "\n");
+        print("hit1: ", online.read("/hello.txt"), "\n");
+        print("misses: ", online.misses, "\n");
+        print("hit2: ", online.read("/hello.txt"), "\n");
+        print("hits: ", online.hits, "\n");
+        print("list: [", online.list("/"), "]\n");
+        print("stat: ", online.stat("/hello.txt"), "\n");
+        print("range online: ", online.range("/hello.txt", 0, 5), "\n");
+        online.close();
+        s.close();
+
+        // No seed, no open(): everything below is answered from disk.
+        CachedSwarm offline = new CachedSwarm(mkey, cachedir);
+        print("offline open: ", offline.ok(), "\n");
+        print("offline read: ", offline.read("/hello.txt"), "\n");
+        print("offline text: ", offline.readText("/hello.txt"), "\n");
+        print("offline list: [", offline.list("/"), "]\n");
+        print("offline stat: ", offline.stat("/hello.txt"), "\n");
+        print("offline range: ", offline.range("/hello.txt", 6, 5), "\n");
+        print("offline misses: ", offline.misses, "\n");
+    }
+}

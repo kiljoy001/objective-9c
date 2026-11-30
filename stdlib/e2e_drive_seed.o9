@@ -1,0 +1,54 @@
+// Publish a .tab drive as a v9 Hyperdrive, serve it, read it back.
+import "format.o9";
+import "hyperdrive.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-drive-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+
+    print("new: ", hcnewseed(srcdir, "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"), "\n");
+    print("add1: ", hcdriveadd(srcdir, man, "/hello.txt", "hello drive\n"), "\n");
+    print("add2: ", hcdriveadd(srcdir, man, "/sub/a.txt", "aaa\n"), "\n");
+    int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
+    print("publish: ", pub, "\n");
+
+    if(pub != 0) {
+        print("publish failed, not serving\n");
+    } else {
+        string mkey = hckey(metadir);
+        string bkey = hckey(blobdir);
+        print("meta key: ", mkey, "\n");
+        print("blob key: ", bkey, "\n");
+
+        Seed s = new Seed();
+        bool served = s.serveDrive(metadir, blobdir, "tcp!127.0.0.1!0");
+        print("serve: ", served, "\n");
+        print("addr: ", s.address(), "\n");
+        if(served) {
+            Remote r = new Remote();
+            bool opened = r.open(s.address(), mkey);
+            print("open: ", opened, "\n");
+            if(opened) {
+                string h = r.read("/hello.txt");
+                print("hello: ", h, "\n");
+                string a = r.read("/sub/a.txt");
+                print("a: ", a, "\n");
+                string l = r.list("/");
+                print("list: [", l, "]\n");
+                string st = r.stat("/hello.txt");
+                print("stat: ", st, "\n");
+                print("err: ", r.err(), "\n");
+                r.close();
+            } else {
+                print("remote error: ", r.err(), "\n");
+            }
+            s.close();
+        } else {
+            print("seed error: ", s.err(), "\n");
+        }
+    }
+}

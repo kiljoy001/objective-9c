@@ -1,0 +1,42 @@
+// Two runs with fixed meta/blob seeds; with o9hxcachedir the second
+// process should read every block from disk.
+import "format.o9";
+import "hyperdrive.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-persist-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+    String chunk = new String("0123456789abcdef");
+    string big = chunk.repeat(125000);
+
+    print("new: ", hcnewseed(srcdir, "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), "\n");
+    print("add: ", hcdriveadd(srcdir, man, "/big.txt", big), "\n");
+    int64 pub = hcpublish(srcdir, man, metadir, blobdir, "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf", "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf");
+    print("publish: ", pub, "\n");
+    if(pub != 0) {
+        print("publish failed\n");
+    } else {
+        string mkey = hckey(metadir);
+        print("key: ", mkey, "\n");
+        Seed s = new Seed();
+        print("serve: ", s.serveDriveNet(metadir, blobdir), "\n");
+        Swarm sw = new Swarm();
+        bool opened = sw.open(mkey);
+        print("open: ", opened, "\n");
+        if(opened) {
+            string one = sw.read("/big.txt");
+            print("read: ", len(one) / 2, "\n");
+            string all = sw.readAll("/big.txt");
+            print("readAll: ", len(all) / 2, "\n");
+            print("same: ", cmp(one, all), "\n");
+            sw.close();
+        } else {
+            print("swarm: ", sw.err(), "\n");
+        }
+        s.close();
+    }
+}

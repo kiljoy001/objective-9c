@@ -1,0 +1,6 @@
+#!/bin/rc
+# C-level wire tests: protomux channel muxing (vendored from hyper9).
+6c -o /tmp/o9-wire-pm.6 o9_protomux.c || exit
+6c -o /tmp/o9-wire-pmtest.6 o9c/test/protomux_test.c || exit
+6l -o /tmp/o9-wire-pmtest /tmp/o9-wire-pmtest.6 /tmp/o9-wire-pm.6 || exit
+/tmp/o9-wire-pmtest

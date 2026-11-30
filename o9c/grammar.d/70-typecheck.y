@@ -334,7 +334,7 @@ reject_rawc_object_handles(Node *method, int *errs)
     Node *p;
     int saved;
 
-    if(method == nil || !node_contains_type(method->left, NRawC))
+    if(method == nil || (!node_contains_type(method->left, NRawC) && !node_contains_type(method->left, NRawAsm)))
         return;
     for(p = method->right; p != nil; p = p->next){
         saved = sem_line;
@@ -3136,6 +3136,16 @@ typecheck_rawc_expr(Node *e, Node *scope_class, int *errs)
 }
 
 static void
+typecheck_rawasm_expr(Node *e, Node *scope_class, int *errs)
+{
+    (void)e;
+    if(scope_class == nil || (scope_class->flags & NFFunction) == 0){
+        fprint(2, "o9c: error: line %d: asm blocks are only allowed inside function bodies\n", sem_line);
+        (*errs)++;
+    }
+}
+
+static void
 typecheck_use_expr(Node *e, Node *scope_class, int *errs)
 {
     if(scope_class == nil || (scope_class->flags & NFFunction) == 0){
@@ -3374,6 +3384,7 @@ init_typecheck_expr_handlers(void)
     typecheck_expr_handlers[NSpawn] = typecheck_spawn_expr;
     typecheck_expr_handlers[NDelete] = typecheck_delete_expr;
     typecheck_expr_handlers[NRawC] = typecheck_rawc_expr;
+    typecheck_expr_handlers[NRawAsm] = typecheck_rawasm_expr;
     typecheck_expr_handlers[NUse] = typecheck_use_expr;
     typecheck_expr_handlers[NReturn] = typecheck_return_expr;
     typecheck_expr_handlers[NAdd] = typecheck_numeric_binary;
@@ -3653,6 +3664,25 @@ check_dial_context(Node *n, Node *parent, int *errs)
     }
 }
 
+/* spawn proc needs a named function or class: a function object is already
+ * an instance, whose loop lives where it was created. */
+static void
+check_procspawn(Node *n, int *errs)
+{
+    Node *c;
+
+    for(c = n; c != nil; c = c->next){
+        if((c->flags & NFProcSpawn) && c->left != nil
+        && type_is_function_object(c->left->typeinfo)){
+            fprint(2, "o9c: error: line %d: spawn proc needs a named function\n",
+                c->line > 0 ? c->line : sem_line);
+            (*errs)++;
+        }
+        check_procspawn(c->left, errs);
+        check_procspawn(c->right, errs);
+    }
+}
+
 static int
 typecheck(Node *root)
 {
@@ -3668,6 +3698,7 @@ typecheck(Node *root)
     check_node(function_expr_classes, nil, &errors);
     check_node(root, nil, &errors);
     check_dial_context(root, nil, &errors);
+    check_procspawn(root, &errors);
 
     return errors;
 }

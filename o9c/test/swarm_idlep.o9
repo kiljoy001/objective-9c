@@ -1,0 +1,27 @@
+// Manual network test: bracket how long a drive survives idle time.
+// Each read after a failure costs a few seconds in transport timeouts, so
+// the later timestamps are approximate.
+main {
+    string key = "3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd";
+    int64 h = hxswarm(key);
+    print("ret ", h, "\n");
+    if(h < 0) {
+        print("open failed: ", hxswarmerr(h), "\n");
+    } else {
+        string a = hxswarmread(h, "/hello.txt");
+        print("t0: [", a, "]\n");
+        sleep(10000);
+        string b = hxswarmread(h, "/hello.txt");
+        print("t10: [", b, "]\n");
+        sleep(10000);
+        string c = hxswarmread(h, "/hello.txt");
+        print("t20: [", c, "]\n");
+        sleep(20000);
+        string d = hxswarmread(h, "/hello.txt");
+        print("t40: [", d, "]\n");
+        sleep(40000);
+        string e = hxswarmread(h, "/hello.txt");
+        print("t80: [", e, "]\n");
+        hxswarmclose(h);
+    }
+}

@@ -1,0 +1,35 @@
+// LocalDrive must give the same surface as Swarm/Remote over a .tab drive.
+import "format.o9";
+import "hyperdrive.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string dir = cat("/tmp/o9-ld-", t.await());
+    string man = cat(dir, "/drive.tab");
+
+    int64 r = hcnewseed(dir, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    print("new: ", r, "\n");
+    if(r == 0) {
+        print("add1: ", hcdriveadd(dir, man, "/hello.txt", "hello local\n") >= 0, "\n");
+        print("add2: ", hcdriveadd(dir, man, "/sub/other.txt", "other\n") >= 0, "\n");
+        print("add3: ", hcdriveadd(dir, man, "/sub/second.txt", "second\n") >= 0, "\n");
+
+        LocalDrive d = new LocalDrive();
+        print("open: ", d.open(dir, man), "\n");
+        print("count: ", d.count(), "\n");
+        print("read: ", d.read("/hello.txt"));
+        print("size: ", d.size("/hello.txt"), "\n");
+        print("mtime: ", d.mtime("/hello.txt"), "\n");
+        print("isdir file: ", d.isdir("/hello.txt"), "\n");
+        print("isdir sub: ", d.isdir("/sub"), "\n");
+        print("isdir missing: ", d.isdir("/nope"), "\n");
+        print("isdir root: ", d.isdir("/"), "\n");
+        print("isdir empty: ", d.isdir(""), "\n");
+        print("p0: [", d.path(0), "]\n");
+        print("p1: [", d.path(1), "]\n");
+        print("slice p1 5: [", slice(d.path(1), 5, len(d.path(1)) - 5), "]\n");
+        print("list: [", d.list("/"), "]\n");
+        print("list sub: [", d.list("/sub"), "]\n");
+        d.close();
+    }
+}

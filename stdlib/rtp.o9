@@ -1,0 +1,77 @@
+// rtp.o9 - the RTP header and payload (RFC 3550), enough for G.711 audio.
+//
+// The packet is binary, so it is built and read with Bytes.  chr() is
+// UTF-8 aware and must not be used for header bytes above 0x7f.
+import "bytes.o9";
+import "string.o9";
+
+class RtpPacket {
+    prop int64 seq;
+    prop int64 ts;
+    prop int64 ssrc;
+    prop int64 pt;
+    prop bool marker;
+    prop string payload;
+
+    method RtpPacket() {
+        seq = 0;
+        ts = 0;
+        ssrc = 0;
+        pt = 0;
+        marker = false;
+        payload = "";
+    }
+
+    method string build() {
+        Bytes b;
+        int64 b1;
+
+        b = new Bytes("");
+        b.append(cast<byte>(128));
+        b1 = pt & 127;
+        if(marker) {
+            b1 = b1 | 128;
+        }
+        b.append(cast<byte>(b1));
+        b.append(cast<byte>((seq >> 8) & 255));
+        b.append(cast<byte>(seq & 255));
+        b.append(cast<byte>((ts >> 24) & 255));
+        b.append(cast<byte>((ts >> 16) & 255));
+        b.append(cast<byte>((ts >> 8) & 255));
+        b.append(cast<byte>(ts & 255));
+        b.append(cast<byte>((ssrc >> 24) & 255));
+        b.append(cast<byte>((ssrc >> 16) & 255));
+        b.append(cast<byte>((ssrc >> 8) & 255));
+        b.append(cast<byte>(ssrc & 255));
+        b.appendString(payload);
+        return b.text();
+    }
+
+    method bool parse(string data) {
+        Bytes b;
+        int64 v;
+
+        if(len(data) < 12) {
+            return false;
+        }
+        b = new Bytes(data);
+        v = cast<int64>(b.get(0));
+        if((v >> 6) != 2) {
+            return false;
+        }
+        v = cast<int64>(b.get(1));
+        pt = v & 127;
+        marker = (v & 128) != 0;
+        seq = (cast<int64>(b.get(2)) << 8) | cast<int64>(b.get(3));
+        ts = (cast<int64>(b.get(4)) << 24) |
+            (cast<int64>(b.get(5)) << 16) |
+            (cast<int64>(b.get(6)) << 8) |
+            cast<int64>(b.get(7));
+        ssrc = (cast<int64>(b.get(8)) << 24) |
+            (cast<int64>(b.get(9)) << 16) |
+            (cast<int64>(b.get(10)) << 8) |
+            cast<int64>(b.get(11));
+        payload = b.slice(12, len(data) - 12);
+        return true;
+    }
+}

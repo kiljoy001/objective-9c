@@ -310,6 +310,13 @@ stdlibcase e2e_draw_menu
 stdlibcase e2e_draw_scrollbar
 stdlibcase e2e_class_return
 stdlibcase e2e_testing
+stdlibcase e2e_web
+stdlibcase e2e_wirecrypto
+stdlibcase e2e_edexchange
+stdlibcase e2e_ed25519
+stdlibcase e2e_nstream
+stdlibcase e2e_hxdial
+stdlibcase e2e_hxswarm
 runcase e2e_hard_recursion
 runcase e2e_hard_nesttry
 runcase e2e_hard_defer

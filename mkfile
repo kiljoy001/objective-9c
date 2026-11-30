@@ -22,6 +22,8 @@ STDLIB_MODULES=\
 	stdlib/file.o9\
 	stdlib/format.o9\
 	stdlib/gemini.o9\
+	stdlib/hypercore.o9\
+	stdlib/hyperdrive.o9\
 	stdlib/io.o9\
 	stdlib/log.o9\
 	stdlib/math.o9\
@@ -84,6 +86,12 @@ ast-test:V:	o9c type-test
 
 run-test:V:	o9c libo9.a
 	rc ./o9c/test/run_e2e.rc
+
+hypercore-test:V:	o9c libo9.a
+	rc ./o9c/test/run_hypercore.rc
+
+hypercore-c-test:V:
+	rc ./o9c/test/run_hypercore_c.rc
 
 plan9-c-test:V:	o9c libo9.a
 	rc ./o9c/test/run_plan9_c.rc
@@ -308,6 +316,26 @@ RUNTIME_OBJ=\
 	o9_view.$O\
 	o9_tab_discard.$O\
 	o9_crypto.$O\
+	o9_hypercore.$O\
+	o9_hypercore_lang.$O\
+	o9_noise.$O\
+	o9_secretstream.$O\
+	o9_nstream.$O\
+	o9_wire.$O\
+	o9_protomux.$O\
+	o9_hcwire.$O\
+	o9_hyperbee.$O\
+	o9_hdrive.$O\
+	o9_hclient.$O\
+	o9_dht.$O\
+	o9_udx9.$O\
+	o9_hxenv.$O\
+	o9_punch.$O\
+	o9_holepunch.$O\
+	o9_hswarm.$O\
+	o9_hxseednet.$O\
+	o9_seedlib.$O\
+	tweetnacl_p9.$O\
 	monocypher.$O\
 
 # libtab is a git submodule at ./libtab (see .gitmodules), pinned to a
@@ -355,6 +383,89 @@ o9_tab_discard.$O:	o9_tab_discard.c
 
 o9_crypto.$O:	o9_crypto.c o9.h monocypher.h
 	$CC o9_crypto.c
+
+o9_hypercore.$O:	o9_hypercore.c o9_hypercore.h tweetnacl_p9.h monocypher.h
+	$CC o9_hypercore.c
+
+o9_hypercore_lang.$O:	o9_hypercore_lang.c o9.h o9_hypercore.h monocypher.h
+	$CC o9_hypercore_lang.c
+
+o9_noise.$O:	o9_noise.c o9_noise.h tweetnacl_p9.h monocypher.h
+	$CC -DMONO_PLAN9 o9_noise.c
+
+o9_secretstream.$O:	o9_secretstream.c o9_secretstream.h tweetnacl_p9.h monocypher.h
+	$CC -DMONO_PLAN9 o9_secretstream.c
+
+o9_nstream.$O:	o9_nstream.c o9_nstream.h o9_noise.h o9_secretstream.h monocypher.h
+	$CC -DMONO_PLAN9 o9_nstream.c
+
+o9_wire.$O:	o9_wire.c o9_nstream.h o9_noise.h o9_secretstream.h o9.h monocypher.h
+	$CC -DMONO_PLAN9 o9_wire.c
+
+o9_protomux.$O:	o9_protomux.c o9_protomux.h tweetnacl_p9.h
+	$CC o9_protomux.c
+
+o9_hcwire.$O:	o9_hcwire.c o9_hcwire.h o9_protomux.h o9_nstream.h o9_hypercore.h tweetnacl_p9.h monocypher.h
+	$CC -DMONO_PLAN9 o9_hcwire.c
+
+o9_hyperbee.$O:	o9_hyperbee.c o9_hyperbee.h o9_hcwire.h tweetnacl_p9.h monocypher.h
+	$CC -DMONO_PLAN9 o9_hyperbee.c
+
+o9_hdrive.$O:	o9_hdrive.c o9_hdrive.h o9_hcwire.h o9_hyperbee.h tweetnacl_p9.h monocypher.h
+	$CC -DMONO_PLAN9 o9_hdrive.c
+
+o9_hclient.$O:	o9_hclient.c o9_hclient.h o9_nstream.h o9_protomux.h o9_hdrive.h
+	$CC -DMONO_PLAN9 o9_hclient.c
+
+o9_hxenv.$O:	o9_hxenv.c o9_hxenv.h
+	$CC o9_hxenv.c
+
+o9_udx9.$O:	o9_udx9.c o9_udx9.h o9_hxenv.h tweetnacl_p9.h
+	$CC o9_udx9.c
+
+o9_punch.$O:	o9_punch.c o9_punch.h o9_dht.h o9_udx9.h o9_hxenv.h
+	$CC -DMONO_PLAN9 o9_punch.c
+
+o9_holepunch.$O:	o9_holepunch.c o9_holepunch.h o9_dht.h monocypher.h tweetnacl_p9.h
+	$CC -DMONO_PLAN9 o9_holepunch.c
+
+o9_dht.$O:	o9_dht.c o9_dht.h o9_punch.h o9_hxenv.h tweetnacl_p9.h monocypher.h
+	$CC -DMONO_PLAN9 o9_dht.c
+
+o9_swarmproc.$O:	o9_swarmproc.c o9_swarmproc.h o9_hswarm.h o9.h monocypher.h
+	$CC -DMONO_PLAN9 o9_swarmproc.c
+
+o9_seedproc.$O:	o9_seedproc.c o9_seedproc.h
+	$CC o9_seedproc.c
+
+o9hxdrive.$O:	o9hxdrive.c o9_hswarm.h o9_dht.h o9_udx9.h o9_punch.h o9_holepunch.h monocypher.h tweetnacl_p9.h
+	$CC -DMONO_PLAN9 o9hxdrive.c
+
+HXWIRELIB=o9_hswarm.$O o9_hypercore.$O o9_noise.$O o9_secretstream.$O \
+	o9_nstream.$O o9_protomux.$O o9_hcwire.$O o9_hyperbee.$O \
+	o9_hdrive.$O o9_dht.$O o9_udx9.$O o9_hxenv.$O o9_punch.$O \
+	o9_holepunch.$O tweetnacl_p9.$O monocypher.$O
+
+HXWIREOBJ=o9hxdrive.$O $HXWIRELIB
+
+o9hxdrive:V: $HXWIREOBJ
+	$LD -o o9hxdrive $HXWIREOBJ /$objtype/lib/libndb.a
+
+o9hxseed.$O:	o9hxseed.c o9_hcwire.h o9_hypercore.h o9_hxseednet.h monocypher.h tweetnacl_p9.h
+	$CC -DMONO_PLAN9 o9hxseed.c
+
+o9_hxseednet.$O:	o9_hxseednet.c o9_hxseednet.h o9_hcwire.h o9_dht.h o9_punch.h o9_udx9.h o9_holepunch.h o9_hypercore.h monocypher.h tweetnacl_p9.h
+	$CC -DMONO_PLAN9 o9_hxseednet.c
+
+o9_seedlib.$O:	o9_seedlib.c o9_seedlib.h o9_hxseednet.h o9_hcwire.h o9_hypercore.h o9_hxenv.h tweetnacl_p9.h
+	$CC -DMONO_PLAN9 o9_seedlib.c
+
+
+o9_hswarm.$O:	o9_hswarm.c o9_hswarm.h o9_dht.h o9_udx9.h o9_punch.h o9_holepunch.h o9_noise.h o9_secretstream.h o9_protomux.h o9_hdrive.h o9_hcwire.h monocypher.h tweetnacl_p9.h
+	$CC -DMONO_PLAN9 o9_hswarm.c
+
+tweetnacl_p9.$O:	tweetnacl_p9.c tweetnacl_p9.h
+	$CC tweetnacl_p9.c
 
 monocypher.$O:	monocypher.c monocypher.h
 	$CC -DMONO_PLAN9 monocypher.c

@@ -1,0 +1,45 @@
+// The user-facing node classes: one drive, a host of drives, and a
+// multi-signer manifest drive.
+import "format.o9";
+import "node.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-node-", t.await());
+    string src = cat(base, "-src");
+    string man = cat(src, "/drive.tab");
+    string seeds = cat(
+        "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40");
+
+    print("src: ", hcnewseed(src, "5152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70"), "\n");
+    print("add: ", hcdriveadd(src, man, "/a.txt", "alpha\n"), "\n");
+
+    DriveNode n = new DriveNode(base, "one");
+    print("publish: ", n.publish(src, man), "\n");
+    print("key: ", n.driveKey(), "\n");
+    print("open: ", n.open(n.capability()), " err=", n.err(), "\n");
+    print("a: ", n.readText("/a.txt"), "\n");
+    print("put b: ", n.append("/b.txt", "bravo\n"), "\n");
+    sleep(3000);
+    print("refresh: ", n.refresh(), "\n");
+    print("b: ", n.readText("/b.txt"), "\n");
+    n.close();
+
+    ManifestNode m = new ManifestNode(base, "manifest", seeds, 2, false);
+    print("mpublish: ", m.publish(src, man), "\n");
+    print("mopen: ", m.open(m.capability()), " err=", m.err(), "\n");
+    print("ma: ", m.readText("/a.txt"), "\n");
+    print("mpart: ", m.partialSignature(1) != nil, "\n");
+    m.close();
+
+    HostNode h = new HostNode(base);
+    DriveNode d = h.add("hosted");
+    print("hpublish: ", d.publish(src, man), "\n");
+    print("hserve: ", h.serveAll(), "\n");
+    print("hopen: ", d.open(d.capability()), " err=", d.err(), "\n");
+    print("ha: ", d.readText("/a.txt"), "\n");
+    print("hclosing\n");
+    h.close();
+    print("hclosed\n");
+}

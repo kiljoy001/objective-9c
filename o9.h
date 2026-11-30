@@ -13,6 +13,8 @@ struct O9Msg {
     void *replyc;		/* Channel* */
     void *task;			/* O9Task* for direct spawn replies; nil otherwise */
     void *sync;			/* O9SyncWait* for direct synchronous replies; nil otherwise */
+    void *retained;		/* O9String** kept alive for a task's arguments */
+    int nretained;
     char *caller;		/* authenticated/request user, copied by actor */
     int blessed;		/* caller completed factotum-backed auth */
 };
@@ -372,9 +374,130 @@ extern O9String* o9_pubkey(O9String *sec);
 extern O9String* o9_sign(O9String *sec, O9String *msg);
 extern vlong     o9_verify(O9String *pub, O9String *msg, O9String *sig);
 extern O9String* o9_digest(O9String *msg);
+
+/* Hypercore feed + Tabula drive */
+extern vlong     o9_hc_create(O9String *dir);
+extern vlong     o9_hc_create_seed(O9String *dir, O9String *seedhex);
+extern vlong     o9_hc_create_enc(O9String *dir);
+extern vlong     o9_hc_create_manifest(O9String *dir, O9String *seeds,
+		vlong quorum, vlong allowPatch);
+extern O9String* o9_hc_capability(O9String *dir);
+extern O9String* o9_hc_encryptionkey(O9String *dir);
+extern vlong     o9_hc_open_verify(O9String *dir);
+extern vlong     o9_hc_append(O9String *dir, O9String *data);
+extern O9String* o9_hc_get(O9String *dir, vlong index);
+extern vlong     o9_hc_length(O9String *dir);
+extern vlong     o9_hc_bytelen(O9String *dir);
+extern O9String* o9_hc_leafhash(O9String *data);
+extern vlong     o9_hc_blocklen(O9String *dir, vlong index);
+extern O9String* o9_hc_blockhash(O9String *dir, vlong index);
+extern O9String* o9_hc_key(O9String *dir);
+extern O9String* o9_hc_discovery(O9String *dir);
+extern O9String* o9_hc_root(O9String *dir);
+extern O9String* o9_hc_signature(O9String *dir);
+extern vlong     o9_hc_verify(O9String *dir);
+extern vlong     o9_hc_truncate(O9String *dir, vlong length);
+extern O9String* o9_hc_partial_sign(O9String *dir, vlong from);
+extern O9String* o9_hc_proof(O9String *dir, vlong index);
+extern vlong     o9_hc_verifyproof(O9String *key, O9String *proof);
+extern O9String* o9_hc_discovery_from_key(O9String *keyhex);
+extern vlong     o9_hc_drive_add(O9String *feeddir, O9String *manifest, O9String *path, O9String *content);
+extern vlong     o9_hc_drive_put(O9String *metadir, O9String *blobdir, O9String *path, O9String *content);
+extern O9String* o9_hc_drive_read(O9String *feeddir, O9String *manifest, O9String *path);
+extern vlong     o9_hc_drive_count(O9String *feeddir, O9String *manifest);
+extern O9String* o9_hc_drive_entry(O9String *feeddir, O9String *manifest, vlong index, O9String *field);
+extern vlong     o9_hc_drive_entryint(O9String *feeddir, O9String *manifest, vlong index, O9String *field);
+extern O9String* o9_hc_drive_manifest(O9String *feeddir, O9String *manifest);
 extern O9String* o9_mac(O9String *key, O9String *msg);
 extern O9String* o9_passkey(O9String *pass, O9String *salt);
 extern O9String* o9_encrypt(O9String *key, O9String *msg);
+extern O9String* o9_hashx(O9String *msg, vlong outlen);
+extern O9String* o9_hmac(O9String *key, O9String *msg);
+extern O9String* o9_md5(O9String *msg);
+extern O9String* o9_chacha(O9String *key, O9String *nonce, vlong counter, O9String *msg);
+extern O9String* o9_poly1305(O9String *key, O9String *msg);
+extern O9String* o9_edexchange(O9String *sechex, O9String *pubhex);
+extern O9String* o9_edpub(O9String *seedhex);
+extern vlong o9_nz_init(O9String *seedhex, vlong initiator, O9String *remotepub);
+extern vlong o9_nz_ephemeral(vlong h, O9String *seedhex);
+extern O9String* o9_nz_write_handshake(vlong h);
+extern vlong o9_nz_read_handshake(vlong h, O9String *frame);
+extern O9String* o9_nz_write_id(vlong h);
+extern vlong o9_nz_read_id(vlong h, O9String *frame);
+extern O9String* o9_nz_hash(vlong h);
+extern O9String* o9_nz_txid(vlong h);
+extern O9String* o9_nz_rxid(vlong h);
+extern O9String* o9_nz_send(vlong h, O9String *datahex);
+extern O9String* o9_nz_recv(vlong h, O9String *framehex);
+extern O9String* o9_nz_ns(vlong which);
+extern O9String* o9_nz_sid(O9String *hashhex, vlong initiator);
+extern vlong o9_nz_free(vlong h);
+extern vlong o9_hx_dial(O9String *addr, O9String *keyhex);
+extern vlong o9_hx_dialversion(O9String *addr, O9String *keyhex, vlong version);
+extern O9String* o9_hx_read(vlong h, O9String *path);
+extern O9String* o9_hx_list(vlong h, O9String *path);
+extern O9String* o9_hx_err(vlong h);
+extern vlong o9_hx_close(vlong h);
+extern vlong o9_hx_swarm(O9String *keyhex);
+extern vlong o9_hx_swarmat(O9String *keyhex, vlong first);
+extern vlong o9_hx_swarmversion(O9String *keyhex, vlong version);
+extern vlong o9_hx_swarmpump(vlong h);
+extern O9String* o9_hx_swarmread(vlong h, O9String *path);
+extern O9String* o9_hx_swarmlist(vlong h, O9String *path);
+extern O9String* o9_hx_swarmstat(vlong h, O9String *path);
+extern O9String* o9_hx_swarmrange(vlong h, O9String *path, vlong off, vlong len);
+extern O9String* o9_hx_swarmpar(vlong h, O9String *path, vlong off, vlong len, vlong chunk);
+extern vlong o9_hc_publish(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *mseed, O9String *bseed);
+extern vlong o9_hc_publish_enc(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *mseed, O9String *bseed,
+	O9String *ekey);
+extern vlong o9_hc_publish_manifest(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *seeds, vlong quorum,
+	vlong allowPatch);
+extern vlong o9_hc_publish_manifest_enc(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *seeds, vlong quorum,
+	vlong allowPatch, O9String *ekey);
+extern vlong o9_hx_seedserve(O9String *dir, O9String *addr);
+extern vlong o9_hx_seeddrive(O9String *metadir, O9String *blobdir, O9String *addr);
+extern vlong o9_hx_seednet(O9String *metadir, O9String *blobdir);
+extern O9String* o9_hx_seedaddr(vlong h);
+extern O9String* o9_hx_seederr(void);
+extern vlong o9_hx_seedclose(vlong h);
+extern vlong o9_hx_feed(O9String *addr, O9String *keyhex);
+extern vlong o9_hx_feedlen(vlong h);
+extern O9String* o9_hx_feedblock(vlong h, vlong index);
+extern O9String* o9_hx_feederr(vlong h);
+extern vlong o9_hx_feedclose(vlong h);
+extern vlong o9_hc_publish(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *mseed, O9String *bseed);
+extern vlong o9_hc_publish_enc(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *mseed, O9String *bseed,
+	O9String *ekey);
+extern vlong o9_hc_publish_manifest(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *seeds, vlong quorum,
+	vlong allowPatch);
+extern vlong o9_hc_publish_manifest_enc(O9String *srcdir, O9String *srcman,
+	O9String *metadir, O9String *blobdir, O9String *seeds, vlong quorum,
+	vlong allowPatch, O9String *ekey);
+extern vlong o9_hx_seedserve(O9String *dir, O9String *addr);
+extern vlong o9_hx_seeddrive(O9String *metadir, O9String *blobdir, O9String *addr);
+extern vlong o9_hx_seednet(O9String *metadir, O9String *blobdir);
+extern O9String* o9_hx_seedaddr(vlong h);
+extern O9String* o9_hx_seederr(void);
+extern vlong o9_hx_seedclose(vlong h);
+extern vlong o9_hx_feed(O9String *addr, O9String *keyhex);
+extern vlong o9_hx_feedlen(vlong h);
+extern O9String* o9_hx_feedblock(vlong h, vlong index);
+extern O9String* o9_hx_feederr(vlong h);
+extern vlong o9_hx_feedclose(vlong h);
+extern O9String* o9_hx_stat(vlong h, O9String *path);
+extern O9String* o9_hx_range(vlong h, O9String *path, vlong off, vlong len);
+extern O9String* o9_hx_swarmerr(vlong h);
+extern vlong o9_hx_swarmclose(vlong h);
+extern O9String* o9_edkeygen(void);
+extern O9String* o9_edsign(O9String *seedhex, O9String *msg);
+extern vlong o9_edverify(O9String *pubhex, O9String *msg, O9String *sighex);
 extern O9String* o9_decrypt(O9String *key, O9String *blob);
 extern O9String* o9_xpubkey(O9String *sec);
 extern O9String* o9_exchange(O9String *sec, O9String *pub);

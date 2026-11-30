@@ -211,10 +211,10 @@ gen_spawn_expr(Node *e)
         return;
     }
     fc = spawn_function_cname(e->name, gen_class);
-    cprint("o9_spawn_%s(", fc);
+    cprint("o9_spawn_%s(%s", fc,
+        (e->flags & NFProcSpawn) != 0 ? "1" : "0");
     for(a = e->right; a; a = a->next){
-        if(a != e->right)
-            cprint(", ");
+        cprint(", ");
         gen_expr(a);
     }
     cprint(")");
@@ -3171,6 +3171,191 @@ gen_stmt_rawc(Node *c, Node *s)
     cprint("\n\t/* raw C end */\n");
 }
 
+struct GoRegMap {
+    char *go_name;
+    char *att_name;
+};
+
+static struct GoRegMap goregmap[] = {
+    {"AX", "%%rax"}, {"BX", "%%rbx"}, {"CX", "%%rcx"}, {"DX", "%%rdx"},
+    {"SI", "%%rsi"}, {"DI", "%%rdi"}, {"BP", "%%rbp"}, {"SP", "%%rsp"},
+    {"R8", "%%r8"},   {"R9", "%%r9"},   {"R10", "%%r10"}, {"R11", "%%r11"},
+    {"R12", "%%r12"}, {"R13", "%%r13"}, {"R14", "%%r14"}, {"R15", "%%r15"},
+    {"EAX", "%%eax"}, {"EBX", "%%ebx"}, {"ECX", "%%ecx"}, {"EDX", "%%edx"},
+    {"ESI", "%%esi"}, {"EDI", "%%edi"}, {"EBP", "%%ebp"}, {"ESP", "%%esp"},
+    {"AL", "%%al"},   {"BL", "%%bl"},   {"CL", "%%cl"},   {"DL", "%%dl"},
+    {"AH", "%%ah"},   {"BH", "%%bh"},   {"CH", "%%ch"},   {"DH", "%%dh"},
+    {"X0", "%%xmm0"}, {"X1", "%%xmm1"}, {"X2", "%%xmm2"}, {"X3", "%%xmm3"},
+    {"X4", "%%xmm4"}, {"X5", "%%xmm5"}, {"X6", "%%xmm6"}, {"X7", "%%xmm7"},
+    {"JEQ", "je"},   {"JNE", "jne"},  {"JGT", "jg"},   {"JGE", "jge"},
+    {"JLT", "jl"},   {"JLE", "jle"},  {"JA", "ja"},    {"JAE", "jae"},
+    {"JB", "jb"},    {"JBE", "jbe"},
+    {nil, nil}
+};
+
+static void
+translate_go_asm(char *in, int inlen, char *out, int max)
+{
+    char *p = in;
+    char *in_end = in + inlen;
+    char *d = out;
+    char *end = out + max - 1;
+
+    while(p < in_end && *p != '\0' && d < end){
+        if(isalpha((uchar)*p) || *p == '_'){
+            char *wstart = p;
+            while(p < in_end && (isalnum((uchar)*p) || *p == '_'))
+                p++;
+            int wlen = p - wstart;
+            char word[64];
+            if(wlen < (int)sizeof(word)){
+                memcpy(word, wstart, wlen);
+                word[wlen] = '\0';
+                int matched = 0;
+                for(int i = 0; goregmap[i].go_name != nil; i++){
+                    if(strcmp(word, goregmap[i].go_name) == 0){
+                        int rlen = strlen(goregmap[i].att_name);
+                        if(d + rlen < end){
+                            memcpy(d, goregmap[i].att_name, rlen);
+                            d += rlen;
+                        }
+                        matched = 1;
+                        break;
+                    }
+                }
+                if(!matched){
+                    int all_upper = 1;
+                    for(int k = 0; k < wlen; k++){
+                        if(!isupper((uchar)word[k])){
+                            all_upper = 0;
+                            break;
+                        }
+                    }
+                    for(int k = 0; k < wlen && d < end; k++){
+                        *d++ = all_upper ? tolower((uchar)word[k]) : word[k];
+                    }
+                }
+            }
+        }else{
+            *d++ = *p++;
+        }
+    }
+    *d = '\0';
+}
+
+static void
+gen_stmt_rawasm(Node *c, Node *s)
+{
+    char *p, *line, *end, *operands = nil, *scan;
+    int is_intel = 0;
+    int is_go = 0;
+    int in_quote = 0;
+    int paren_depth = 0;
+    (void)c;
+
+    if(s->typename != nil){
+        if(strcmp(s->typename, "intel") == 0)
+            is_intel = 1;
+        else if(strcmp(s->typename, "go") == 0)
+            is_go = 1;
+    }
+
+    cprint("\t/* asm sandwich begin */\n");
+    {
+        SourceLoc loc;
+
+        loc.file = s->sourcefile;
+        loc.line = s->rawline;
+        csetsource(loc, 1);
+    }
+
+    p = s->name;
+    if(p == nil || *p == '\0'){
+        cprint("\t/* empty asm */\n");
+        cprint("\t/* asm sandwich end */\n");
+        return;
+    }
+
+    /* If the code already contains raw __asm__, emit verbatim */
+    if(strstr(p, "__asm__") != nil){
+        cprint("%s\n", p);
+        cprint("\t/* asm sandwich end */\n");
+        return;
+    }
+
+    /* Look for start of GCC operand list: first unquoted ':' followed by ':' or '"' */
+    for(scan = p; *scan != '\0'; scan++){
+        if(*scan == '"' && (scan == p || scan[-1] != '\\')){
+            in_quote = !in_quote;
+        }else if(!in_quote){
+            if(*scan == '(') paren_depth++;
+            else if(*scan == ')') paren_depth--;
+            else if(*scan == ':' && paren_depth == 0){
+                char *nxt = scan + 1;
+                while(*nxt == ' ' || *nxt == '\t' || *nxt == '\r' || *nxt == '\n')
+                    nxt++;
+                if(*nxt == ':' || *nxt == '"'){
+                    operands = scan;
+                    break;
+                }
+            }
+        }
+    }
+
+    cprint("\t__asm__ volatile (\n");
+    if(is_intel)
+        cprint("\t\t\".intel_syntax noprefix\\n\\t\"\n");
+
+    /* Emit template instructions up to operands */
+    scan = p;
+    while(scan != nil && *scan != '\0' && (operands == nil || scan < operands)){
+        while(*scan == ' ' || *scan == '\t' || *scan == '\r' || *scan == '\n')
+            scan++;
+        if(*scan == '\0' || (operands != nil && scan >= operands))
+            break;
+        line = scan;
+        while(*scan != '\0' && *scan != '\n' && (operands == nil || scan < operands))
+            scan++;
+        end = scan;
+        while(end > line && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r'))
+            end--;
+        if(end > line){
+            char lbuf[1024];
+            char *cur_line = line;
+            int cur_len = end - line;
+
+            if(is_go){
+                translate_go_asm(line, cur_len, lbuf, sizeof(lbuf));
+                cur_line = lbuf;
+                cur_len = strlen(lbuf);
+            }
+
+            if(*cur_line == '"' && cur_line[cur_len-1] == '"' && cur_len >= 2){
+                cprint("\t\t\"%.*s\\n\\t\"\n", (int)((cur_len - 1) - 1), cur_line + 1);
+            }else{
+                cprint("\t\t\"");
+                for(int i = 0; i < cur_len; i++){
+                    if(cur_line[i] == '"' || cur_line[i] == '\\')
+                        cprint("\\%c", cur_line[i]);
+                    else
+                        cprint("%c", cur_line[i]);
+                }
+                cprint("\\n\\t\"\n");
+            }
+        }
+    }
+
+    if(is_intel)
+        cprint("\t\t\".att_syntax prefix\\n\\t\"\n");
+
+    /* Emit operands if present */
+    if(operands != nil)
+        cprint("%s\n", operands);
+
+    cprint("\t);\n");
+    cprint("\t/* asm sandwich end */\n");
+}
+
 static void
 gen_stmt_noop(Node *c, Node *s)
 {
@@ -3274,6 +3459,7 @@ gen_stmt_alt(Node *c, Node *s)
 
 static GenStmtCase gen_stmt_cases[] = {
     { NRawC, gen_stmt_rawc },
+    { NRawAsm, gen_stmt_rawasm },
     { NUse, gen_stmt_noop },
     { NLocalVar, gen_stmt_localvar },
     { NMsgSend, gen_stmt_msgsend },
@@ -4395,6 +4581,7 @@ gen_class_dispatch_loop(Node *c)
     cprint("\t\tdefault: if(m->replyc != nil){ O9Reply *r;\n\tr = mallocz(sizeof(O9Reply), 1); r->err = \"bad selector\"; o9_msg_reply(m, r); } break;\n");
     cprint("\t\t}\n");
     cprint("\t\tif(m->task != nil && m->args != nil) free(m->args);\n");
+    cprint("\t\tif(m->retained != nil){\n\t\t\tint __ri;\n\t\t\tfor(__ri = 0; __ri < m->nretained; __ri++)\n\t\t\t\to9_string_release(((O9String**)m->retained)[__ri]);\n\t\t\tfree(m->retained);\n\t\t}\n");
     /* A one-shot function actor answers exactly one run and then reaps
      * itself. Persistent actors keep their dispatch loop. */
     if((c->flags & NFFunction) != 0){
@@ -4859,12 +5046,10 @@ gen_spawn_signature(Node *c, Node *rm, int np)
     int pi;
 
     cprint("static int o9_spawn_id_%s;\n", c->name);
-    cprint("O9Task*\no9_spawn_%s(", c->name);
-    for(pn = (rm ? rm->right : nil), pi = 0; pn; pn = pn->next, pi++){
-        if(pi) cprint(", ");
-        cprint("%s __a%d", type_storage_for_codegen(pn->typeinfo), pi);
-    }
-    if(np == 0) cprint("void");
+    cprint("O9Task*\no9_spawn_%s(int __proc", c->name);
+    for(pn = (rm ? rm->right : nil), pi = 0; pn; pn = pn->next, pi++)
+        cprint(", %s __a%d", type_storage_for_codegen(pn->typeinfo), pi);
+    (void)np;
     cprint(")\n{\n");
 }
 
@@ -4888,7 +5073,9 @@ gen_spawn_instance_setup(Node *c)
     gen_init_internal_state(c, ptr);
     cprint("\t__inst->__spawn_index = __id;\n");
     cprint("\t__inst->__spawn_state = 1;\t/* running */\n");
-    cprint("\t__inst->tid = threadcreate(%s_loop, __inst, 65536);\n", c->name);
+    cprint("\t/* spawn proc: a blocking call inside the task must not stall the caller */\n");
+    cprint("\t__inst->tid = __proc ? proccreate(%s_loop, __inst, 65536) : threadcreate(%s_loop, __inst, 65536);\n",
+        c->name, c->name);
     /* A spawned function is owned by its Task. Publishing every invocation
      * creates permanent object-store tombstones and namespace recipes for
      * work that cannot be addressed by another client. Its zeroed oid makes
@@ -4902,12 +5089,27 @@ static void
 gen_spawn_arg_pack(Node *rm, int np)
 {
     Node *pn;
-    int pi;
+    int pi, nstr;
 
+    /* A task may run after the caller returns, so string arguments are
+     * retained here and released when the task's message is retired. */
+    nstr = 0;
+    for(pn = (rm ? rm->right : nil); pn; pn = pn->next)
+        if(type_is_string(pn->typeinfo))
+            nstr++;
+    cprint("\tO9String **__ret;\n\tint __nret;\n");
+    if(nstr > 0)
+        cprint("\t__ret = malloc(%d*sizeof(O9String*));\n", nstr);
+    else
+        cprint("\t__ret = nil;\n");
+    cprint("\t__nret = 0;\n");
     if(np > 0){
         cprint("\tvlong *__args;\n\t__args = malloc(%d*sizeof(vlong));\n", np);
         for(pn = (rm ? rm->right : nil), pi = 0; pn; pn = pn->next, pi++){
-            if(type_is_double(pn->typeinfo))
+            if(type_is_string(pn->typeinfo))
+                cprint("\t__ret[__nret++] = o9_string_retain((O9String*)__a%d);\n\t__args[%d] = (vlong)__a%d;\n",
+                    pi, pi, pi);
+            else if(type_is_double(pn->typeinfo))
                 cprint("\t__args[%d] = o9_double_pack(__a%d);\n", pi, pi);
             else if(type_is_class_ref(pn->typeinfo) || type_storage_pointerish(pn->typeinfo))
                 cprint("\t__args[%d] = (vlong)(uintptr)__a%d;\n", pi, pi);
@@ -4923,6 +5125,7 @@ gen_spawn_run_send(int np)
     cprint("\tO9Msg *__wm;\n\t__wm = mallocz(sizeof(O9Msg), 1);\n");
     cprint("\t  __wm->sel = 0x%lux; __wm->args = %s; __wm->nargs = %d; __wm->replyc = __replyc; __wm->task = __task;\n",
         o9_hash("run"), np > 0 ? "__args" : "nil", np);
+    cprint("\t  __wm->retained = __ret; __wm->nretained = __nret;\n");
     cprint("\t  __wm->caller = o9_current_user_c();\n");
     cprint("\t  __wm->blessed = o9_current_user_blessed();\n");
     cprint("\tsendp(__inst->dispatch_chan, __wm);\n");
@@ -4952,6 +5155,7 @@ gen_spawn_call_body(Node *c, Node *rm, int np)
     cprint("\tO9Msg *__wm;\n\t__wm = mallocz(sizeof(O9Msg), 1);\n");
     cprint("\t  __wm->sel = 0x%lux; __wm->args = %s; __wm->nargs = %d; __wm->replyc = __replyc; __wm->task = __task;\n",
         o9_hash("run"), np > 0 ? "__args" : "nil", np);
+    cprint("\t  __wm->retained = __ret; __wm->nretained = __nret;\n");
     cprint("\t  __wm->caller = o9_current_user_c();\n");
     cprint("\t  __wm->blessed = o9_current_user_blessed();\n");
     cprint("\tif(o9_pending_register(0, __replyc, __fn->dispatch_chan, nil, 0, __task, nil) < 0)\n");

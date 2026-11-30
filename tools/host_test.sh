@@ -154,6 +154,11 @@ $CC -I"$ROOT" -I"$ROOT/libtab" -o "$BUILD/o9_tab_discard.o" "$ROOT/o9_tab_discar
 $CC -D_STDINT_PLAN9_H -I"$ROOT" -I"$ROOT/libtab" -o "$BUILD/o9_crypto.o" "$BUILD/o9_crypto.c"
 $CC -D_STDINT_PLAN9_H -DMONO_PLAN9 -I"$ROOT/libtab" -o "$BUILD/monocypher.o" "$ROOT/libtab/monocypher.c"
 $CC -I"$ROOT" -I"$ROOT/libtab" -o "$BUILD/host_stubs.o" "$ROOT/o9c/test/host_stubs.c"
+$CC -D_STDINT_PLAN9_H -I"$ROOT" -o "$BUILD/tweetnacl_p9.o" "$ROOT/tweetnacl_p9.c"
+$CC -I"$ROOT" -o "$BUILD/host_randombytes.o" "$ROOT/o9c/test/host_randombytes.c"
+for wf in o9_noise o9_secretstream o9_nstream o9_wire o9_protomux o9_hcwire o9_hyperbee o9_hdrive o9_hclient o9_dht o9_udx9 o9_punch o9_holepunch o9_hswarm o9_hxenv o9_hxseednet o9_seedlib o9_hypercore; do
+	$CC -DO9_PLAN9PORT -D_STDINT_PLAN9_H -I"$ROOT" -I"$ROOT/libtab" -o "$BUILD/$wf.o" "$ROOT/$wf.c"
+done
 
 echo "host-test: compiling libtab"
 for f in tab_error tab_create tab_row tab_rowmap tab_iter tab_codec \
@@ -181,6 +186,14 @@ if [ "${O9_SANITIZE:-0}" != 1 ] && [ "${O9_TSAN:-0}" != 1 ] && \
 	valgrind --quiet --error-exitcode=1 --leak-check=no \
 		"$BUILD/host_runtime_test"
 fi
+
+echo "host-test: v1 multisig tree signatures"
+$CC -I"$ROOT" -I"$ROOT/o9c/test" -o "$BUILD/hcwire_verify_test.o" \
+	"$ROOT/o9c/test/hcwire_verify_test.c"
+$LD -o "$BUILD/hcwire_verify_test" \
+	"$BUILD/hcwire_verify_test.o" "$BUILD/libo9host.a" \
+	-L"$PLAN9_LIB" -l9 -lthread -lbio -lpthread -lm
+"$BUILD/hcwire_verify_test"
 
 echo "host-test: building o9c"
 rm -rf "$BUILD/o9c-src"
@@ -226,7 +239,14 @@ for ui_src in "$ROOT"/stdlib/e2e_draw*.o9 \
               "$ROOT"/stdlib/e2e_result.o9 \
               "$ROOT"/stdlib/e2e_rune.o9 \
               "$ROOT"/stdlib/e2e_service.o9 \
-              "$ROOT"/stdlib/e2e_sync.o9; do
+              "$ROOT"/stdlib/e2e_sync.o9 \
+              "$ROOT"/stdlib/e2e_web.o9 \
+              "$ROOT"/stdlib/e2e_wirecrypto.o9 \
+              "$ROOT"/stdlib/e2e_edexchange.o9 \
+              "$ROOT"/stdlib/e2e_ed25519.o9 \
+              "$ROOT"/stdlib/e2e_nstream.o9 \
+              "$ROOT"/stdlib/e2e_hxdial.o9 \
+              "$ROOT"/stdlib/e2e_hxswarm.o9; do
 	ui_name=$(basename "$ui_src" .o9)
 	ui_expected="$ROOT/stdlib/$ui_name.expected"
 	[ -f "$ui_expected" ] || continue
@@ -293,6 +313,24 @@ $LD -o "$struct_dir/test.bin" \
 if ! grep -qx "made ok 7" "$struct_dir/out"; then
 	echo "host-test: struct return failed" >&2
 	cat "$struct_dir/out" >&2
+	exit 1
+fi
+
+echo "host-test: asm sandwich execution"
+asm_dir="$BUILD/asm-sandwich"
+mkdir -p "$asm_dir"
+"$BUILD/o9c" --no-facade "$ROOT/o9c/test/asm_sandwich.o9" \
+	> "$asm_dir/test.c"
+$CC -I"$ROOT" -I"$ROOT/o9c/test" -DO9_PLAN9PORT \
+	-o "$asm_dir/test.o" "$asm_dir/test.c"
+$LD -o "$asm_dir/test.bin" \
+	"$BUILD/host_ui_main.o" "$asm_dir/test.o" "$BUILD/o9_view.o" \
+	"$BUILD/libo9host.a" \
+	-L"$PLAN9_LIB" -l9 -lthread -lbio -ldraw -lmemdraw -lm
+"$asm_dir/test.bin" > "$asm_dir/out"
+if ! grep -qx "asm sandwich ok: 68265" "$asm_dir/out"; then
+	echo "host-test: asm sandwich execution failed" >&2
+	cat "$asm_dir/out" >&2
 	exit 1
 fi
 

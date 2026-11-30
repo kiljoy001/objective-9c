@@ -86,6 +86,7 @@ enum {
     NFunctionExpr,
     NCast,
     NRawC,
+    NRawAsm,
     NUse,
     NAlt,
     NAltCase,
@@ -104,7 +105,8 @@ enum {
     NFChanSendOnly = 1<<6,	/* public endpoint may send, not receive */
     NFChanRecvOnly = 1<<7,	/* public endpoint may receive, not send */
     NFDial = 1<<8,		/* construct and open a NetConn */
-    NFInternal = 1<<9	/* callable within the app, absent from 9P facade */
+    NFInternal = 1<<9,	/* callable within the app, absent from 9P facade */
+    NFProcSpawn = 1<<10	/* spawn proc f(...): run the loop in its own proc */
 };
 
 struct Node {

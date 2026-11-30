@@ -693,6 +693,7 @@ stmtbody:
     | alt_stmt { $$ = $1; }
     | TUSE '{' dep_list '}' { $$ = mk(NUse, nil, nil, $3, nil); }
     | TRAWC { $$ = $1; }
+    | TRAWASM { $$ = $1; }
     ;
 
 alt_stmt:
@@ -832,6 +833,14 @@ expr:
     | TSPAWN TTYPEIDENT '(' call_args ')' {
         Node *target = mk(NIdent, $2->name, nil, nil, nil);
         Node *n = mk(NSpawn, $2->name, nil, target, $4);
+        $$ = n;
+    }
+    /* spawn proc f(args): the same task, with its loop in a new proc, so
+     * blocking work inside it does not stall the caller. */
+    | TSPAWN TPROC TTYPEIDENT '(' call_args ')' {
+        Node *target = mk(NIdent, $3->name, nil, nil, nil);
+        Node *n = mk(NSpawn, $3->name, nil, target, $5);
+        n->flags |= NFProcSpawn;
         $$ = n;
     }
     | TSPAWN expr %prec TSPAWN { $$ = spawn_from_call($2); }

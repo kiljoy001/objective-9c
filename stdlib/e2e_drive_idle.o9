@@ -1,0 +1,36 @@
+// Publish a drive, serve it, open it by key, then read again after an idle
+// long enough for the peer's keepalives (5 s) to matter.
+import "format.o9";
+import "hyperdrive.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-idle-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+
+    int64 cr = hcnewseed(srcdir, "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f");
+    print("new: ", cr, "\n");
+    print("add: ", hcdriveadd(srcdir, man, "/hello.txt", "hello idle\n"), "\n");
+    int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
+    print("publish: ", pub, "\n");
+    if(pub == 0) {
+        string mkey = hckey(metadir);
+        Seed s = new Seed();
+        print("serve: ", s.serveDriveNet(metadir, blobdir), "\n");
+        Swarm sw = new Swarm();
+        print("open: ", sw.open(mkey), "\n");
+        if(sw.ok()) {
+            print("before: ", sw.read("/hello.txt"), "\n");
+            sleep(10000);
+            print("after: [", sw.read("/hello.txt"), "]\n");
+            print("list: [", sw.list("/"), "]\n");
+            sw.close();
+        } else {
+            print("swarm: ", sw.err(), "\n");
+        }
+        s.close();
+    }
+}

@@ -1,0 +1,40 @@
+// Two generations under one Publisher: the key stays, the content changes.
+import "format.o9";
+import "hyperdrive.o9";
+import "publisher.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-pub-", t.await());
+    string src1 = cat(base, "-src1");
+    string src2 = cat(base, "-src2");
+    string man1 = cat(src1, "/drive.tab");
+    string man2 = cat(src2, "/drive.tab");
+    string mseed = "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff101112131415161718191a1b1c1d1e1f";
+    string bseed = "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f";
+
+    print("new1: ", hcnewseed(src1, "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60"), "\n");
+    print("add1: ", hcdriveadd(src1, man1, "/hello.txt", "generation one\n"), "\n");
+    print("new2: ", hcnewseed(src2, "6162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80"), "\n");
+    print("add2: ", hcdriveadd(src2, man2, "/hello.txt", "generation two\n"), "\n");
+
+    Publisher p = new Publisher(base, mseed, bseed);
+    print("pub1: ", p.publish(src1, man1), "\n");
+    string k1 = p.driveKey();
+    print("key1: ", k1, "\n");
+
+    Swarm a = new Swarm();
+    print("open1: ", a.open(k1), "\n");
+    print("read1: ", a.readText("/hello.txt"), "\n");
+    a.close();
+
+    print("pub2: ", p.publish(src2, man2), "\n");
+    print("same: ", cmp(k1, p.driveKey()), "\n");
+
+    Swarm b = new Swarm();
+    print("open2: ", b.open(p.driveKey()), "\n");
+    print("read2: ", b.readText("/hello.txt"), "\n");
+    b.close();
+    p.close();
+    print("err: ", p.err(), "\n");
+}

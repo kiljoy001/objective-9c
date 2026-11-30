@@ -1,0 +1,29 @@
+// End-to-end test for the webfs client, against a webfs-shaped tree.
+import "file.o9";
+import "webfs.o9";
+
+main {
+    string root = "/tmp/o9-web-e2e";
+    File f;
+
+    f = new File(root); f.mkdir();
+    f = new File(cat(root, "/clone")); f.write("0\n");
+    f = new File(cat(root, "/0")); f.mkdir();
+    f = new File(cat(root, "/0/body")); f.write("hello body\n");
+    f = new File(cat(root, "/0/contenttype")); f.write("text/plain\n");
+    f = new File(cat(root, "/0/parsed")); f.mkdir();
+    f = new File(cat(root, "/0/parsed/url")); f.write("http://example.com/x\n");
+
+    Web w = new Web();
+    w.at(root);
+    WebResponse r = w.get("http://example.com/x");
+    print("ok=", r.ok(), " status=", r.status, "\n");
+    print("len=", len(r.text()), " ct=", r.contentType(), "\n");
+    print("url=", r.finalUrl(), " errlen=", len(r.err()), "\n");
+    print(r.text());
+
+    Web bad = new Web();
+    bad.at(cat(root, "/missing"));
+    WebResponse e = bad.get("http://example.com/x");
+    print("bad ok=", e.ok(), " status=", e.status, " haserr=", len(e.err()) > 0, "\n");
+}

@@ -1,0 +1,216 @@
+// drivecache.o9 — a path-level cache in front of Swarm.
+//
+// Hyperdrive reads by key have no persistence here: every open refetches
+// the manifest and the file bodies from the peer.  CachedSwarm stores what
+// it reads under a directory, keyed by drive key and path, so a second
+// program run (or the same run after the peer is gone) reads from disk.
+//
+// The cache holds the wire representation (hex bodies, the listing text,
+// the stat line), which is exactly what the classes hand out.
+import "bytes.o9";
+import "file.o9";
+import "string.o9";
+import "hyperdrive.o9";
+
+class DriveCache {
+    prop string root;
+    prop string key;
+
+    method DriveCache(string dir, string drivekey) {
+        root = dir;
+        key = drivekey;
+    }
+
+    internal method string keydir() {
+        return cat(cat(root, "/"), key);
+    }
+
+    // One file per (kind, path).  The kind keeps a file named "/x" apart
+    // from the listing of "/x"; hex keeps the name free of separators.
+    internal method string fileFor(string kind, string path) {
+        Bytes b = new Bytes("");
+        b.setText(cat(kind, path));
+        return cat(cat(keydir(), "/"), b.hex());
+    }
+
+    method bool has(string kind, string path) {
+        string slot = fileFor(kind, path);
+        File f = new File(slot);
+        return f.exists();
+    }
+
+    method string get(string kind, string path) {
+        string slot = fileFor(kind, path);
+        File f = new File(slot);
+        if(!f.exists()) {
+            return nil;
+        }
+        return f.read();
+    }
+
+    method bool put(string kind, string path, string data) {
+        File d = new File(keydir());
+        File f;
+        string slot;
+        int64 n;
+
+        d.mkdirAll();
+        slot = fileFor(kind, path);
+        f = new File(slot);
+        n = f.write(data);
+        return n >= 0;
+    }
+
+    method bool drop(string kind, string path) {
+        string slot = fileFor(kind, path);
+        File f = new File(slot);
+        if(!f.exists()) {
+            return false;
+        }
+        return f.remove();
+    }
+}
+
+class CachedSwarm {
+    prop Swarm sw;
+    prop DriveCache cache;
+    prop string key;
+    prop int64 hits;
+    prop int64 misses;
+    prop string errmsg;
+
+    method CachedSwarm(string drivekey, string cachedir) {
+        sw = new Swarm();
+        key = drivekey;
+        cache = new DriveCache(cachedir, drivekey);
+        hits = 0;
+        misses = 0;
+        errmsg = "";
+    }
+
+    // The network side is optional: a program can construct the class,
+    // skip open(), and read whatever a previous run cached.
+    method bool open() {
+        if(sw.open(key)) {
+            return true;
+        }
+        errmsg = sw.err();
+        return false;
+    }
+
+    method bool ok() {
+        return sw.ok();
+    }
+
+    method string read(string path) {
+        string h = cache.get("f", path);
+
+        if(h != nil) {
+            hits = hits + 1;
+            return h;
+        }
+        misses = misses + 1;
+        if(!sw.ok()) {
+            return nil;
+        }
+        h = sw.readAll(path);
+        if(h != nil) {
+            cache.put("f", path, h);
+        }
+        return h;
+    }
+
+    // A sub-range of a cached file: the body is cached whole once, then
+    // slices are answered from disk with no network call.
+    // count, not len: the body calls the len() builtin.
+    method string range(string path, int64 off, int64 count) {
+        string body;
+        int64 total;
+        String s;
+
+        if(off < 0) {
+            off = 0;
+        }
+        if(count <= 0) {
+            return "";
+        }
+        body = read(path);
+        if(body == nil) {
+            return nil;
+        }
+        total = len(body) / 2;
+        if(off >= total) {
+            return "";
+        }
+        if(off + count > total) {
+            count = total - off;
+        }
+        s = new String(body);
+        return s.slice(off * 2, count * 2);
+    }
+
+    method string readAll(string path) {
+        return read(path);
+    }
+
+    method string readText(string path) {
+        string hex = read(path);
+        Bytes b;
+
+        if(hex == nil) {
+            return nil;
+        }
+        b = new Bytes("");
+        if(!b.fromHex(hex)) {
+            return nil;
+        }
+        return b.text();
+    }
+
+    method string list(string path) {
+        string l = cache.get("l", path);
+
+        if(l != nil) {
+            hits = hits + 1;
+            return l;
+        }
+        misses = misses + 1;
+        if(!sw.ok()) {
+            return nil;
+        }
+        l = sw.list(path);
+        if(l != nil) {
+            cache.put("l", path, l);
+        }
+        return l;
+    }
+
+    method string stat(string path) {
+        string st = cache.get("s", path);
+
+        if(st != nil) {
+            hits = hits + 1;
+            return st;
+        }
+        misses = misses + 1;
+        if(!sw.ok()) {
+            return nil;
+        }
+        st = sw.stat(path);
+        if(st != nil) {
+            cache.put("s", path, st);
+        }
+        return st;
+    }
+
+    method string err() {
+        if(errmsg != "") {
+            return errmsg;
+        }
+        return sw.err();
+    }
+
+    method void close() {
+        sw.close();
+    }
+}

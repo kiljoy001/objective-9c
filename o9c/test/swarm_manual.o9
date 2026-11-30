@@ -1,0 +1,54 @@
+// Manual network test: read a live public Hyperdrive through the swarm.
+// Not part of the CI gates.
+main {
+    print("start\n");
+    int64 h = hxswarm("3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd");
+    print("ret ", h, "\n");
+    if(h < 0) {
+        print("open failed: ", hxswarmerr(h), "\n");
+    } else {
+        print("open ok\n");
+        int64 h2 = hxswarm("3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd");
+        print("dedupe: ", h2 == h, "\n");
+        hxswarmclose(h2);
+
+        // A drive nobody serves fails its own open and leaves the helper
+        // usable for the drive that is already open.
+        int64 bad = hxswarm("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+        print("bad open: ", bad, "\n");
+        print("bad err: ", hxswarmerr(bad), "\n");
+
+        string body = hxswarmread(h, "/hello.txt");
+        print("hello: ", body, "\n");
+        string idx = hxswarmread(h, "/index.html");
+        print("index len: ", len(idx), "\n");
+        string big = hxswarmread(h, "/big.bin");
+        print("big len: ", len(big), "\n");
+        string n1 = hxswarmlist(h, "/");
+        print("list / len: ", len(n1), "\n", n1);
+        string st = hxswarmstat(h, "/hello.txt");
+        print("stat: ", st, "\n");
+        string rng = hxswarmrange(h, "/hello.txt", 0, 5);
+        print("range: ", rng, "\n");
+        string mid = hxswarmrange(h, "/hello.txt", 6, 5);
+        print("range mid: ", mid, "\n");
+        string past = hxswarmrange(h, "/hello.txt", 11, 100);
+        print("range past: ", past, "\n");
+        string eof = hxswarmrange(h, "/hello.txt", 16, 4);
+        print("range eof: [", eof, "]\n");
+        string n2 = hxswarmlist(h, "");
+        print("list \"\" len: ", len(n2), "\n", n2);
+        hxswarmclose(h);
+
+        // after the last reference goes, a new open starts over
+        int64 h3 = hxswarm("3df20c99dbd207014e6497cc7965ebc8844ee45b607725474907ecebb235adcd");
+        print("reopen: ", h3 >= 0, "\n");
+        if(h3 >= 0) {
+            string again = hxswarmread(h3, "/hello.txt");
+            print("hello again: ", again, "\n");
+            hxswarmclose(h3);
+        } else {
+            print("reopen failed: ", hxswarmerr(h3), "\n");
+        }
+    }
+}

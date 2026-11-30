@@ -1,0 +1,14 @@
+{
+  "reason": "Specs that predate the retrieval gate. The hash is the exact content grandfathered at gate introduction; any edit changes the hash and requires a fresh evidence record.",
+  "exempt": {
+    "formal/z3/bounds.smt2": "62d2a214461c884dbf4d2629d48ae5041b65037b",
+    "formal/tla/Noise.tla": "f2d87821e77ebf5a9c463e703a9aa147b7d6b1c7",
+    "formal/tla/Noise.cfg": "b784874c2ad171258dbe635b0dc239453aca85a3",
+    "formal/tla/Protomux.tla": "475b3cecc919435e4aa46d5c9a35eef2530d8c62",
+    "formal/tla/Protomux.cfg": "8b387a3579c1a92bf485f036426adad9262b98d8",
+    "formal/tla/ProtomuxBad.cfg": "0bb857be38a1c4fd918d0576fc0fc3a55113ae70",
+    "formal/tla/Udx.tla": "dc4970917cecdb4f2535651a2fa400939134a553",
+    "formal/tla/Udx.cfg": "36a081716d58aab30a436dec94aeea5108c6ab96",
+    "formal/tla/UdxBad.cfg": "afa4bb7c69b9b0fd9348f47faaadc9aad2fe77cf"
+  }
+}

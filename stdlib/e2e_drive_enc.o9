@@ -1,0 +1,72 @@
+// An encrypted drive: the publisher stores ciphertext, a client holding the
+// drive capability (key || encryption key) reads plaintext, and a client with
+// only the drive key gets nothing readable.
+import "format.o9";
+import "bytes.o9";
+import "hyperdrive.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-enc-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+    string ekey = "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef";
+    string body = "hello encrypted drive";
+
+    print("new: ", hcnewseed(srcdir, "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), "\n");
+    print("add: ", hcdriveadd(srcdir, man, "/hello.txt", body), "\n");
+    int64 pub = hcpublishenc(srcdir, man, metadir, blobdir,
+        "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+        ekey);
+    print("publish: ", pub, "\n");
+    string caphex = hccapability(metadir);
+    print("cap: ", len(caphex), "\n");
+    print("enckey: ", cmp(hcencryptionkey(metadir), ekey), "\n");
+    String stored = new String(readfile(cat(blobdir, "/data")));
+    print("at-rest contains plaintext: ", stored.contains(body), "\n");
+
+    if(pub != 0) {
+        print("publish failed\n");
+    } else {
+        Seed s = new Seed();
+        print("serve: ", s.serveDriveNet(metadir, blobdir), "\n");
+
+        Swarm sw = new Swarm();
+        bool opened = sw.open(caphex);
+        print("open: ", opened, "\n");
+        if(opened) {
+            string got = sw.read("/hello.txt");
+            print("read: ", got, "\n");
+            Bytes b = new Bytes("");
+            b.fromHex(got);
+            print("same: ", cmp(b.text(), body), "\n");
+            sw.close();
+        } else {
+            print("swarm: ", sw.err(), "\n");
+        }
+
+        // Drive key alone: attach cannot decrypt the metadata manifest, so the
+        // open itself is refused.  There is no handle without the capability.
+        Swarm noenc = new Swarm();
+        bool noopened = noenc.open(hckey(metadir));
+        print("open without key: ", noopened, "\n");
+        if(noopened) {
+            print("read without key: ", noenc.read("/hello.txt") == nil, "\n");
+            noenc.close();
+        }
+
+        // A wrong encryption key is just as unreadable.
+        Swarm wrong = new Swarm();
+        bool wopened = wrong.open(cat(hckey(metadir),
+            "0000000000000000000000000000000000000000000000000000000000000000"));
+        print("open wrong key: ", wopened, "\n");
+        if(wopened) {
+            print("read wrong key: ", wrong.read("/hello.txt") == nil, "\n");
+            wrong.close();
+        }
+        s.close();
+    }
+}

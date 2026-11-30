@@ -36,6 +36,52 @@ function NetDialRaw(string address) string {
     return out;
 }
 
+function NetUdpBindRaw(string local, string remote) string {
+    string out;
+    c {
+        char ctl[128], data[128], buf[256], num[32];
+        char *l, *r, *p, *lp;
+        int cfd, lfd, dfd, k;
+
+        out = o9_string_new("", 0);
+        l = o9_string_data(local);
+        r = o9_string_data(remote);
+        lp = strrchr(l, '!');
+        if(lp != nil)
+            lp++;
+        else
+            lp = "0";
+        cfd = open("/net/udp/clone", ORDWR);
+        dfd = -1;
+        if(cfd >= 0){
+            k = read(cfd, num, sizeof num - 1);
+            if(k > 0){
+                num[k] = 0;
+                p = strchr(num, '\n');
+                if(p != nil)
+                    *p = 0;
+                snprint(ctl, sizeof ctl, "/net/udp/%s/ctl", num);
+                snprint(data, sizeof data, "/net/udp/%s/data", num);
+                lfd = open(ctl, OWRITE);
+                if(lfd >= 0){
+                    snprint(buf, sizeof buf, "connect %s %s", r, lp);
+                    k = write(lfd, buf, strlen(buf));
+                    close(lfd);
+                    if(k >= 0){
+                        dfd = open(data, ORDWR);
+                        if(dfd >= 0){
+                            snprint(buf, sizeof buf, "%d\n/net/udp/%s", dfd, num);
+                            out = o9_string_from_c(buf);
+                        }
+                    }
+                }
+            }
+            close(cfd);
+        }
+    }
+    return out;
+}
+
 function NetAnnounceRaw(string address) string {
     string out;
     c {
@@ -62,7 +108,7 @@ function NetTokenDirRaw(string token) string {
     c {
         char *tok, *p;
 
-        out = o9_string_new("", 0);
+        out = nil;
         tok = o9_string_data(token);
         if(tok[0] != '\0'){
             p = strchr(tok, '\n');
@@ -81,7 +127,7 @@ function NetAcceptRaw(string token) string {
         char buf[32];
         int lfd, dfd;
 
-        out = o9_string_new("", 0);
+        out = nil;
         tok = o9_string_data(token);
         if(tok[0] != '\0'){
             p = strchr(tok, '\n');
@@ -111,7 +157,7 @@ function NetLocalRaw(string token) string {
         char *tok, *p, path[192], buf[256];
         int fd, n;
 
-        out = o9_string_new("", 0);
+        out = nil;
         tok = o9_string_data(token);
         if(tok[0] != '\0'){
             p = strchr(tok, '\n');
@@ -141,7 +187,7 @@ function NetReadRaw(string token, int64 max) string {
         char *tok, *buf;
         int fd, n;
 
-        out = o9_string_new("", 0);
+        out = nil;
         tok = o9_string_data(token);
         if(tok[0] != '\0'){
             fd = atoi(tok);
@@ -158,6 +204,8 @@ function NetReadRaw(string token, int64 max) string {
             }
             o9_frame_exit(&f);
         }
+        if(out == nil)
+            out = o9_string_new("", 0);
     }
     return out;
 }
@@ -431,8 +479,19 @@ class NetConn {
         return address;
     }
 
+    method string tokenText() {
+        return token;
+    }
+
     method bool dial() {
-        Task<string> t = spawn NetDialRaw(address);
+        Task<string> t = spawn proc NetDialRaw(address);
+        token = t.await();
+        return len(token) > 0;
+    }
+
+    // Bind a UDP socket to local and connect it to remote, both "ip!port".
+    method bool bind(string local, string remote) {
+        Task<string> t = spawn proc NetUdpBindRaw(local, remote);
         token = t.await();
         return len(token) > 0;
     }
@@ -441,8 +500,18 @@ class NetConn {
         return len(token) > 0;
     }
 
+    // Local endpoint of an open connection, e.g. "192.168.2.2:5070".
+    method string local() {
+        Task<string> t;
+        if(!isOpen()) {
+            return "";
+        }
+        t = spawn proc NetLocalRaw(token);
+        return t.await();
+    }
+
     method string read(int64 max) {
-        Task<string> t = spawn NetReadRaw(token, max);
+        Task<string> t = spawn proc NetReadRaw(token, max);
         return t.await();
     }
 
@@ -482,7 +551,7 @@ class NetConn {
     }
 
     method int64 write(string data) {
-        Task<int64> t = spawn NetWriteRaw(token, data);
+        Task<int64> t = spawn proc NetWriteRaw(token, data);
         return t.await();
     }
 
@@ -497,9 +566,13 @@ class NetConn {
     }
 
     method bool close() {
-        Task<int64> t = spawn NetCloseRaw(token);
+        Task<int64> t;
+        bool ok;
+
+        t = spawn NetCloseRaw(token);
+        ok = t.await() == 0;
         token = "";
-        return t.await() == 0;
+        return ok;
     }
 
     method bool isNear() {
@@ -516,7 +589,7 @@ class NetConn {
         if(!isOpen()) {
             return false;
         }
-        Task<int64> t = spawn NetMountRaw(token, dest, flag, aname);
+        Task<int64> t = spawn proc NetMountRaw(token, dest, flag, aname);
         int64 res = t.await();
         token = "";
         if(res == 0) {
@@ -546,7 +619,7 @@ class NetConn {
     }
 
     method bool unmount(string dest) {
-        Task<int64> t = spawn NetUnmountRaw(dest);
+        Task<int64> t = spawn proc NetUnmountRaw(dest);
         return t.await() == 0;
     }
 
@@ -569,7 +642,7 @@ class NetListener {
     }
 
     method bool listen() {
-        Task<string> t = spawn NetAnnounceRaw(address);
+        Task<string> t = spawn proc NetAnnounceRaw(address);
         token = t.await();
         return len(token) > 0;
     }
@@ -585,13 +658,13 @@ class NetListener {
     }
 
     method bool accept() {
-        Task<string> t = spawn NetAcceptRaw(token);
+        Task<string> t = spawn proc NetAcceptRaw(token);
         accepted = t.await();
         return len(accepted) > 0;
     }
 
     method NetConn acceptConn() {
-        Task<string> t = spawn NetAcceptRaw(token);
+        Task<string> t = spawn proc NetAcceptRaw(token);
         string connToken = t.await();
         NetConn c = new NetConn(address);
         if(len(connToken) > 0) {
@@ -601,12 +674,12 @@ class NetListener {
     }
 
     method string read(int64 max) {
-        Task<string> t = spawn NetReadRaw(accepted, max);
+        Task<string> t = spawn proc NetReadRaw(accepted, max);
         return t.await();
     }
 
     method int64 write(string data) {
-        Task<int64> t = spawn NetWriteRaw(accepted, data);
+        Task<int64> t = spawn proc NetWriteRaw(accepted, data);
         return t.await();
     }
 

@@ -1,0 +1,41 @@
+// Noise stream vectors: namespace, stream ids and the XX handshake hash
+// are the ones hyper9 produces (and Node's hypercore-protocol accepts).
+main {
+    string a = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    string b = "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f";
+    string e1 = "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f";
+    string e2 = "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f";
+    string hash = "6054e7565d3a493315f1b043216e06529f521c583ba231ee4e3e825b6a627a7dc40915d5fe03e3cf6774eba79181eeb16b4a1400556b47ad7ba014b6648e10f4";
+
+    print("ns0 ", nzns(0), "\n");
+    print("ns1 ", nzns(1), "\n");
+    print("ns2 ", nzns(2), "\n");
+    print("si1 ", nzsid(hash, 1), "\n");
+    print("si0 ", nzsid(hash, 0), "\n");
+
+    int64 i = nzinit(a, 1, "");
+    int64 r = nzinit(b, 0, "");
+    nzephemeral(i, e1);
+    nzephemeral(r, e2);
+    string m1 = nzhandshake(i);
+    print("hs1 ", nzreadhs(r, m1), "\n");
+    string m2 = nzhandshake(r);
+    print("hs2 ", nzreadhs(i, m2), "\n");
+    string m3 = nzhandshake(i);
+    print("hs3 ", nzreadhs(r, m3), "\n");
+    print("hash ", nzhash(i), "\n");
+    print("same ", nzhash(r), "\n");
+
+    string id1 = nzid(i);
+    string id2 = nzid(r);
+    print("id1 ", nzreadid(r, id1), "\n");
+    print("id2 ", nzreadid(i, id2), "\n");
+    print("txid ", nztxid(i), "\n");
+    print("rxid ", nzrxid(i), "\n");
+
+    string f = nzsend(i, "68656c6c6f");
+    print("data ", nzrecv(r, f), "\n");
+
+    nzfree(i);
+    nzfree(r);
+}

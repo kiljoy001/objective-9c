@@ -1,0 +1,265 @@
+// publisher.o9 — republish a .tab drive under one stable key.
+//
+// The key is the read capability: every publish keeps the same public key,
+// so anyone who has it can fetch the current generation.  Treat a published
+// key as public to everyone you give it to; there is no per-path secret.
+//
+// A published drive's key is the public half of the seed handed to
+// hcpublish.  Keep those two seeds (meta and blob) and every publish lands
+// on the same key, so peers keep finding the same drive while its content
+// changes.
+//
+// A feed directory is created once, never rewritten, so each publish writes
+// the next generation into fresh meta/blob directories.  That makes the
+// version counter part of the layout, not just a label.
+//
+// This is republishing, not hypercore's append-and-replicate: a peer that
+// is already connected keeps the generation it opened, and peers discover
+// the new one when they open the key again.
+import "hyperdrive.o9";
+
+class Publisher {
+    prop string base;
+    prop string mseed;
+    prop string bseed;
+    prop int64 version;
+    prop string key;
+    prop string encKey;
+    prop string mdir;
+    prop string bdir;
+    prop Seed seed;
+    prop bool serving;
+    prop string errmsg;
+
+    method Publisher(string basedir, string mseedhex, string bseedhex) {
+        base = basedir;
+        mseed = mseedhex;
+        bseed = bseedhex;
+        version = 0;
+        key = "";
+        encKey = "";
+        mdir = "";
+        bdir = "";
+        serving = false;
+        errmsg = "";
+    }
+
+    // Decimal digits without %, as in drivecache.o9.
+    internal method string digits(int64 v) {
+        String digs = new String("0123456789");
+        string s = "";
+        int64 n = v;
+        int64 d;
+
+        if(n == 0) {
+            return "0";
+        }
+        while(n > 0) {
+            d = n - (n / 10) * 10;
+            s = cat(digs.slice(d, 1), s);
+            n = n / 10;
+        }
+        return s;
+    }
+
+    internal method string dirFor(string tag, int64 v) {
+        return cat(cat(base, tag), digits(v));
+    }
+
+    // Publish src/man as the next generation and serve it.  The drive key
+    // must not change; if it does, this reports failure.
+    method bool publish(string srcdir, string manifest) {
+        string m;
+        string b;
+        string k;
+        int64 r;
+
+        if(encKey != "") {
+            errmsg = "publisher is encrypted; use publishEnc";
+            return false;
+        }
+        version = version + 1;
+        m = dirFor("-meta-", version);
+        b = dirFor("-blob-", version);
+        r = hcpublish(srcdir, manifest, m, b, mseed, bseed);
+        if(r != 0) {
+            errmsg = "publish failed";
+            return false;
+        }
+        k = hckey(m);
+        if(key != "" && cmp(k, key) != 0) {
+            errmsg = "publish changed the drive key";
+            return false;
+        }
+        key = k;
+        mdir = m;
+        bdir = b;
+        return serve();
+    }
+
+    // Publish the next generation with Hypercore default encryption.  The
+    // first call generates the encryption key; later calls keep it, because
+    // the drive capability (key || encryption key) must stay stable.
+    method bool publishEnc(string srcdir, string manifest) {
+        string m;
+        string b;
+        string k;
+        string e;
+        int64 r;
+
+        version = version + 1;
+        m = dirFor("-meta-", version);
+        b = dirFor("-blob-", version);
+        r = hcpublishenc(srcdir, manifest, m, b, mseed, bseed, encKey);
+        if(r != 0) {
+            errmsg = "encrypted publish failed";
+            return false;
+        }
+        k = hckey(m);
+        e = hcencryptionkey(m);
+        if(e == nil || len(e) != 64) {
+            errmsg = "encrypted publish lost its encryption key";
+            return false;
+        }
+        if(key != "" && cmp(k, key) != 0) {
+            errmsg = "publish changed the drive key";
+            return false;
+        }
+        if(encKey != "" && cmp(e, encKey) != 0) {
+            errmsg = "publish changed the encryption key";
+            return false;
+        }
+        key = k;
+        encKey = e;
+        mdir = m;
+        bdir = b;
+        return serve();
+    }
+
+    // Publish a multi-signer generation.  seedHex is concatenated 64-hex
+    // signer seeds; the drive key is the metadata manifest hash.
+    method bool publishManifest(string srcdir, string manifest,
+        string seedHex, int64 quorum, int64 allowPatch) {
+        string m;
+        string b;
+        string k;
+        int64 r;
+
+        version = version + 1;
+        m = dirFor("-meta-", version);
+        b = dirFor("-blob-", version);
+        r = hcpublishmanifest(srcdir, manifest, m, b, seedHex, quorum,
+            allowPatch);
+        if(r != 0) {
+            errmsg = "manifest publish failed";
+            return false;
+        }
+        k = hckey(m);
+        if(key != "" && cmp(k, key) != 0) {
+            errmsg = "publish changed the drive key";
+            return false;
+        }
+        key = k;
+        encKey = "";
+        mdir = m;
+        bdir = b;
+        return serve();
+    }
+
+    // A multi-signer generation with encrypted meta/blob blocks.
+    method bool publishManifestEnc(string srcdir, string manifest,
+        string seedHex, int64 quorum, int64 allowPatch, string ekeyHex) {
+        string m;
+        string b;
+        string k;
+        int64 r;
+
+        version = version + 1;
+        m = dirFor("-meta-", version);
+        b = dirFor("-blob-", version);
+        r = hcpublishmanifestenc(srcdir, manifest, m, b, seedHex, quorum,
+            allowPatch, ekeyHex);
+        if(r != 0) {
+            errmsg = "encrypted manifest publish failed";
+            return false;
+        }
+        k = hckey(m);
+        if(key != "" && cmp(k, key) != 0) {
+            errmsg = "publish changed the drive key";
+            return false;
+        }
+        key = k;
+        encKey = hcencryptionkey(m);
+        if(encKey == nil) {
+            errmsg = "encrypted manifest publish lost its key";
+            return false;
+        }
+        mdir = m;
+        bdir = b;
+        return serve();
+    }
+
+    // Append a file to the current generation.  A running Seed refreshes
+    // on its next idle pass; clients should call Swarm.refresh().
+    method int64 append(string path, string content) {
+        if(!serving || mdir == "") {
+            errmsg = "publisher has no served generation";
+            return -1;
+        }
+        return hcdriveput(mdir, bdir, path, content);
+    }
+
+    // key || encryption key, the string a client passes to Swarm.open().
+    method string capability() {
+        if(encKey == "") {
+            return key;
+        }
+        return cat(key, encKey);
+    }
+
+    internal method bool serve() {
+        Seed s;
+
+        if(serving) {
+            seed.close();
+            serving = false;
+        }
+        s = new Seed();
+        if(!s.serveDriveNet(mdir, bdir)) {
+            errmsg = s.err();
+            seed = s;
+            return false;
+        }
+        seed = s;
+        serving = true;
+        return true;
+    }
+
+    method string driveKey() {
+        return key;
+    }
+
+    method string address() {
+        if(!serving) {
+            return "";
+        }
+        return seed.address();
+    }
+
+    method string err() {
+        if(errmsg != "") {
+            return errmsg;
+        }
+        if(serving) {
+            return seed.err();
+        }
+        return "";
+    }
+
+    method void close() {
+        if(serving) {
+            seed.close();
+            serving = false;
+        }
+    }
+}

@@ -1,0 +1,23 @@
+{
+  "files": [
+    "formal/z3/checkout.smt2"
+  ],
+  "queries": [
+    {"category": "proof_textbooks", "q": "loop invariant index less than length off by one"},
+    {"category": "proof_textbooks", "q": "inclusive exclusive range bound correctness"},
+    {"category": "z3_tla_docs", "q": "linear arithmetic check-sat integer bounds"},
+    {"category": "z3_tla_docs", "q": "TLA+ loop invariant finite range"}
+  ],
+  "hits": [
+    {"category": "proof_textbooks", "title": "Concrete Semantics: A Proof Assistant Approach - Nipkow, Klein", "part": 492},
+    {"category": "proof_textbooks", "title": "Book of Proof (3rd ed.) - Richard Hammack", "part": 193},
+    {"category": "z3_tla_docs", "title": "The Z3 Guide - Microsoft Research", "part": 129},
+    {"category": "z3_tla_docs", "title": "Programming Z3 - Bjorner, de Moura, Nachmanson, Wintersteiger", "part": 116}
+  ],
+  "none": [
+    {"category": "proof_textbooks", "q": "loop invariant index less than length off by one", "reason": "the corpus has the range argument but no loop-invariant lemma for this specific scan"}
+  ],
+  "verified": [
+    "formal/z3/checkout.smt2"
+  ]
+}

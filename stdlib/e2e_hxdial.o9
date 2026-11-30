@@ -1,0 +1,12 @@
+// The hyperdrive-over-TCP entry point reports failure, not a crash,
+// when no peer is listening.
+main {
+    string key = "8z3y3gq54edonuur19g813xm3nnr73n5cb51kt4jy9sqzctiizgo";
+    int64 h = hxdial("tcp!127.0.0.1!9", "00");
+    print("bad-key ", h < 0, "\n");
+    print("err-set ", len(hxerr(0)) > 0, "\n");
+    h = hxdial("tcp!127.0.0.1!9", "0000000000000000000000000000000000000000000000000000000000000000");
+    print("refused ", h < 0, "\n");
+    print("err-set2 ", len(hxerr(h)) > 0, "\n");
+    hxclose(h);
+}

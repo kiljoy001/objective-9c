@@ -1,0 +1,74 @@
+// Two seeds for the same drive, and a pool that holds a connection to each.
+import "format.o9";
+import "hyperdrive.o9";
+import "peerpool.o9";
+import "time.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-pool-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+
+    print("new: ", hcnewseed(srcdir, "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f"), "\n");
+    String chunk = new String("0123456789abcdef");
+    string big = chunk.repeat(43750);
+    print("add: ", hcdriveadd(srcdir, man, "/hello.txt", "pooled hello\n"), "\n");
+    print("add big: ", hcdriveadd(srcdir, man, "/big.txt", big), "\n");
+    int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
+    print("publish: ", pub, "\n");
+    if(pub != 0) {
+        print("publish failed\n");
+    } else {
+        string mkey = hckey(metadir);
+        Seed a = new Seed();
+        Seed b = new Seed();
+        bool sa = a.serveDriveNet(metadir, blobdir);
+        print("serve a: ", sa, "\n");
+        if(!sa) {
+            print("a err: ", a.err(), "\n");
+        }
+        bool sb = b.serveDriveNet(metadir, blobdir);
+        print("serve b: ", sb, "\n");
+        if(!sb) {
+            print("b err: ", b.err(), "\n");
+        }
+
+        PeerPool p = new PeerPool(mkey, 2);
+        print("peers: ", p.count(), "\n");
+        print("r1: ", p.read("/hello.txt"), "\n");
+        print("r2: ", p.read("/hello.txt"), "\n");
+        print("r3: ", p.read("/hello.txt"), "\n");
+        Time tm = new Time();
+        int64 t0 = tm.nsec();
+        string one = p.read("/big.txt");
+        int64 t1 = tm.nsec();
+        string all = p.readAll("/big.txt");
+        int64 t2 = tm.nsec();
+        string par = p.parRange("/big.txt", 0, 700000);
+        int64 t3 = tm.nsec();
+        string pblk = p.parRangeChunked("/big.txt", 0, 700000, 65536);
+        int64 t4 = tm.nsec();
+        print("big one: ", len(one) / 2, "\n");
+        print("big all: ", len(all) / 2, "\n");
+        print("big same: ", cmp(one, all), "\n");
+        print("par len: ", len(par) / 2, "\n");
+        print("par same: ", cmp(par, one), "\n");
+        print("seq ms: ", (t1 - t0) / 1000000, "\n");
+        print("chunk ms: ", (t2 - t1) / 1000000, "\n");
+        print("par ms: ", (t3 - t2) / 1000000, "\n");
+        print("pblk len: ", len(pblk) / 2, "\n");
+        print("pblk same: ", cmp(pblk, one), "\n");
+        print("pblk ms: ", (t4 - t3) / 1000000, "\n");
+        print("list: [", p.list("/"), "]\n");
+        print("stat: ", p.stat("/hello.txt"), "\n");
+        p.close();
+        print("closed p\n");
+        a.close();
+        print("closed a\n");
+        b.close();
+        print("closed b\n");
+    }
+}

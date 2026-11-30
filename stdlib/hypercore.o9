@@ -1,0 +1,224 @@
+// hypercore.o9 — real Hypercore-compatible append-only feed.
+//
+// The feed key is the read capability: anyone with it can fetch and verify
+// every block.  An encrypted feed adds a 32-byte encryption key; the tree
+// covers ciphertext, so the feed key still verifies and the pair is the
+// capability (capability() returns key || enckey).  The signing key and the
+// local enckey stay in the feed directory.
+//
+// The C core stores:
+//   key, secret, data, blocks, tree, head.tab
+// Hashing and signatures follow Hypercore's compat format:
+//   leaf   = BLAKE2b(0x00 || uint64le(len) || data)
+//   parent = BLAKE2b(0x01 || uint64le(sizeA+sizeB) || hashA || hashB)
+//   tree   = BLAKE2b(0x02 || peak.hash || uint64le(peak.index) || uint64le(peak.size) ...)
+//   sig    = Ed25519(TREE_NS || treeHash || uint64le(length) || uint64le(fork))
+//
+// The feed is local; transport is 9P, not the Holepunch wire protocol.
+
+class Block {
+    prop int64 index;
+    prop string payload;
+    prop int64 length;
+    prop string blockHash;
+
+    method Block(int64 idx, string data, int64 n, string hash) {
+        index = idx;
+        payload = data;
+        length = n;
+        blockHash = hash;
+    }
+
+    method int64 getIndex() { return index; }
+    method string getPayload() { return payload; }
+    method int64 getLength() { return length; }
+    method string getHash() { return blockHash; }
+
+    method bool verify() {
+        return cmp(hcleafhash(payload), blockHash) == 0;
+    }
+}
+
+class Feed {
+    prop string dir;
+
+    method Feed(string d) {
+        dir = d;
+    }
+
+    method int64 create() {
+        return hcnew(dir);
+    }
+
+    method int64 createSeed(string seedHex) {
+        return hcnewseed(dir, seedHex);
+    }
+
+    // A v1 multi-signer feed.  seedHex is concatenated 64-hex signer
+    // seeds; quorum 0 defaults to n/2+1.  The feed key is the manifest hash.
+    method int64 createManifest(string seedHex, int64 quorum, int64 allowPatch) {
+        return hcmkmanifest(dir, seedHex, quorum, allowPatch);
+    }
+
+    // A feed whose stored blocks are Hypercore default-encrypted.
+    method int64 createEncrypted() {
+        return hcnewenc(dir);
+    }
+
+    // key || encryption key for an encrypted feed; key alone otherwise.
+    method string capability() {
+        return hccapability(dir);
+    }
+
+    method string encryptionKey() {
+        return hcencryptionkey(dir);
+    }
+
+    method int64 open() {
+        return hcopen(dir);
+    }
+
+    method int64 append(string data) {
+        return hcappend(dir, data);
+    }
+
+    method string get(int64 index) {
+        return hcget(dir, index);
+    }
+
+    method Block getBlock(int64 index) {
+        string payload = hcget(dir, index);
+        int64 n = hcblocklen(dir, index);
+        string h = hcblockhash(dir, index);
+        Block b = new Block(index, payload, n, h);
+        return b;
+    }
+
+    method int64 length() {
+        return hclen(dir);
+    }
+
+    method int64 blockCount() {
+        return hclen(dir);
+    }
+
+    method int64 byteLength() {
+        return hcbytelen(dir);
+    }
+
+    method int64 blockLength(int64 index) {
+        return hcblocklen(dir, index);
+    }
+
+    method string blockHash(int64 index) {
+        return hcblockhash(dir, index);
+    }
+
+    method string key() {
+        return hckey(dir);
+    }
+
+    method string getKey() {
+        return hckey(dir);
+    }
+
+    method string discoveryKey() {
+        return hcdiscovery(dir);
+    }
+
+    method string getDiscoveryKey() {
+        return hcdiscovery(dir);
+    }
+
+    method string root() {
+        return hcroot(dir);
+    }
+
+    method string signature() {
+        return hcsig(dir);
+    }
+
+    method int64 verify() {
+        return hcverify(dir);
+    }
+
+    // Drop blocks at and after `length`, bump the fork, and sign the new
+    // head.  This is a local writer operation; a running seed refreshes.
+    method int64 truncate(int64 length) {
+        return hctruncate(dir, length);
+    }
+
+    // A v1 partial (patch) signature blob from `from` to the current head,
+    // signed by every available signer (hex).
+    method string partialSignature(int64 from) {
+        return hcpartialsign(dir, from);
+    }
+
+    method int64 verifyAll() {
+        return hcverify(dir);
+    }
+
+    method string proof(int64 index) {
+        return hcproof(dir, index);
+    }
+
+    method int64 verifyProof(string pubkey, string proof) {
+        return hcverifyproof(pubkey, proof);
+    }
+}
+
+class Stream {
+    method Stream() {
+    }
+
+    method int64 findBlockIndex(Feed feed, int64 byteOffset) {
+        if(byteOffset < 0 || byteOffset >= feed.byteLength()) {
+            return -1;
+        }
+        int64 cur = 0;
+        int64 i = 0;
+        int64 total = feed.blockCount();
+        while(i < total) {
+            int64 blen = feed.blockLength(i);
+            if(byteOffset < cur + blen) {
+                return i;
+            }
+            cur = cur + blen;
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    method string readRange(Feed feed, int64 startOffset, int64 maxBytes) {
+        if(maxBytes <= 0 || startOffset < 0 || startOffset >= feed.byteLength()) {
+            return "";
+        }
+        string result = "";
+        int64 cur = 0;
+        int64 remaining = maxBytes;
+        int64 i = 0;
+        int64 total = feed.blockCount();
+        while(i < total && remaining > 0) {
+            int64 blen = feed.blockLength(i);
+            int64 blockStart = cur;
+            int64 blockEnd = cur + blen;
+            if(startOffset < blockEnd && blockStart < startOffset + maxBytes) {
+                int64 sliceStart = 0;
+                if(startOffset > blockStart) {
+                    sliceStart = startOffset - blockStart;
+                }
+                int64 avail = blen - sliceStart;
+                int64 take = avail;
+                if(take > remaining) {
+                    take = remaining;
+                }
+                string data = feed.get(i);
+                result = cat(result, slice(data, sliceStart, take));
+                remaining = remaining - take;
+            }
+            cur = cur + blen;
+            i = i + 1;
+        }
+        return result;
+    }
+}

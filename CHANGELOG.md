@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.5.0 (Unreleased) — Real Hypercore feed + Tabula drive
+
+This replaces the in-memory Dat-shaped prototype with a real append-only
+Hypercore-style feed and a `.tab`/9P drive layer.
+
+### Real Hypercore feed
+
+- Standard **Ed25519** (RFC 8032 / SHA-512) via a vendored TweetNaCl adaptation.
+  Monocypher's EdDSA-BLAKE2b is not used for feed signatures.
+- Flat Merkle tree with Hypercore's `0x00` leaf, `0x01` parent, and `0x02`
+  root-bagging BLAKE2b-256 hashes.
+- Compat signed heads over
+  `TREE namespace || treeHash || length || fork`.
+- Keyed-BLAKE2b discovery key.
+- Inclusion proofs: leaf -> sibling path -> peak -> bagged tree hash ->
+  Ed25519 signature, with tamper rejection.
+- On-disk feed directory: `key`, `secret`, `data`, `blocks`, `tree`,
+  `head.tab`.
+- Full feed verification and reopen.
+
+### Tabula drive + 9P
+
+- `stdlib/hypercore.o9` (`Feed`, `Block`, `Stream`) and
+  `stdlib/hyperdrive.o9` (`Drive`, `Archive`, `Entry`, `Key`, `Protocol`).
+- `Feed` exposes block metadata, byte length, block count, leaf-hash block
+  verification, and range reads via `Stream`.
+- `Drive` stores metadata in a normal `schema=drive` `.tab` manifest:
+  `path, size, mode, mtime, startBlock, blockCount, contentHash`.
+- `Drive.add` chunks content into 32 KiB blocks; `Drive.read` concatenates
+  them. `Archive`/`Entry` provide drive-style metadata accessors.
+- `DriveController` implements `ViewController` and serves a read-only 9P tree
+  of the manifest. Nested paths become directories; file reads pull block
+  ranges from the feed.
+- `Protocol.parseUrl` accepts `dat://` and `hyper://` keys and derives the real
+  keyed-BLAKE2b discovery key.
+- Tests: `mk hypercore-test` with fixed Node-compatible vectors, block/range,
+  archive, URL, proof/tamper, reopen, chunking, and nested drive paths.
+
+
+## 0.4.1 (Unreleased) — Assembly Sandwich & Go Asm Integration
+
+This release introduces the **Inline Assembly Sandwich** (`asm { ... }`), expanding Objective-9 into a **3-in-1 language** (CSP Actors + Plan 9 C + Native Machine Assembly). Enables raw execution for bootloaders, hardware registers (`CR3`, `MSR`), SIMD intrinsics, and direct Go assembly ingestion (`Go → Go Asm → Native`).
+
+### Inline Assembly Sandwich (`asm`)
+
+- **Dialects**:
+  - `asm { ... }`: Standard GCC/GNU inline assembly instructions with optional extended operands (`: "=r"(out) : "r"(in) : "clobber"`).
+  - `asm "intel" { ... }`: Intel syntax (`mnemonic dest, src`) with automatic emission of `.intel_syntax noprefix` and restoration of `.att_syntax prefix` prior to operand sections.
+  - `asm "go" { ... }`: Native Go assembly syntax (`cmd/asm` / Plan 9 `6a`), mapping Plan 9/Go uppercase registers (`AX`, `BX`, `CX`, `DX`, `SP`, `BP`, `SI`, `DI`, `R8`–`R15`, `X0`–`X7`) and uppercase instructions (`MOVQ`, `ADDQ`, etc.) to native GNU assembler formats.
+- **Compiler Containment & Typecheck**:
+  - `NRawAsm` AST node, verified inside pure `function` bodies via `typecheck_rawasm_expr()`.
+  - Local variables bind directly through GCC constraint syntax (`: "=a"(val)`).
+- **Test Coverage**:
+  - Added end-to-end execution fixture `o9c/test/asm_sandwich.o9` exercising standard, Intel, and Go asm arithmetic combined with actor Task awaiting.
+  - Wired into `tools/o9c_check.py` and `tools/host_test.sh`.
+
 ## 0.4.0 — 2026-11-02
 
 This major release introduces the **Goose DataStack architecture**, scoped **`O9DataFrame` C scratchpads**,

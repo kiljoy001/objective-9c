@@ -1,0 +1,74 @@
+// Writable drive: append a file to a published metadata/blob pair, let the
+// running seed refresh, and read it through the existing Swarm handle.
+import "format.o9";
+import "hyperdrive.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-write-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+
+    print("new: ", hcnewseed(srcdir, "1112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30"), "\n");
+    print("a: ", hcdriveadd(srcdir, man, "/a.txt", "alpha\n"), "\n");
+    int64 pub = hcpublish(srcdir, man, metadir, blobdir,
+        "3132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f50",
+        "5152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70");
+    print("publish: ", pub, "\n");
+    int64 v1 = hclen(metadir);
+    print("v1: ", v1, "\n");
+
+    Seed s = new Seed();
+    print("serve: ", s.serveDriveNet(metadir, blobdir), "\n");
+    string key = hckey(metadir);
+    Swarm sw = new Swarm();
+    print("open: ", sw.open(key), "\n");
+    print("a0: ", sw.readText("/a.txt"), "\n");
+
+    DriveWriter w = new DriveWriter(metadir, blobdir);
+    print("put b: ", w.put("/b.txt", "bravo\n"), "\n");
+    sleep(3000);
+    print("refresh1: ", sw.refresh(), "\n");
+    print("b1: ", sw.readText("/b.txt"), "\n");
+    print("a1: ", sw.readText("/a.txt"), "\n");
+    print("list1: ", sw.list("/"), "\n");
+
+    print("put a2: ", w.put("/a.txt", "alpha2\n"), "\n");
+    sleep(3000);
+    print("refresh2: ", sw.refresh(), "\n");
+    print("a2: ", sw.readText("/a.txt"), "\n");
+    print("b2: ", sw.readText("/b.txt"), "\n");
+
+    // The old length remains a valid snapshot.
+    Swarm old = new Swarm();
+    print("open v1: ", old.openAt(key, v1), " err=", old.err(), "\n");
+    print("old a: ", old.readText("/a.txt"), "\n");
+    print("old b nil: ", old.read("/b.txt") == nil, "\n");
+    old.close();
+    sw.close();
+    s.close();
+
+    // The same append path through an encrypted capability.
+    string em = cat(base, "-emeta");
+    string eb = cat(base, "-eblob");
+    string ekey = "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef";
+    print("epublish: ", hcpublishenc(srcdir, man, em, eb,
+        "7172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f90",
+        "9192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0",
+        ekey), "\n");
+    Seed es = new Seed();
+    print("eserve: ", es.serveDriveNet(em, eb), "\n");
+    Swarm ew = new Swarm();
+    print("eopen: ", ew.open(hccapability(em)), "\n");
+    print("ea0: ", ew.readText("/a.txt"), "\n");
+    DriveWriter ewriter = new DriveWriter(em, eb);
+    print("eput: ", ewriter.put("/b.txt", "bravo2\n"), "\n");
+    sleep(3000);
+    print("erefresh: ", ew.refresh(), "\n");
+    print("eb: ", ew.readText("/b.txt"), "\n");
+    print("ea1: ", ew.readText("/a.txt"), "\n");
+    ew.close();
+    es.close();
+}

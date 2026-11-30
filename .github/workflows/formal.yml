@@ -1,0 +1,85 @@
+name: formal specs
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proofgate:
+    name: retrieval gate and TLC replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TLA2TOOLS_JAR: ${{ github.workspace }}/.cache/tla2tools-v1.7.4.jar
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Java and unzip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y default-jre-headless unzip
+
+      - name: Cache Z3
+        id: cache-z3
+        uses: actions/cache@v4
+        with:
+          path: .cache/z3-4.15.3
+          key: z3-4.15.3-x64-glibc-2.39
+
+      - name: Fetch Z3 4.15.3
+        if: steps.cache-z3.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .cache
+          curl -L --fail -o /tmp/z3.zip \
+            https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-x64-glibc-2.39.zip
+          unzip -q /tmp/z3.zip -d .cache
+          mv .cache/z3-4.15.3-x64-glibc-2.39 .cache/z3-4.15.3
+
+      - name: Add Z3 to PATH
+        run: echo "$PWD/.cache/z3-4.15.3/bin" >> "$GITHUB_PATH"
+
+      - name: Cache tla2tools
+        id: cache-tla
+        uses: actions/cache@v4
+        with:
+          path: .cache/tla2tools-v1.7.4.jar
+          key: tla2tools-v1.7.4
+
+      - name: Fetch tla2tools
+        if: steps.cache-tla.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .cache
+          curl -L --fail -o .cache/tla2tools-v1.7.4.jar \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+
+      - name: Check Z3 and TLC
+        run: |
+          z3 --version
+          # TLC exits 1 without a module, so check its banner instead.
+          java -cp "$TLA2TOOLS_JAR" tlc2.TLC 2>&1 | grep -m1 'TLC2 Version'
+
+      - name: Proof gate
+        run: |
+          base="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            base="HEAD~1"
+          fi
+          if ! git rev-parse --verify "$base" >/dev/null 2>&1; then
+            base="HEAD~1"
+          fi
+          if git rev-parse --verify "$base" >/dev/null 2>&1; then
+            python3 formal/check_gate.py --base "$base" --no-worktree
+          else
+            python3 formal/check_gate.py --all
+          fi

@@ -1,0 +1,27 @@
+// G.711 mu-law round-trip and silence vectors.
+import "g711.o9";
+
+main {
+    G711 g;
+    int64 c;
+    int64 d;
+
+    g = new G711();
+    c = g.encode(0);
+    d = g.decode(c);
+    print("0 -> ", c, " -> ", d, "\n");
+    c = g.encode(1000);
+    d = g.decode(c);
+    print("1000 -> ", c, " -> ", d, "\n");
+    c = g.encode(-1000);
+    d = g.decode(c);
+    print("-1000 -> ", c, " -> ", d, "\n");
+    c = g.encode(8000);
+    d = g.decode(c);
+    print("8000 -> ", c, " -> ", d, "\n");
+    c = g.encode(-8000);
+    d = g.decode(c);
+    print("-8000 -> ", c, " -> ", d, "\n");
+    d = g.decode(255);
+    print("255 -> ", d, "\n");
+}

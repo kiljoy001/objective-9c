@@ -1,0 +1,24 @@
+// A blocking call inside a proc-backed spawn must not stall the caller.
+import "time.o9";
+
+function Slow(int64 ms) int64 {
+    sleep(ms);
+    return 5;
+}
+
+main {
+    Time tm = new Time();
+
+    int64 t0 = tm.nsec();
+    Task<int64> t = spawn proc Slow(400);
+    int64 t1 = tm.nsec();
+    print("spawn ms: ", (t1 - t0) / 1000000, "\n");
+    print("done: ", t.await(), "\n");
+
+    // The same task in the caller's proc: its sleep blocks everything.
+    int64 t2 = tm.nsec();
+    Task<int64> u = spawn Slow(400);
+    int64 t3 = tm.nsec();
+    print("thread ms: ", (t3 - t2) / 1000000, "\n");
+    print("done2: ", u.await(), "\n");
+}

@@ -1,0 +1,9 @@
+// Ed25519 DH vectors (hyper9/ed25519_dh_test.c, libsodium-compatible).
+main {
+    string a = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    string b = "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f";
+    print("apub ", edpub(a), "\n");
+    print("bpub ", edpub(b), "\n");
+    print("dh   ", edexchange(a, edpub(b)), "\n");
+    print("sym  ", edexchange(b, edpub(a)), "\n");
+}

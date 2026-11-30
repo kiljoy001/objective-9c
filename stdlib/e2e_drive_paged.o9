@@ -1,0 +1,66 @@
+// A file read block by block through a pool of two peers, cached per block,
+// then read again with no peers at all.
+import "format.o9";
+import "bytes.o9";
+import "hyperdrive.o9";
+import "peerpool.o9";
+import "blockcache.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-paged-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+    string cachedir = cat(base, "-cache");
+
+    String chunk = new String("0123456789abcdef");
+    string big = chunk.repeat(43750);
+    Bytes bb = new Bytes("");
+    string bighex;
+
+    bb.setText(big);
+    bighex = bb.hex();
+
+    print("new: ", hcnewseed(srcdir, "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"), "\n");
+    print("add: ", hcdriveadd(srcdir, man, "/hello.txt", "paged hello\n"), "\n");
+    print("add big: ", hcdriveadd(srcdir, man, "/big.txt", big), "\n");
+    int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
+    print("publish: ", pub, "\n");
+    if(pub == 0) {
+        string mkey = hckey(metadir);
+        Seed a = new Seed();
+        Seed b = new Seed();
+        print("serve a: ", a.serveDriveNet(metadir, blobdir), "\n");
+        print("serve b: ", b.serveDriveNet(metadir, blobdir), "\n");
+
+        PagedDrive pd = new PagedDrive(mkey, cachedir, 2, 65536);
+        string all;
+        string head;
+
+        print("peers: ", pd.peers(), "\n");
+        head = pd.range("/big.txt", 0, 64);
+        print("head: ", head, "\n");
+        all = pd.readAll("/big.txt");
+        print("all: ", len(all) / 2, "\n");
+        print("same: ", cmp(all, bighex), "\n");
+        pd.close();
+        a.close();
+        b.close();
+
+        // No peers: everything must come out of the block store.
+        PagedDrive off = new PagedDrive(mkey, cachedir, 0, 65536);
+        string oall;
+        string orng;
+
+        print("off peers: ", off.peers(), "\n");
+        oall = off.readAll("/big.txt");
+        print("off all: ", len(oall) / 2, "\n");
+        print("off same: ", cmp(oall, bighex), "\n");
+        orng = off.range("/big.txt", 100000, 32);
+        print("off range: ", orng, "\n");
+        String expect = new String(bighex);
+        print("off range same: ", cmp(orng, expect.slice(200000, 64)), "\n");
+    }
+}

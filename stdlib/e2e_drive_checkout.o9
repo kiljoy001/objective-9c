@@ -1,0 +1,79 @@
+// Version checkout: a metadata feed length is the drive version.  A snapshot
+// sees only entries below that length and only the blob blocks they use.
+import "format.o9";
+import "hyperdrive.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-checkout-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+
+    print("new: ", hcnewseed(srcdir, "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f"), "\n");
+    print("a: ", hcdriveadd(srcdir, man, "/a.txt", "alpha\n"), "\n");
+    print("b: ", hcdriveadd(srcdir, man, "/b.txt", "bravo\n"), "\n");
+    print("c: ", hcdriveadd(srcdir, man, "/c.txt", "charlie\n"), "\n");
+    int64 pub = hcpublish(srcdir, man, metadir, blobdir,
+        "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f");
+    print("publish: ", pub, "\n");
+    print("meta length: ", hclen(metadir), "\n");
+
+    Seed s = new Seed();
+    print("serve: ", s.serveDriveNet(metadir, blobdir), "\n");
+    string key = hckey(metadir);
+
+    // block 0 is the header, then /a.txt and /b.txt in key order.
+    Swarm v3 = new Swarm();
+    print("open3: ", v3.openAt(key, 3), " err=", v3.err(), "\n");
+    print("a3: ", v3.readText("/a.txt"), "\n");
+    print("b3: ", v3.readText("/b.txt"), "\n");
+    print("c3 nil: ", v3.read("/c.txt") == nil, "\n");
+    print("list3: ", v3.list("/"), "\n");
+    v3.close();
+
+    // Just the header: a valid empty view.
+    Swarm v1 = new Swarm();
+    print("open1: ", v1.openAt(key, 1), " err=", v1.err(), "\n");
+    print("a1 nil: ", v1.read("/a.txt") == nil, "\n");
+    print("list1: ", v1.list("/"), "\n");
+    v1.close();
+
+    // The whole generation, including the index block.
+    Swarm v5 = new Swarm();
+    print("open4: ", v5.openAt(key, 4), " err=", v5.err(), "\n");
+    print("a4: ", v5.readText("/a.txt"), "\n");
+    print("b4: ", v5.readText("/b.txt"), "\n");
+    print("c4: ", v5.readText("/c.txt"), "\n");
+    v5.close();
+
+    // Past the end is not a version.
+    Swarm v6 = new Swarm();
+    print("open5: ", v6.openAt(key, 5), " err=", v6.err(), "\n");
+    v6.close();
+
+    s.close();
+
+    // The same snapshot through an encrypted capability.
+    string em = cat(base, "-emeta");
+    string eb = cat(base, "-eblob");
+    string ekey = "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef";
+    int64 epub = hcpublishenc(srcdir, man, em, eb,
+        "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+        ekey);
+    print("epublish: ", epub, "\n");
+    string ecap = hccapability(em);
+    print("ecap: ", len(ecap), "\n");
+    Seed es = new Seed();
+    print("eserve: ", es.serveDriveNet(em, eb), "\n");
+    Swarm e3 = new Swarm();
+    print("eopen3: ", e3.openAt(ecap, 3), " err=", e3.err(), "\n");
+    print("ea3: ", e3.readText("/a.txt"), "\n");
+    print("eb3: ", e3.readText("/b.txt"), "\n");
+    print("ec3 nil: ", e3.read("/c.txt") == nil, "\n");
+    e3.close();
+    es.close();
+}

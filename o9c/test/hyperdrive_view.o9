@@ -1,0 +1,7 @@
+import "stdlib/hyperdrive.o9";
+
+main {
+    DriveController c = new DriveController("/tmp/o9-hypercore-feed", "/tmp/o9-hypercore.tab");
+    viewController(c);
+    serve();
+}

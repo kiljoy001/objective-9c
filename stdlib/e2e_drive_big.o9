@@ -1,0 +1,41 @@
+// A 2 MiB file by key: does a whole-file read still stop at the old 1 MiB
+// reply cap, and does readAll() put the chunks together?
+import "format.o9";
+import "hyperdrive.o9";
+
+main {
+    Task<string> t = spawn FormatHexRaw(getpid());
+    string base = cat("/tmp/o9-big-", t.await());
+    string srcdir = cat(base, "-src");
+    string man = cat(srcdir, "/drive.tab");
+    string metadir = cat(base, "-meta");
+    string blobdir = cat(base, "-blob");
+    String chunk = new String("0123456789abcdef");
+    string big = chunk.repeat(125000);
+
+    print("new: ", hcnewseed(srcdir, "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f"), "\n");
+    print("add: ", hcdriveadd(srcdir, man, "/big.txt", big), "\n");
+    int64 pub = hcpublish(srcdir, man, metadir, blobdir, "", "");
+    print("publish: ", pub, "\n");
+    if(pub != 0) {
+        print("publish failed\n");
+    } else {
+        string mkey = hckey(metadir);
+        Seed s = new Seed();
+        print("serve: ", s.serveDriveNet(metadir, blobdir), "\n");
+        Swarm sw = new Swarm();
+        bool opened = sw.open(mkey);
+        print("open: ", opened, "\n");
+        if(opened) {
+            string one = sw.read("/big.txt");
+            print("read: ", len(one) / 2, "\n");
+            string all = sw.readAll("/big.txt");
+            print("readAll: ", len(all) / 2, "\n");
+            print("same: ", cmp(one, all), "\n");
+            sw.close();
+        } else {
+            print("swarm: ", sw.err(), "\n");
+        }
+        s.close();
+    }
+}

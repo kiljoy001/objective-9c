@@ -229,3 +229,40 @@ libdraw headless checks.
 - [x] **Phase 5**: directional public channel endpoints for UI/event APIs
 - [ ] Next: events/watch support for import/export changes;
       higher-level 9P/client helpers
+
+### Queued from o9irc (Nov 2026)
+
+Blocking I/O used to pin the caller's proc: plain `spawn` and actor loops are
+`threadcreate` threads in the caller proc, so a call that blocked in the
+kernel (a dial, a read, a sleep) froze every task in that program.  o9irc
+moved most of it to libthread `ioproc`, but a TLS client could not move: raw
+C is only allowed in a `function` body, and the generated `o9_impl_*` entry
+points are `static`, so a program had no C function to hand to
+`iocall`/`proccreate`.  `spawn proc` (below) is the route for code written
+now; a blocking call made directly in an actor method still runs on that
+actor's thread.
+
+- [x] **proc-backed spawn**: `spawn proc f(args)` starts the task's loop
+      with `proccreate` instead of `threadcreate` (`NFProcSpawn`; the
+      generated spawn helper takes an `int __proc`).  Verified with
+      `stdlib/e2e_spawn_proc.o9`: `spawn proc Slow(400)` returns in 0 ms and
+      the task still completes, while `spawn Slow(400)` costs the caller
+      400 ms.  `stdlib/net.o9` now uses `spawn proc` for its blocking calls
+      (dial, read, write, accept, announce, mount/unmount), so
+      `stdlib/e2e_net_loopback.o9` -- which used to stop after `c1_write` --
+      runs the whole transcript and matches its expected file.
+- [x] **o9build: compile `deps.tab` `source=` files**: the compiler already
+      emitted `o9: source` hints; o9build now compiles each one with the
+      program's include flags and links the objects.  Verified with a
+      project whose `deps.tab` names `mydep.c`: `o9build app.o9` builds, and
+      the program prints the value its C helper returns (`value 65`).
+- [x] **spawn retains its string arguments**: the spawn wrappers retain each
+      string argument into a small array on the `O9Msg`, and the class loop
+      releases them after the dispatch.  Verified with
+      `stdlib/e2e_spawn_args.o9`: the caller disposes its string right after
+      the spawn and reuses the heap, and the task still prints
+      `original-payload`.
+- [x] **`NetReadRaw` leaks one empty string per call** (`stdlib/net.o9`):
+      the placeholder `o9_string_new("", 0)` was overwritten with the result
+      without being disposed; it now allocates only what it returns.
+      Checked with empty and invalid tokens (`empty: 0 badfd: 0`).
