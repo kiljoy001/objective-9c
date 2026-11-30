@@ -4,8 +4,9 @@ objective-9c is a small 9front language that transpiles o9 source to Plan 9 C.
 
 o9 is built for Plan 9-style programs: objects are CSP actors, public methods
 can be served through a 9P facade, structured data moves as `.tab` text,
-programs can shape their own namespaces, and raw Plan 9 C interop is isolated
-inside spawnable `function` blocks.
+programs can shape their own namespaces, raw Plan 9 C interop is isolated
+inside spawnable `function` blocks, and `spawn proc` moves a blocking task
+into its own proc.
 
 ## Status
 
@@ -123,6 +124,9 @@ echo close > /mnt/o9/$sid/ctl
 - [Language Guide](docs/LANGUAGE.md) - the canonical guide for writing o9.
 - [Examples](docs/EXAMPLES.md) - small complete programs.
 - [Standard Library](stdlib/README.md) - stdlib object reference.
+- [Hypercore and Hyperdrive](docs/HYPERCORE.md) - append-only feed, `.tab`
+  drive, and the Holepunch wire stack.
+- [SIP and RTP](docs/SIP.md) - REGISTER, INVITE/ACK/BYE, SDP, RTP and G.711.
 - [tabula](docs/TABULA.md) - `.tab` files as structured, inert data.
 - [Two-Machine Demo](demo/TWO_MACHINE_DEMO.md) - tabula over a 9P grid.
 - [MountTable](docs/MOUNTTABLE.md) - namespace recipes as tabula data.

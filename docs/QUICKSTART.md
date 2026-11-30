@@ -175,4 +175,6 @@ Run `o9plumb` once to make plumbing an `.o9` file start an `o9build` build.
 - [Language Guide](LANGUAGE.md)
 - [Examples](EXAMPLES.md)
 - [Standard Library](../stdlib/README.md)
+- [Hypercore and Hyperdrive](HYPERCORE.md)
+- [SIP and RTP](SIP.md)
 - [Changelog](../CHANGELOG.md)
