@@ -232,14 +232,15 @@ libdraw headless checks.
 
 ### Queued from o9irc (Nov 2026)
 
-Blocking I/O still cannot leave the caller's proc from O9 code. `spawn` and
-actor loops are `threadcreate` threads in the caller proc, so a call that
-blocks in the kernel (a dial, a read, a sleep) freezes every task in that
-program. o9irc moved most of it to libthread `ioproc`, but a TLS client
-cannot move: raw C is only allowed in a `function` body, the generated
-`o9_impl_*` entry points are `static`, so a program has no C function to
-hand to `iocall`/`proccreate`. A server that accepts TCP and then stalls on
-the handshake therefore hangs the whole program.
+Blocking I/O used to pin the caller's proc: plain `spawn` and actor loops are
+`threadcreate` threads in the caller proc, so a call that blocked in the
+kernel (a dial, a read, a sleep) froze every task in that program.  o9irc
+moved most of it to libthread `ioproc`, but a TLS client could not move: raw
+C is only allowed in a `function` body, and the generated `o9_impl_*` entry
+points are `static`, so a program had no C function to hand to
+`iocall`/`proccreate`.  `spawn proc` (below) is the route for code written
+now; a blocking call made directly in an actor method still runs on that
+actor's thread.
 
 - [x] **proc-backed spawn**: `spawn proc f(args)` starts the task's loop
       with `proccreate` instead of `threadcreate` (`NFProcSpawn`; the

@@ -638,10 +638,10 @@ project folder. A `deps.tab` entry may carry:
 ```
 name=mydep
 	kind=project
-	header=mydep.h      # included in the generated C
-	include=.           # passed to the C compiler as -I
-	source=mydep.c      # compiled and linked by o9build
-	archive=/path/lib.a # added to the link
+	header=mydep/mydep.h    # included in the generated C
+	include=mydep           # passed to the C compiler as -I
+	source=mydep/mydep.c    # compiled and linked by o9build
+	archive=lib/libmydep.a  # added to the link; also project-relative
 ```
 
 `o9build` reads the hints the compiler emits for each used dependency, so a
